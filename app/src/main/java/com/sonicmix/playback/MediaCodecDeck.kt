@@ -197,8 +197,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 right = c[1] + center + low + c.getOrElse(5) { 0f } * k + c.getOrElse(7) { 0f } * k
             }
         }
-        out[offset] = (left / 2.5f).coerceIn(-1f, 1f)
-        out[offset + 1] = (right / 2.5f).coerceIn(-1f, 1f)
+        // Preserve overs that result from fold-down; the master look-ahead
+        // limiter is the single place where the final bus is gain-limited.
+        out[offset] = left / 2.5f
+        out[offset + 1] = right / 2.5f
     }
 
     private suspend fun pushAll(pcm: FloatArray) {
