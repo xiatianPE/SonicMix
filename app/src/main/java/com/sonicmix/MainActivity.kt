@@ -161,6 +161,7 @@ class MainActivity : ComponentActivity() {
     private var accent by mutableStateOf(Color(0xFF6D5CE8))
     private var engineStarted = false
     private var playRequestId = 0
+    private var seekRequestId = 0
     private var activeDeck = 0
     private var mixTargetDeck = 1
     private var mixStartPosition = 0L
@@ -538,19 +539,24 @@ class MainActivity : ComponentActivity() {
     private fun seekToPosition(targetMs: Long) {
         if (currentIndex !in tracks.indices) return
         val target = targetMs.coerceIn(0L, tracks[currentIndex].durationMs)
+        val requestId = ++seekRequestId
         activityScope.launch {
             if (isMixing) {
                 isMixing = false
+                crossfadeValue = 0f
+                manualOverrideForTrack = false
                 deck(mixTargetDeck).stop()
                 NativeAudio.nativeSetGain(activeDeck, 1f)
                 NativeAudio.nativeSetGain(mixTargetDeck, 0f)
             }
             val success = runCatching { deck(activeDeck).seekTo(target) }.getOrDefault(false)
+            if (requestId != seekRequestId) return@launch
             if (success) {
                 positionBaseMs = target
                 positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
                 positionMs = target
                 deckBPositionMs = 0L
+                lastClock = if (isPlaying) SystemClock.elapsedRealtime() else 0L
                 loadUpcoming()
                 status = "已跳转至 " + (target / 1000L) + " 秒"
             } else status = "跳转失败，请重试"
