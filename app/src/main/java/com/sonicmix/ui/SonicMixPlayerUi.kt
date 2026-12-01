@@ -2,12 +2,15 @@ package com.sonicmix.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.stickyHeader
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,7 +38,7 @@ private val DeckB = Color(0xFF3DDBD9)
 private val TextMain = Color(0xFFF2ECF7)
 private val Muted = Color(0xFFA396B5)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SonicMixPlayerUi(
     tracks: List<Track>,
@@ -96,51 +99,49 @@ fun SonicMixPlayerUi(
     ) {
         Box(Modifier.fillMaxSize().background(Ink)) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("SonicMix", modifier = Modifier.weight(1f),
-                        fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextMain)
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "重新扫描曲库", tint = TextMain)
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("智能 DJ", fontWeight = FontWeight.SemiBold, color = TextMain, fontSize = 14.sp)
-                        Text("根据 BPM 自动排列下一首", fontSize = 11.sp, color = Muted)
-                    }
-                    Switch(checked = smartDjEnabled, onCheckedChange = onToggleSmartDJ)
-                }
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                    singleLine = true, placeholder = { Text("搜索歌名或歌手") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                    shape = CircleShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = DeckA, unfocusedBorderColor = SurfaceHigh,
-                        focusedTextColor = TextMain, unfocusedTextColor = TextMain,
-                        focusedPlaceholderColor = Muted, unfocusedPlaceholderColor = Muted,
-                    ),
-                )
-                Row(Modifier.padding(horizontal = 24.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("曲库 · ${filtered.size} 首", color = Muted, fontSize = 11.sp)
-                }
-                if (status.isNotBlank() && status != "已暂停") {
-                    Text(status, color = Muted, fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 3.dp),
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    item(key = "library-title") {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("SonicMix", modifier = Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextMain)
+                            IconButton(onClick = onRefresh) { Icon(Icons.Rounded.Refresh, contentDescription = "重新扫描曲库", tint = TextMain) }
+                        }
+                    }
+                    item(key = "smart-dj") {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("智能 DJ", fontWeight = FontWeight.SemiBold, color = TextMain, fontSize = 14.sp)
+                                Text("根据 BPM 自动排列下一首", fontSize = 11.sp, color = Muted)
+                            }
+                            Switch(checked = smartDjEnabled, onCheckedChange = onToggleSmartDJ)
+                        }
+                    }
+                    item(key = "library-count") {
+                        Text("曲库 · ${filtered.size} 首", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                    }
+                    stickyHeader(key = "library-search") {
+                        Box(Modifier.fillMaxWidth().background(Ink).padding(vertical = 4.dp)) {
+                            OutlinedTextField(
+                                value = query, onValueChange = { query = it },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                singleLine = true, placeholder = { Text("搜索歌名或歌手") },
+                                leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = CircleShape,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = DeckA, unfocusedBorderColor = SurfaceHigh,
+                                    focusedTextColor = TextMain, unfocusedTextColor = TextMain,
+                                    focusedPlaceholderColor = Muted, unfocusedPlaceholderColor = Muted,
+                                ),
+                            )
+                        }
+                    }
+                    if (status.isNotBlank() && status != "已暂停") {
+                        item(key = "library-status") {
+                            Text(status, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     itemsIndexed(filtered, key = { _, track -> track.id }) { _, track ->
                         val realIndex = tracks.indexOfFirst { it.id == track.id }
                         Row(
@@ -226,8 +227,11 @@ fun SonicMixPlayerUi(
                         bpmById[current.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 6.dp)) }
                         Spacer(Modifier.height(8.dp))
                         val progress = if (current.durationMs > 0) (positionMs.toFloat() / current.durationMs).coerceIn(0f, 1f) else 0f
+                        val seekInteraction = remember { MutableInteractionSource() }
+                        val seekDragged by seekInteraction.collectIsDraggedAsState()
                         Slider(
                             value = if (seeking) seekProgress else progress,
+                            interactionSource = seekInteraction,
                             onValueChange = { seekProgress = it; seeking = true },
                             onValueChangeFinished = {
                                 onSeek((seekProgress * current.durationMs).toLong())
@@ -235,7 +239,7 @@ fun SonicMixPlayerUi(
                             },
                             colors = SliderDefaults.colors(thumbColor = DeckA, activeTrackColor = DeckA),
                             thumb = {
-                                Box(Modifier.size(16.dp).clip(CircleShape).background(DeckA))
+                                Box(Modifier.size(if (seekDragged) 20.dp else 16.dp).clip(CircleShape).background(DeckA))
                             },
                             track = { sliderState ->
                                 SliderDefaults.Track(
