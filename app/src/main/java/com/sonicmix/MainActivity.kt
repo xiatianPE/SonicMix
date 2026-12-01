@@ -84,10 +84,10 @@ class MainActivity : ComponentActivity() {
                     NativeAudio.nativeSetGain(oldDeck, 1f - fraction)
                     NativeAudio.nativeSetGain(mixTargetDeck, fraction)
                     if (fraction >= 1f) finishMix()
-                } else if (autoMixEnabled && remaining <= 4_000L && currentIndex < tracks.lastIndex) {
+                } else if (autoMixEnabled && remaining <= 4_000L && tracks.size > 1) {
                     beginMix(false)
                 } else if (remaining <= 0L) {
-                    if (currentIndex < tracks.lastIndex) playIndex(currentIndex + 1)
+                    if (tracks.size > 1) playIndex((currentIndex + 1) % tracks.size)
                     else {
                         isPlaying = false
                         status = "播放列表已结束"
@@ -120,8 +120,8 @@ class MainActivity : ComponentActivity() {
                     status = status,
                     accent = accent,
                     onSelect = ::playIndex,
-                    onPrevious = { if (currentIndex > 0) playIndex(currentIndex - 1) },
-                    onNext = { if (currentIndex < tracks.lastIndex) playIndex(currentIndex + 1) },
+                    onPrevious = { if (tracks.isNotEmpty()) playIndex((currentIndex - 1 + tracks.size) % tracks.size) },
+                    onNext = { if (tracks.isNotEmpty()) playIndex((currentIndex + 1) % tracks.size) },
                     onToggle = ::togglePlayback,
                     onTestMix = { beginMix(true) },
                     onRefresh = ::scanMusic
@@ -196,8 +196,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadUpcoming() {
-        val next = currentIndex + 1
-        if (next !in tracks.indices) return
+        if (tracks.size < 2) return
+        val next = (currentIndex + 1) % tracks.size
         mixTargetDeck = 1 - activeDeck
         NativeAudio.nativeSetGain(mixTargetDeck, 0f)
         deck(mixTargetDeck).start(tracks[next].uri)
@@ -205,11 +205,11 @@ class MainActivity : ComponentActivity() {
 
     private fun beginMix(manual: Boolean) {
         if (!isPlaying || currentIndex !in tracks.indices || isMixing) return
-        val next = currentIndex + 1
-        if (next !in tracks.indices) {
+        if (tracks.size < 2) {
             status = "已经是列表最后一首"
             return
         }
+        val next = (currentIndex + 1) % tracks.size
         mixTargetDeck = 1 - activeDeck
         if (manual && mixCompleted) return
         isMixing = true
@@ -225,7 +225,7 @@ class MainActivity : ComponentActivity() {
         if (!isMixing) return
         val oldDeck = activeDeck
         activeDeck = mixTargetDeck
-        currentIndex += 1
+        currentIndex = (currentIndex + 1) % tracks.size
         positionMs = max(0L, positionMs - tracks[currentIndex - 1].durationMs)
         isMixing = false
         mixCompleted = true
@@ -353,7 +353,7 @@ private fun PlayerScreen(
                             Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, modifier = Modifier.size(34.dp))
                         }
                         IconButton(onClick = onNext) { Icon(Icons.Default.SkipNext, null, tint = Color.White, modifier = Modifier.size(30.dp)) }
-                        OutlinedButton(onClick = onTestMix, enabled = isPlaying && currentIndex < tracks.lastIndex && !isMixing) {
+                        OutlinedButton(onClick = onTestMix, enabled = isPlaying && tracks.size > 1 && !isMixing) {
                             Text("立即测试过渡", fontSize = 11.sp)
                         }
                     }
