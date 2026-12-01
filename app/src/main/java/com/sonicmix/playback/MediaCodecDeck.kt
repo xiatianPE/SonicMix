@@ -63,17 +63,18 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                     track = i; source = f; break
                 }
             }
-            require(track >= 0 && source != null) { "No supported audio track found" }
+            require(track >= 0) { "No supported audio track found" }
+            val selectedFormat = requireNotNull(source) { "No supported audio format" }
             extractor.selectTrack(track)
-            codec = MediaCodec.createDecoderByType(source.getString(MediaFormat.KEY_MIME)!!)
+            codec = MediaCodec.createDecoderByType(selectedFormat.getString(MediaFormat.KEY_MIME)!!)
             codec.configure(source, null, null, 0)
             codec.start()
 
             var format = codec.outputFormat
             var rate = intValue(format, MediaFormat.KEY_SAMPLE_RATE,
-                intValue(source, MediaFormat.KEY_SAMPLE_RATE, 44100))
+                intValue(selectedFormat, MediaFormat.KEY_SAMPLE_RATE, 44100))
             var channels = intValue(format, MediaFormat.KEY_CHANNEL_COUNT,
-                intValue(source, MediaFormat.KEY_CHANNEL_COUNT, 2))
+                intValue(selectedFormat, MediaFormat.KEY_CHANNEL_COUNT, 2))
             var encoding = intValue(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             var resampler = SincResampler(rate)
             var inputEos = false
@@ -169,12 +170,32 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private fun downmix(c: FloatArray): Pair<Float, Float> {
         if (c.size == 1) return c[0] to c[0]
         if (c.size == 2) return c[0] to c[1]
-        val center = c.getOrElse(2) { 0f } * 0.70710678f
-        val lfe = c.getOrElse(3) { 0f } * 0.31622777f
-        val left = c[0] + center + lfe + c.getOrElse(4) { 0f } * 0.70710678f +
-            c.getOrElse(6) { 0f } * 0.70710678f
-        val right = c[1] + center + lfe + c.getOrElse(5) { 0f } * 0.70710678f +
-            c.getOrElse(7) { 0f } * 0.70710678f
+        val k = 0.70710678f
+        val lfe = 0.31622777f
+        val left: Float
+        val right: Float
+        when (c.size) {
+            3 -> { // FL, FR, FC
+                left = c[0] + c[2] * k
+                right = c[1] + c[2] * k
+            }
+            4 -> { // Quad: FL, FR, BL, BR (not 4.0/LFE)
+                left = c[0] + c[2] * k
+                right = c[1] + c[3] * k
+            }
+            5 -> { // FL, FR, FC, BL, BR
+                left = c[0] + c[2] * k + c[3] * k
+                right = c[1] + c[2] * k + c[4] * k
+            }
+            else -> { // 5.1 / 6.1 / 7.1: FL, FR, FC, LFE, BL, BR, SL, SR
+                val center = c[2] * k
+                val low = c[3] * lfe
+                left = c[0] + center + low + c.getOrElse(4) { 0f } * k +
+                    c.getOrElse(6) { 0f } * k
+                right = c[1] + center + low + c.getOrElse(5) { 0f } * k +
+                    c.getOrElse(7) { 0f } * k
+            }
+        }
         return (left / 2.5f).coerceIn(-1f, 1f) to (right / 2.5f).coerceIn(-1f, 1f)
     }
 
