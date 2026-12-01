@@ -411,6 +411,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val requestId = ++playRequestId
+        seekRequestId++ // invalidate any seek still completing for the previous track
         // Opening/reopening Oboe may block while Android selects an output route.
         // Keep that work on Dispatchers.IO; all UI and Compose state stays on Main.
         isPlaying = false
@@ -540,6 +541,7 @@ class MainActivity : ComponentActivity() {
         if (currentIndex !in tracks.indices) return
         val target = targetMs.coerceIn(0L, tracks[currentIndex].durationMs)
         val requestId = ++seekRequestId
+        Log.i("SonicMixSeek", "request id=$requestId deck=$activeDeck targetMs=$target playing=$isPlaying mixing=$isMixing")
         activityScope.launch {
             if (isMixing) {
                 isMixing = false
@@ -559,7 +561,11 @@ class MainActivity : ComponentActivity() {
                 lastClock = if (isPlaying) SystemClock.elapsedRealtime() else 0L
                 loadUpcoming()
                 status = "已跳转至 " + (target / 1000L) + " 秒"
-            } else status = "跳转失败，请重试"
+                Log.i("SonicMixSeek", "complete id=$requestId targetMs=$target outputFrames=${NativeAudio.nativeGetOutputFrames()} playing=$isPlaying")
+            } else {
+                status = "跳转失败，请重试"
+                Log.w("SonicMixSeek", "failed id=$requestId targetMs=$target")
+            }
         }
     }
 
