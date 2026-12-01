@@ -86,6 +86,8 @@ class MainActivity : ComponentActivity() {
     private var focusWasPlaying = false
     private var noisyReceiverRegistered = false
     private var lastUnderrunPoll = 0L
+    private var lastAudioDiagPoll = 0L
+    private val lastDiagUnderrunFrames = LongArray(2)
     private val lastUnderrunFrames = LongArray(2)
     private val noisyReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -175,6 +177,18 @@ class MainActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
+            val diagnosticNow = SystemClock.elapsedRealtime()
+            if (engineStarted && diagnosticNow - lastAudioDiagPoll >= 1_000L) {
+                lastAudioDiagPoll = diagnosticNow
+                for (deckIndex in 0..1) {
+                    val stats = NativeAudio.nativeGetDeckStats(deckIndex)
+                    val underruns = NativeAudio.nativeGetUnderrunFrames(deckIndex)
+                    val underrunDelta = (underruns - lastDiagUnderrunFrames[deckIndex]).coerceAtLeast(0L)
+                    lastDiagUnderrunFrames[deckIndex] = underruns
+                    val gain = NativeAudio.nativeGetGain(deckIndex)
+                    Log.i("SonicMixOboe", "t=$diagnosticNow streamState=${NativeAudio.nativeGetStreamState()} deck=$deckIndex readIndex=${stats.getOrElse(0) { -1L }} writeIndex=${stats.getOrElse(1) { -1L }} readableFrames=${stats.getOrElse(2) { -1L }} underrunDeltaFrames=$underrunDelta underrunTotalFrames=$underruns gain=$gain autoMixActive=$isMixing crossfade=$crossfadeValue activeDeck=$activeDeck")
+                }
+            }
             if (isPlaying && currentIndex in tracks.indices) {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastUnderrunPoll >= 5_000L) {
@@ -541,7 +555,7 @@ class MainActivity : ComponentActivity() {
         if (currentIndex !in tracks.indices) return
         val target = targetMs.coerceIn(0L, tracks[currentIndex].durationMs)
         val requestId = ++seekRequestId
-        Log.i("SonicMixSeek", "request id=$requestId deck=$activeDeck targetMs=$target playing=$isPlaying mixing=$isMixing")
+        Log.i("SonicMixSeek", "request id=$requestId deck=$activeDeck targetMs=$target t=${SystemClock.elapsedRealtime()} playing=$isPlaying mixing=$isMixing")
         activityScope.launch {
             if (isMixing) {
                 isMixing = false
@@ -552,7 +566,7 @@ class MainActivity : ComponentActivity() {
             crossfadeValue = 0f
             NativeAudio.nativeSetGain(activeDeck, 1f)
             NativeAudio.nativeSetGain(1 - activeDeck, 0f)
-            val success = runCatching { deck(activeDeck).seekTo(target) }.getOrDefault(false)
+            val success = runCatching { deck(activeDeck).seekTo(target, requestId.toLong()) }.getOrDefault(false)
             if (requestId != seekRequestId) return@launch
             if (success) {
                 positionBaseMs = target
@@ -562,7 +576,7 @@ class MainActivity : ComponentActivity() {
                 lastClock = if (isPlaying) SystemClock.elapsedRealtime() else 0L
                 loadUpcoming()
                 status = "已跳转至 " + (target / 1000L) + " 秒"
-                Log.i("SonicMixSeek", "complete id=$requestId targetMs=$target outputFrames=${NativeAudio.nativeGetOutputFrames()} playing=$isPlaying")
+                Log.i("SonicMixSeek", "complete id=$requestId targetMs=$target t=${SystemClock.elapsedRealtime()} outputFrames=${NativeAudio.nativeGetOutputFrames()} playing=$isPlaying mixing=$isMixing crossfade=$crossfadeValue")
             } else {
                 status = "跳转失败，请重试"
                 Log.w("SonicMixSeek", "failed id=$requestId targetMs=$target")
