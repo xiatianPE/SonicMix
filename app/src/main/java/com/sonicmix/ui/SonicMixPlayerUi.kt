@@ -198,7 +198,8 @@ fun SonicMixPlayerUi(
                     bpmById[current.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 8.dp)) }
                     Spacer(Modifier.height(12.dp))
                     val progress = if (current.durationMs > 0) (positionMs.toFloat() / current.durationMs).coerceIn(0f, 1f) else 0f
-                    // TODO: 尚未实现真正的 seek；MediaCodecDeck 目前没有安全的跳转管线。保持禁用，避免假装跳转成功。\n                    Slider(value = progress, onValueChange = {}, enabled = false,
+                    // TODO: 尚未实现真正的 seek；MediaCodecDeck 目前没有安全的跳转管线。保持禁用，避免假装跳转成功。
+                    Slider(value = progress, onValueChange = {}, enabled = false,
                         colors = SliderDefaults.colors(disabledThumbColor = DeckA, disabledActiveTrackColor = DeckA))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(time(positionMs), color = Muted, fontSize = 11.sp)
