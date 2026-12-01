@@ -35,6 +35,7 @@ private val DeckB = Color(0xFF3DDBD9)
 private val TextMain = Color(0xFFF2ECF7)
 private val Muted = Color(0xFFA396B5)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SonicMixPlayerUi(
     tracks: List<Track>,
