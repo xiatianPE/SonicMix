@@ -198,6 +198,10 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         bpmAnalyzing[track.id] = false
                         if (bpm != null) bpmById[track.id] = bpm
+                        if (smartDJEnabled && currentIndex in tracks.indices && !isMixing) {
+                            rebuildSmartQueue(currentIndex)
+                            if (isPlaying) loadUpcoming()
+                        }
                     }
                 }
             }
@@ -456,7 +460,7 @@ private fun PlayerScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
                             if (isMixing) "正在对齐节拍 · 低音互换中"
-                            else "${bpmById[current.id]?.let { "$it BPM" } ?: "BPM 分析中"} · AutoMix 就绪",
+                            else "${bpmById[current.id]?.let { "$it BPM" } ?: if (bpmAnalyzing[current.id] == true) "BPM 分析中" else "BPM —"} · AutoMix 就绪",
                             color = accent, fontSize = 11.sp
                         )
                         Text(formatTime(positionMs) + " / " + formatTime(current.durationMs), color = Color.White.copy(alpha = .62f), fontSize = 11.sp)
