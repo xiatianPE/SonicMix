@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
     private var mixStartPositionBase = 0L
     private var lastClock = 0L
     private var mixCompleted = false
-    private var autoMixEnabled = true
+    private var autoMixEnabled by mutableStateOf(true)
     private lateinit var deckA: MediaCodecDeck
     private lateinit var deckB: MediaCodecDeck
     private val handler = Handler(Looper.getMainLooper())
@@ -203,28 +203,31 @@ class MainActivity : ComponentActivity() {
             if (error != null) runOnUiThread { status = "解码错误：$error" }
         }
         setContent {
-            SonicMixTheme(accent) {
-                PlayerScreen(
-                    tracks = tracks,
-                    currentIndex = currentIndex,
-                    isPlaying = isPlaying,
-                    isMixing = isMixing,
-                    positionMs = positionMs,
-                    status = status,
-                    accent = accent,
-                    displayOrder = queueOrder.toList(),
-                    bpmById = bpmById,
-                    bpmAnalyzing = bpmAnalyzing,
-                    smartDJEnabled = smartDJEnabled,
-                    onToggleSmartDJ = { setSmartDJ(!smartDJEnabled) },
-                    onSelect = ::selectTrack,
-                    onPrevious = { previousTrackIndex()?.let(::playIndex) },
-                    onNext = { nextTrackIndex()?.let(::playIndex) },
-                    onToggle = ::togglePlayback,
-                    onTestMix = { beginMix(true) },
-                    onRefresh = ::scanMusic
-                )
-            }
+            com.sonicmix.ui.SonicMixPlayerUi(
+                tracks = tracks.toList(),
+                currentIndex = currentIndex,
+                isPlaying = isPlaying,
+                isMixing = isMixing,
+                positionMs = positionMs,
+                status = status,
+                bpmById = bpmById.toMap(),
+                bpmAnalyzing = bpmAnalyzing.toMap(),
+                smartDjEnabled = smartDJEnabled,
+                autoMixEnabled = autoMixEnabled,
+                activeDeck = activeDeck,
+                displayOrder = queueOrder.toList(),
+                onToggleSmartDJ = ::setSmartDJ,
+                onSelect = ::selectTrack,
+                onPrevious = { previousTrackIndex()?.let(::playIndex) },
+                onNext = { nextTrackIndex()?.let(::playIndex) },
+                onTogglePlayback = ::togglePlayback,
+                onAutoMixChange = {
+                    autoMixEnabled = it
+                    status = if (it) "AutoMix 已开启 · 将在曲目剩余 4 秒时自动衔接"
+                             else "AutoMix 已关闭"
+                },
+                onRefresh = ::scanMusic,
+            )
         }
         audioManager = getSystemService(AudioManager::class.java)
         val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
