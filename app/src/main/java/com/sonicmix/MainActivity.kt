@@ -48,10 +48,20 @@ import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.Track
 import com.sonicmix.playback.MediaCodecDeck
 import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.max
 
 class MainActivity : ComponentActivity() {
     private val tracks = mutableStateListOf<Track>()
+    private val queueOrder = mutableStateListOf<Int>()
+    private val bpmById = mutableStateMapOf<Long, Int>()
+    private val bpmAnalyzing = mutableStateMapOf<Long, Boolean>()
+    private var smartDJEnabled by mutableStateOf(false)
+    private val bpmExecutor = Executors.newFixedThreadPool(2) { task ->
+        Thread(task, "SonicMix-BPM").apply { priority = Thread.MIN_PRIORITY }
+    }
+    private val bpmPrefs by lazy { getSharedPreferences("sonicmix_bpm_cache", MODE_PRIVATE) }
     private var currentIndex by mutableIntStateOf(-1)
     private var isPlaying by mutableStateOf(false)
     private var isMixing by mutableStateOf(false)
@@ -87,7 +97,7 @@ class MainActivity : ComponentActivity() {
                 } else if (autoMixEnabled && remaining <= 4_000L && tracks.size > 1) {
                     beginMix(false)
                 } else if (remaining <= 0L) {
-                    if (tracks.size > 1) playIndex((currentIndex + 1) % tracks.size)
+                    if (tracks.size > 1) nextTrackIndex()?.let(::playIndex)
                     else {
                         isPlaying = false
                         status = "播放列表已结束"
@@ -119,9 +129,14 @@ class MainActivity : ComponentActivity() {
                     positionMs = positionMs,
                     status = status,
                     accent = accent,
-                    onSelect = ::playIndex,
-                    onPrevious = { if (tracks.isNotEmpty()) playIndex((currentIndex - 1 + tracks.size) % tracks.size) },
-                    onNext = { if (tracks.isNotEmpty()) playIndex((currentIndex + 1) % tracks.size) },
+                    displayOrder = queueOrder.toList(),
+                    bpmById = bpmById,
+                    bpmAnalyzing = bpmAnalyzing,
+                    smartDJEnabled = smartDJEnabled,
+                    onToggleSmartDJ = { setSmartDJ(!smartDJEnabled) },
+                    onSelect = ::selectTrack,
+                    onPrevious = { previousTrackIndex()?.let(::playIndex) },
+                    onNext = { nextTrackIndex()?.let(::playIndex) },
                     onToggle = ::togglePlayback,
                     onTestMix = { beginMix(true) },
                     onRefresh = ::scanMusic
@@ -155,13 +170,103 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     tracks.clear()
                     tracks.addAll(found)
-                    status = "找到 ${found.size} 首歌曲（已过滤短音频）"
+                    queueOrder.clear()
+                    queueOrder.addAll(found.indices)
+                    bpmById.clear()
+                    bpmAnalyzing.clear()
+                    scheduleBpmAnalysis(found)
+                    status = "找到 ${found.size} 首歌曲（已去重，BPM 后台分析中）"
                     if (found.isEmpty()) status = "没有找到时长达到 45 秒的音乐"
                 }
             } catch (t: Throwable) {
                 runOnUiThread { status = "扫描失败：${t.message}" }
             }
         }.start()
+    }
+
+    private fun scheduleBpmAnalysis(items: List<Track>) {
+        items.forEach { track ->
+            val cacheKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
+            if (bpmPrefs.contains(cacheKey)) {
+                val cached = bpmPrefs.getInt(cacheKey, -1)
+                if (cached > 0) bpmById[track.id] = cached
+            } else {
+                bpmAnalyzing[track.id] = true
+                bpmExecutor.execute {
+                    val bpm = com.sonicmix.library.BpmAnalyzer.analyze(this, track.uri)
+                    bpmPrefs.edit().putInt(cacheKey, bpm ?: -1).apply()
+                    runOnUiThread {
+                        bpmAnalyzing[track.id] = false
+                        if (bpm != null) bpmById[track.id] = bpm
+                    }
+                }
+            }
+        }
+    }
+
+    private fun selectTrack(index: Int) {
+        if (smartDJEnabled) rebuildSmartQueue(index)
+        playIndex(index)
+    }
+
+    private fun setSmartDJ(enabled: Boolean) {
+        smartDJEnabled = enabled
+        if (!enabled) {
+            queueOrder.clear()
+            queueOrder.addAll(tracks.indices)
+            status = "Smart DJ 已关闭 · 恢复曲库默认顺序"
+        } else {
+            if (currentIndex in tracks.indices) rebuildSmartQueue(currentIndex)
+            else {
+                queueOrder.clear()
+                queueOrder.addAll(tracks.indices)
+            }
+            status = "Smart DJ 已开启 · BPM 最近邻排序"
+        }
+    }
+
+    private fun rebuildSmartQueue(startIndex: Int) {
+        if (startIndex !in tracks.indices) return
+        val remaining = tracks.indices.filter { it != startIndex }.toMutableList()
+        val sorted = mutableListOf(startIndex)
+        var cursor = startIndex
+        while (remaining.isNotEmpty()) {
+            val currentBpm = bpmById[tracks[cursor].id]
+            val next = if (currentBpm == null) {
+                remaining.minOrNull()!!
+            } else {
+                remaining.minWithOrNull(
+                    compareBy<Int> { candidate ->
+                        val candidateBpm = bpmById[tracks[candidate].id]
+                        if (candidateBpm == null) Int.MAX_VALUE
+                        else minOf(
+                            abs(currentBpm - candidateBpm),
+                            abs(currentBpm * 2 - candidateBpm),
+                            abs(currentBpm - candidateBpm * 2)
+                        )
+                    }.thenBy { it }
+                )!!
+            }
+            sorted += next
+            remaining.remove(next)
+            cursor = next
+        }
+        queueOrder.clear()
+        queueOrder.addAll(sorted)
+    }
+
+    private fun nextTrackIndex(): Int? {
+        if (tracks.isEmpty()) return null
+        val order = if (queueOrder.isEmpty()) tracks.indices.toList() else queueOrder
+        val position = order.indexOf(currentIndex)
+        return if (position < 0) order.firstOrNull() else order[(position + 1) % order.size]
+    }
+
+    private fun previousTrackIndex(): Int? {
+        if (tracks.isEmpty()) return null
+        val order = if (queueOrder.isEmpty()) tracks.indices.toList() else queueOrder
+        val position = order.indexOf(currentIndex)
+        return if (position < 0) order.firstOrNull() else order[(position - 1 + order.size) % order.size]
     }
 
     private fun playIndex(index: Int) {
@@ -197,7 +302,7 @@ class MainActivity : ComponentActivity() {
 
     private fun loadUpcoming() {
         if (tracks.size < 2) return
-        val next = (currentIndex + 1) % tracks.size
+        val next = nextTrackIndex() ?: return
         mixTargetDeck = 1 - activeDeck
         NativeAudio.nativeSetGain(mixTargetDeck, 0f)
         deck(mixTargetDeck).start(tracks[next].uri)
@@ -225,7 +330,7 @@ class MainActivity : ComponentActivity() {
         val oldDeck = activeDeck
         val oldTrackDuration = tracks[currentIndex].durationMs
         activeDeck = mixTargetDeck
-        currentIndex = (currentIndex + 1) % tracks.size
+        currentIndex = nextTrackIndex() ?: ((currentIndex + 1) % tracks.size)
         positionMs = max(0L, positionMs - oldTrackDuration)
         isMixing = false
         mixCompleted = true
@@ -266,6 +371,7 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacks(tick)
         deckA.stop()
         deckB.stop()
+        bpmExecutor.shutdownNow()
         if (engineStarted) NativeAudio.nativeStop()
         super.onDestroy()
     }
@@ -287,6 +393,11 @@ private fun SonicMixTheme(accent: Color, content: @Composable () -> Unit) {
 @Composable
 private fun PlayerScreen(
     tracks: List<Track>,
+    displayOrder: List<Int>,
+    bpmById: Map<Long, Int>,
+    bpmAnalyzing: Map<Long, Boolean>,
+    smartDJEnabled: Boolean,
+    onToggleSmartDJ: () -> Unit,
     currentIndex: Int,
     isPlaying: Boolean,
     isMixing: Boolean,
@@ -316,7 +427,15 @@ private fun PlayerScreen(
                     Text("SonicMix", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                     Text("YOUR MUSIC · AUTOMIX", color = Color.White.copy(alpha = .55f), fontSize = 10.sp, letterSpacing = 2.sp)
                 }
-                TextButton(onClick = onRefresh) { Text("刷新曲库") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(
+                        selected = smartDJEnabled,
+                        onClick = onToggleSmartDJ,
+                        label = { Text("Smart DJ", fontSize = 11.sp) }
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    TextButton(onClick = onRefresh) { Text("刷新曲库") }
+                }
             }
             if (current != null) {
                 Column(
@@ -335,7 +454,11 @@ private fun PlayerScreen(
                     Text(current.artist, color = Color.White.copy(alpha = .62f), fontSize = 14.sp, maxLines = 1)
                     Spacer(Modifier.height(14.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (isMixing) "正在对齐节拍 · 低音互换中" else "BPM — · AutoMix 就绪", color = accent, fontSize = 11.sp)
+                        Text(
+                            if (isMixing) "正在对齐节拍 · 低音互换中"
+                            else "${bpmById[current.id]?.let { "$it BPM" } ?: "BPM 分析中"} · AutoMix 就绪",
+                            color = accent, fontSize = 11.sp
+                        )
                         Text(formatTime(positionMs) + " / " + formatTime(current.durationMs), color = Color.White.copy(alpha = .62f), fontSize = 11.sp)
                     }
                     Spacer(Modifier.height(8.dp))
@@ -368,7 +491,11 @@ private fun PlayerScreen(
                 Text("${tracks.size} 首", color = Color.White.copy(alpha = .5f), fontSize = 12.sp)
             }
             LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
-                itemsIndexed(tracks, key = { _, item -> item.id }) { index, track ->
+                itemsIndexed(
+                    if (displayOrder.isEmpty()) tracks.indices.toList() else displayOrder,
+                    key = { _, trackIndex -> tracks[trackIndex].id }
+                ) { _, index ->
+                    val track = tracks[index]
                     val selected = index == currentIndex
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
@@ -387,8 +514,16 @@ private fun PlayerScreen(
                             Text(track.title, color = if (selected) accent else Color.White, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(track.artist, color = Color.White.copy(alpha = .52f), fontSize = 12.sp, maxLines = 1)
                         }
-                        if (selected) Icon(Icons.Default.GraphicEq, null, tint = accent)
-                        else Text(formatTime(track.durationMs), color = Color.White.copy(alpha = .48f), fontSize = 11.sp)
+                        val bpm = bpmById[track.id]
+                        Text(
+                            when {
+                                bpm != null -> "$bpm BPM"
+                                bpmAnalyzing[track.id] == true -> "···"
+                                else -> "—"
+                            },
+                            color = if (selected) accent else Color.White.copy(alpha = .55f),
+                            fontSize = 11.sp
+                        )
                     }
                 }
             }
