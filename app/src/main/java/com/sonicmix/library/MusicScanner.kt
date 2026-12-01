@@ -2,7 +2,9 @@ package com.sonicmix.library
 
 import android.content.ContentUris
 import android.content.Context
+import android.net.Uri
 import android.provider.MediaStore
+import java.util.Locale
 
 object MusicScanner {
     fun scan(context: Context): List<Track> {
@@ -13,9 +15,13 @@ object MusicScanner {
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.MIME_TYPE
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.DATA,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.BITRATE,
+            MediaStore.Audio.Media.DATE_MODIFIED
         )
-        val result = mutableListOf<Track>()
+        val byFingerprint = LinkedHashMap<String, Track>()
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?"
         context.contentResolver.query(
             collection, projection, selection, arrayOf("45000"),
@@ -26,23 +32,52 @@ object MusicScanner {
             val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
             val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            fun longColumn(name: String): Int = cursor.getColumnIndex(name)
+            val pathCol = longColumn(MediaStore.Audio.Media.DATA)
+            val sizeCol = longColumn(MediaStore.Audio.Media.SIZE)
+            val bitrateCol = longColumn(MediaStore.Audio.Media.BITRATE)
+            val modifiedCol = longColumn(MediaStore.Audio.Media.DATE_MODIFIED)
+
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
                 val albumId = cursor.getLong(albumIdCol)
+                val title = cursor.getString(titleCol)?.trim()?.ifEmpty { "Unknown" } ?: "Unknown"
+                val artist = cursor.getString(artistCol)?.trim()?.ifEmpty { "Unknown artist" } ?: "Unknown artist"
                 val uri = ContentUris.withAppendedId(collection, id)
-                val artUri = ContentUris.withAppendedId(
-                    android.net.Uri.parse("content://media/external/audio/albumart"), albumId
+                val path = if (pathCol >= 0) cursor.getString(pathCol)?.takeIf { it.isNotBlank() } ?: uri.toString() else uri.toString()
+                val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+                val bitrate = if (bitrateCol >= 0 && !cursor.isNull(bitrateCol)) cursor.getLong(bitrateCol) else 0L
+                val modified = if (modifiedCol >= 0 && !cursor.isNull(modifiedCol)) cursor.getLong(modifiedCol) else 0L
+                val duration = cursor.getLong(durationCol)
+                val artUri: Uri = ContentUris.withAppendedId(
+                    Uri.parse("content://media/external/audio/albumart"), albumId
                 )
-                result += Track(
+                val track = Track(
                     id = id,
-                    title = cursor.getString(titleCol) ?: "Unknown",
-                    artist = cursor.getString(artistCol) ?: "Unknown artist",
+                    title = title,
+                    artist = artist,
                     uri = uri,
-                    durationMs = cursor.getLong(durationCol),
-                    albumArtUri = artUri
+                    durationMs = duration,
+                    albumArtUri = artUri,
+                    filePath = path,
+                    fileSizeBytes = size,
+                    bitrate = bitrate,
+                    modifiedTimeSec = modified
                 )
+                val fingerprint = "${title.trim().lowercase(Locale.ROOT)}_${artist.trim().lowercase(Locale.ROOT)}_${duration / 2000L}"
+                val existing = byFingerprint[fingerprint]
+                if (existing == null || betterQuality(track, existing)) {
+                    byFingerprint[fingerprint] = track
+                }
             }
         }
-        return result
+        return byFingerprint.values.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+    }
+
+    private fun betterQuality(candidate: Track, existing: Track): Boolean {
+        if (candidate.fileSizeBytes != existing.fileSizeBytes) {
+            return candidate.fileSizeBytes > existing.fileSizeBytes
+        }
+        return candidate.bitrate > existing.bitrate
     }
 }
