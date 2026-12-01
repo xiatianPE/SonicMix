@@ -1,8 +1,69 @@
 #include "AudioEngine.h"
+
+#include <android/log.h>
 #include <cmath>
+#include <chrono>
+#include <thread>
+
+#define SM_TAG "SonicMixAudio"
+#define SM_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, SM_TAG, __VA_ARGS__)
+#define SM_LOGW(...) __android_log_print(ANDROID_LOG_WARN, SM_TAG, __VA_ARGS__)
 
 namespace sonicmix {
-bool AudioEngine::start() {
+bool RingBuffer::write(const float* src, uint32_t frames) noexcept {
+    if (!src || frames == 0 || frames > kCapacityFrames ||
+        clearRequested_.load(std::memory_order_acquire)) return false;
+
+    const uint32_t write = writePos_.load(std::memory_order_relaxed);
+    const uint32_t read = readPos_.load(std::memory_order_acquire);
+    const uint32_t used = write - read;
+    if (frames > kCapacityFrames - used) return false;
+
+    const uint32_t sampleIndex = (write & kRingMask) * 2u;
+    for (uint32_t i = 0; i < frames * 2u; ++i)
+        samples_[(sampleIndex + i) & (kCapacityFrames * 2u - 1u)] = src[i];
+
+    writePos_.store(write + frames, std::memory_order_release);
+    return true;
+}
+
+uint32_t RingBuffer::read(float* dst, uint32_t frames) noexcept {
+    // Only the callback mutates readPos_. A clear request is acknowledged
+    // after the old write position is consumed, before the producer resumes.
+    if (clearRequested_.load(std::memory_order_acquire)) {
+        const uint32_t write = writePos_.load(std::memory_order_acquire);
+        readPos_.store(write, std::memory_order_release);
+        clearRequested_.store(false, std::memory_order_release);
+    }
+
+    const uint32_t read = readPos_.load(std::memory_order_relaxed);
+    const uint32_t write = writePos_.load(std::memory_order_acquire);
+    const uint32_t available = write - read;
+    const uint32_t count = std::min(frames, available);
+
+    const uint32_t sampleIndex = (read & kRingMask) * 2u;
+    for (uint32_t i = 0; i < count * 2u; ++i)
+        dst[i] = samples_[(sampleIndex + i) & (kCapacityFrames * 2u - 1u)];
+    if (count < frames) {
+        std::fill(dst + count * 2u, dst + frames * 2u, 0.0f);
+        underrunFrames_.fetch_add(frames - count, std::memory_order_relaxed);
+    }
+    readPos_.store(read + count, std::memory_order_release);
+    return count;
+}
+
+AudioEngine::AudioEngine()
+    : limiterReleaseCoeff_(std::exp(-1.0f / (0.080f * 48000.0f))),
+      recoveryThread_(&AudioEngine::recoveryLoop, this) {}
+
+AudioEngine::~AudioEngine() {
+    shuttingDown_.store(true, std::memory_order_release);
+    recoveryCv_.notify_one();
+    if (recoveryThread_.joinable()) recoveryThread_.join();
+    stop();
+}
+
+bool AudioEngine::openStreamLocked() {
     if (stream_) return true;
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
@@ -11,34 +72,110 @@ bool AudioEngine::start() {
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(kChannels)
         ->setSampleRate(48000)
-        ->setDataCallback(this);
+        ->setDataCallback(this)
+        ->setErrorCallback(this);
+
     const auto result = builder.openStream(stream_);
-    if (result != oboe::Result::OK || !stream_) return false;
-    return stream_->requestStart() == oboe::Result::OK;
+    if (result != oboe::Result::OK || !stream_) {
+        SM_LOGE("openStream failed: %s", oboe::convertToText(result));
+        stream_.reset();
+        return false;
+    }
+    const auto startResult = stream_->requestStart();
+    if (startResult != oboe::Result::OK) {
+        SM_LOGE("requestStart failed: %s", oboe::convertToText(startResult));
+        stream_->close();
+        stream_.reset();
+        return false;
+    }
+    SM_LOGE("Oboe output started: rate=%d channels=%d burst=%d",
+            stream_->getSampleRate(), stream_->getChannelCount(),
+            stream_->getFramesPerBurst());
+    return true;
+}
+
+bool AudioEngine::start() {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    return openStreamLocked();
 }
 
 void AudioEngine::stop() {
+    std::lock_guard<std::mutex> lock(streamMutex_);
     if (stream_) {
         stream_->requestStop();
         stream_->close();
         stream_.reset();
     }
-    paused_.store(false);
+    paused_.store(false, std::memory_order_relaxed);
+}
+
+bool AudioEngine::restart() {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (stream_) {
+        stream_->requestStop();
+        stream_->close();
+        stream_.reset();
+    }
+    return openStreamLocked();
 }
 
 bool AudioEngine::push(int deck, const float* pcm, uint32_t frames) {
-    if (deck < 0 || deck > 1 || pcm == nullptr) return false;
+    if (deck < 0 || deck > 1 || !pcm) return false;
     return decks_[deck].write(pcm, frames);
 }
 
 void AudioEngine::setGain(int deck, float gain) {
     if (deck < 0 || deck > 1) return;
-    gains_[deck].store(std::clamp(gain, 0.0f, 1.0f),
-                       std::memory_order_relaxed);
+    gains_[deck].store(std::clamp(gain, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
 void AudioEngine::clearDeck(int deck) {
-    if (deck >= 0 && deck <= 1) decks_[deck].reset();
+    if (deck >= 0 && deck <= 1) decks_[deck].requestClear();
+}
+
+uint64_t AudioEngine::underrunFrames(int deck) const noexcept {
+    if (deck < 0 || deck > 1) return 0;
+    return decks_[deck].underrunFrames();
+}
+
+void AudioEngine::onErrorAfterClose(oboe::AudioStream*, oboe::Result error) {
+    // Oboe error callback is not the audio data callback. Do not reopen inline:
+    // signal the dedicated control thread, which serializes stream lifecycle.
+    SM_LOGW("Oboe onErrorAfterClose: %s; scheduling stream recovery",
+            oboe::convertToText(error));
+    recoveryRequested_.store(true, std::memory_order_release);
+    recoveryCv_.notify_one();
+}
+
+void AudioEngine::recoveryLoop() {
+    while (!shuttingDown_.load(std::memory_order_acquire)) {
+        std::unique_lock<std::mutex> waitLock(recoveryMutex_);
+        recoveryCv_.wait(waitLock, [this] {
+            return shuttingDown_.load(std::memory_order_acquire) ||
+                   recoveryRequested_.load(std::memory_order_acquire);
+        });
+        waitLock.unlock();
+        if (shuttingDown_.load(std::memory_order_acquire)) break;
+        if (!recoveryRequested_.exchange(false, std::memory_order_acq_rel)) continue;
+
+        bool opened = false;
+        for (int attempt = 0; attempt < 10 && !shuttingDown_.load(); ++attempt) {
+            {
+                std::lock_guard<std::mutex> lock(streamMutex_);
+                if (stream_) {
+                    stream_->close();
+                    stream_.reset();
+                }
+                opened = openStreamLocked();
+            }
+            if (opened) {
+                SM_LOGW("Oboe stream recovered after %d attempt(s)", attempt + 1);
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+        if (!opened) SM_LOGE("Oboe recovery failed after 10 attempts");
+    }
 }
 
 oboe::DataCallbackResult AudioEngine::onAudioReady(
@@ -50,27 +187,51 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         return oboe::DataCallbackResult::Continue;
     }
 
-    constexpr int kMaxFrames = 2048;
-    if (numFrames > kMaxFrames) {
+    constexpr int kMaxCallbackFrames = 2048;
+    if (numFrames > kMaxCallbackFrames) {
         std::fill(out, out + numFrames * 2, 0.0f);
         return oboe::DataCallbackResult::Continue;
     }
 
-    thread_local std::array<float, kMaxFrames * 2> a{};
-    thread_local std::array<float, kMaxFrames * 2> b{};
-    std::fill(a.begin(), a.begin() + numFrames * 2, 0.0f);
-    std::fill(b.begin(), b.begin() + numFrames * 2, 0.0f);
-
+    // Fixed-size stack buffers; no allocation, mutex, logging or JNI here.
+    std::array<float, kMaxCallbackFrames * 2> a{};
+    std::array<float, kMaxCallbackFrames * 2> b{};
     decks_[0].read(a.data(), static_cast<uint32_t>(numFrames));
     decks_[1].read(b.data(), static_cast<uint32_t>(numFrames));
     const float ga = gains_[0].load(std::memory_order_relaxed);
     const float gb = gains_[1].load(std::memory_order_relaxed);
+    const float master = masterGain_.load(std::memory_order_relaxed);
 
-    for (int i = 0; i < numFrames * 2; ++i) {
-        const float mixed = a[i] * ga + b[i] * gb;
-        // Temporary safety clamp. A look-ahead limiter is a later DSP stage.
-        out[i] = std::clamp(mixed, -1.0f, 1.0f);
+    constexpr float kCeiling = 0.89125094f; // -1 dBFS
+    for (int frame = 0; frame < numFrames; ++frame) {
+        const uint32_t write = limiterWrite_;
+        limiterDelay_[write * 2u] = (a[frame * 2] * ga + b[frame * 2] * gb) * master;
+        limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga + b[frame * 2 + 1] * gb) * master;
+        limiterWrite_ = (limiterWrite_ + 1u) % (kLookaheadFrames + 1u);
+        if (limiterCount_ < kLookaheadFrames + 1) ++limiterCount_;
+
+        if (limiterCount_ <= kLookaheadFrames) {
+            out[frame * 2] = 0.0f;
+            out[frame * 2 + 1] = 0.0f;
+            continue;
+        }
+
+        float peak = 0.0f;
+        for (uint32_t n = 0; n < limiterCount_; ++n) {
+            const uint32_t index = (limiterRead_ + n) % (kLookaheadFrames + 1u);
+            peak = std::max(peak, std::abs(limiterDelay_[index * 2u]));
+            peak = std::max(peak, std::abs(limiterDelay_[index * 2u + 1u]));
+        }
+        const float targetGain = peak > kCeiling ? kCeiling / peak : 1.0f;
+        if (targetGain < limiterGain_) limiterGain_ = targetGain; // instant attack
+        else limiterGain_ = 1.0f - (1.0f - limiterGain_) * limiterReleaseCoeff_;
+
+        const uint32_t read = limiterRead_;
+        out[frame * 2] = limiterDelay_[read * 2u] * limiterGain_;
+        out[frame * 2 + 1] = limiterDelay_[read * 2u + 1u] * limiterGain_;
+        limiterRead_ = (limiterRead_ + 1u) % (kLookaheadFrames + 1u);
+        --limiterCount_;
     }
     return oboe::DataCallbackResult::Continue;
 }
-}
+} // namespace sonicmix
