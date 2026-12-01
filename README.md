@@ -1,49 +1,81 @@
-# SonicMix 0.2 — Dual Deck playback foundation
+# SonicMix
 
-## What this build contains
-- Android API 29+ project scaffold.
-- Local audio library query through MediaStore.
-- Android MediaExtractor + MediaCodec decoding.
-- Two independent decoder workers (Deck A / Deck B).
-- PCM16 to float stereo conversion and linear resampling to 48 kHz.
-- Oboe low-latency output stream with two native ring buffers.
-- Basic play, pause, stop and per-deck gain JNI controls.
+SonicMix is an Android local-music-player engineering project targeting Android 10 (API 29) and newer. The current 0.2 baseline contains a MediaStore library scanner, two MediaCodec decoder decks, and an Oboe-based native stereo output mixer.
 
-## Supported input formats
-MP3, FLAC, WAV, AAC and M4A are supported when the Android device has a compatible platform extractor/decoder. Codec availability can vary by device and by the exact AAC/container variant.
+> This is an early playback foundation, not a finished AutoMix player. BPM/beat-grid/key/phrase analysis, pitch-preserving time stretch, automatic mix planning, EQ transitions, audio focus, and production UI are not implemented yet. Build and device behavior must be verified by CI and real-device testing.
 
-## Build requirements
-- Android Studio with JDK 17
+## Requirements
+
+- Android Studio / JDK 17
 - Android SDK Platform 35
-- Android NDK 27.2.12479018 and CMake 3.22.1
-- Internet access for Gradle and the Oboe Prefab dependency
+- Android NDK 27.2.12479018
+- CMake 3.22.1
+- Gradle 8.9 (the CI workflow generates the Gradle Wrapper before building)
 
-Open the project folder in Android Studio and let Gradle sync. Build and run on a physical Android device.
+## Third-party C++ libraries (Git submodules)
 
-## First test
-1. Grant media access.
-2. Select a song in the list.
-3. Tap \`Load A\`.
-4. Select a different song.
-5. Tap \`Load B\`.
-6. Deck A is initially audible; Deck B is decoded at zero gain.
-7. The current screen is a technical test harness, not the final Apple Music-style UI.
+Run these commands from the repository root if you want the libraries checked out as source submodules:
 
-## Important limitations in this milestone
-- No automatic crossfade yet.
-- No BPM / key / phrase analysis yet.
-- No time stretching yet.
-- The current PCM converter assumes 16-bit PCM output from MediaCodec. Some codecs/devices can produce other PCM encodings; add output-format handling before claiming universal decoder coverage.
-- The native output is fixed at 48 kHz. A simple linear resampler is used; production audio should use a higher-quality polyphase resampler.
-- The sample uses JNI float arrays for clarity. A production build should move PCM transfer to preallocated direct buffers or native decoding to reduce copying and GC pressure.
-- The current limiter is only a hard sample clamp, not a look-ahead limiter.
-- Device disconnect/reopen recovery and audio focus are not yet implemented.
+```bash
+git submodule add https://github.com/google/oboe.git third_party/oboe
+git submodule add https://github.com/aubio/aubio.git third_party/aubio
+git submodule add https://github.com/renatgarcia/soundtouch.git third_party/soundtouch
+git submodule update --init --recursive
+```
 
-This is an early engineering baseline for the next development iteration, not a finished AutoMix player. Compilation and real-device behavior still need verification.
+The current project obtains Oboe through the Gradle Prefab dependency (com.google.oboe:oboe:1.9.3). Adding the Oboe submodule is an alternative source-integration route, not required by the current CMake build. Aubio and SoundTouch are optional and are not wired into the current native target yet. Once integrated, update app/src/main/cpp/CMakeLists.txt to build/link them. Submodules are checked out recursively by GitHub Actions.
 
-## GitHub Actions cloud build
-The workflow at \`.github/workflows/android.yml\` builds a debug APK on pushes and pull requests to \`main\`, and supports manual runs through **Actions → Android CI → Run workflow**.
+## Local build
 
-The workflow installs JDK 17, Gradle 8.9, Android SDK 35, NDK 27.2.12479018 and CMake 3.22.1. The resulting APK is uploaded as a workflow artifact named \`SonicMix-debug-<commit>\`.
+If a Gradle Wrapper is present:
 
-To download it: open the repository's **Actions** tab, select a successful **Android CI** run, then download the \`SonicMix-debug-...\` artifact.
+```bash
+./gradlew assembleDebug
+```
+
+The cloud workflow currently installs Gradle 8.9, generates a wrapper, then runs the same ./gradlew --no-daemon assembleDebug command. For repeatable local builds, generate and commit the wrapper once:
+
+```bash
+gradle wrapper --gradle-version 8.9
+git add gradlew gradlew.bat gradle/wrapper
+git commit -m "Add Gradle wrapper"
+```
+
+## GitHub Actions: cloud APK build
+
+Workflow: .github/workflows/android-ci.yml
+
+- Runs on every push to main, pull requests targeting main, and manual dispatch.
+- Checks out Git submodules recursively.
+- Installs JDK 17, Android SDK Platform 35, Build Tools 35.0.0, NDK 27.2.12479018 and CMake 3.22.1.
+- Builds app-debug.apk and uploads it as a GitHub Actions artifact for 14 days.
+
+Open the repository's Actions tab, choose the latest Android CI run, and download the SonicMix-app-debug-... artifact after the run succeeds.
+
+## First push from a local project folder
+
+Create an empty GitHub repository first, then run these commands in the local project root (replace the URL if your repository differs):
+
+```bash
+git init
+git branch -M main
+git add .
+git commit -m "Initial SonicMix Android project"
+git remote add origin https://github.com/xiatianPE/SonicMix.git
+git push -u origin main
+```
+
+If origin already exists, update it instead of adding it again:
+
+```bash
+git remote set-url origin https://github.com/xiatianPE/SonicMix.git
+git push -u origin main
+```
+
+## Current 0.2 limitations
+
+- MediaCodec PCM conversion currently assumes 16-bit PCM output; some devices/codecs may use another PCM encoding.
+- The 48 kHz conversion currently uses a simple linear resampler; a production player should use a higher-quality resampler.
+- PCM is transferred through JNI float arrays; production code should use preallocated direct/native buffers to reduce copies and garbage collection.
+- The output clamp is not a look-ahead limiter.
+- Audio focus and robust audio-device disconnect/recovery are not implemented.
