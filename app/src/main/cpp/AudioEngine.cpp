@@ -59,6 +59,7 @@ uint32_t RingBuffer::read(float* dst, uint32_t frames) noexcept {
     if (count < frames) {
         std::fill(dst + count * 2u, dst + frames * 2u, 0.0f);
         underrunFrames_.fetch_add(frames - count, std::memory_order_relaxed);
+        underrunEvents_.fetch_add(1, std::memory_order_relaxed);
     }
     readPos_.store(read + count, std::memory_order_release);
     return count;
@@ -168,6 +169,19 @@ int32_t AudioEngine::streamState() noexcept {
     std::lock_guard<std::mutex> lock(streamMutex_);
     if (!stream_) return -1;
     return static_cast<int32_t>(stream_->getState());
+}
+
+uint64_t AudioEngine::underrunEvents(int deck) const noexcept {
+    if (deck < 0 || deck > 1) return 0;
+    return decks_[deck].underrunEvents();
+}
+
+float AudioEngine::masterGain() const noexcept {
+    return masterGain_.load(std::memory_order_relaxed);
+}
+
+bool AudioEngine::isPaused() const noexcept {
+    return paused_.load(std::memory_order_relaxed);
 }
 
 uint64_t AudioEngine::underrunFrames(int deck) const noexcept {
