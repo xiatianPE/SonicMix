@@ -28,6 +28,11 @@ public:
     void requestClear() noexcept {
         clearGeneration_.fetch_add(1, std::memory_order_release);
     }
+    std::array<uint64_t, 3> stats() const noexcept {
+        const uint32_t read = readPos_.load(std::memory_order_acquire);
+        const uint32_t write = writePos_.load(std::memory_order_acquire);
+        return {read, write, static_cast<uint32_t>(write - read)};
+    }
     uint64_t underrunFrames() const noexcept {
         return underrunFrames_.load(std::memory_order_relaxed);
     }
@@ -59,6 +64,9 @@ public:
     }
     void clearDeck(int deck);
     uint64_t underrunFrames(int deck) const noexcept;
+    std::array<uint64_t, 3> deckStats(int deck) const noexcept;
+    float gain(int deck) const noexcept;
+    int32_t streamState() noexcept;
     int64_t outputFrames() const noexcept { return outputFrames_.load(std::memory_order_relaxed); }
     int64_t outputLatencyFrames() noexcept;
     int32_t outputSampleRate() noexcept;
