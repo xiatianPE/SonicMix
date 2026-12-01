@@ -1,0 +1,51 @@
+# Gradle / Android build outputs
+.gradle/
+**/build/
+**/.gradle/
+local.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+*.ipr
+*.iws
+captures/
+.externalNativeBuild/
+.cxx/
+.navigation/
+
+# Native build outputs and caches
+.cmake/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.class
+
+# Signing keys and credentials
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+secrets.properties
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Logs and temporary files
+*.log
+tmp/
+temp/
+
+# Keep source code and Git submodule metadata tracked.
+!.gitmodules
