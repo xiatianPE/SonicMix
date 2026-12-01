@@ -31,7 +31,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private val commands = Channel<DeckCommand>(Channel.UNLIMITED)
 
     private sealed interface DeckCommand {
-        data class Seek(val positionMs: Long, val result: CompletableDeferred<Boolean>) : DeckCommand
+        data class Seek(val positionMs: Long, val requestId: Long, val result: CompletableDeferred<Boolean>) : DeckCommand
     }
 
     fun start(uri: Uri) {
@@ -55,10 +55,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     }
 
     /** Enqueue a seek; MediaExtractor/MediaCodec are touched only by the decoder worker. */
-    suspend fun seekTo(positionMs: Long): Boolean {
+    suspend fun seekTo(positionMs: Long, requestId: Long): Boolean {
         if (worker?.isActive != true) return false
         val result = CompletableDeferred<Boolean>()
-        commands.send(DeckCommand.Seek(positionMs.coerceAtLeast(0L), result))
+        commands.send(DeckCommand.Seek(positionMs.coerceAtLeast(0L), requestId, result))
         return result.await()
     }
 
@@ -96,16 +96,30 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             var outputEos = false
             val info = MediaCodec.BufferInfo()
             suspend fun applySeek(command: DeckCommand.Seek) {
-                extractor.seekTo(command.positionMs * 1_000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                val startedAt = android.os.SystemClock.elapsedRealtime()
                 val activeCodec = codec ?: error("Decoder is unavailable")
+                Log.i("SonicMixSeek", "decode-start id=${command.requestId} deck=$deck targetMs=${command.positionMs} t=$startedAt codecState=${activeCodec.state} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
+                logBufferSnapshot(command.requestId, "before")
+                extractor.seekTo(command.positionMs * 1_000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                Log.i("SonicMixSeek", "extractor-seek id=${command.requestId} deck=$deck sampleTimeUs=${extractor.sampleTime} targetMs=${command.positionMs}")
                 // flush() invalidates dequeued buffers; restart before queueing input again.
+                Log.i("SonicMixSeek", "flush-before id=${command.requestId} deck=$deck codecState=${activeCodec.state} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
                 activeCodec.flush()
+                Log.i("SonicMixSeek", "flush-after id=${command.requestId} deck=$deck codecState=${activeCodec.state} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
                 activeCodec.start()
+                Log.i("SonicMixSeek", "restart-after-flush id=${command.requestId} deck=$deck codecState=${activeCodec.state}")
                 NativeAudio.nativeClearDeck(deck)
                 resampler = SincResampler(rate)
                 inputEos = false
                 outputEos = false
-                Log.i(TAG, "Deck $deck seek applied: ${command.positionMs}ms; codec restarted")
+                Log.i("SonicMixSeek", "decode-end id=${command.requestId} deck=$deck targetMs=${command.positionMs} t=${android.os.SystemClock.elapsedRealtime()} codecState=${activeCodec.state} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
+                logBufferSnapshot(command.requestId, "immediate")
+                scope.launch {
+                    delay(100)
+                    logBufferSnapshot(command.requestId, "100ms")
+                    delay(400)
+                    logBufferSnapshot(command.requestId, "500ms")
+                }
                 command.result.complete(true)
             }
 
@@ -190,6 +204,11 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             try { codec?.release() } catch (_: Throwable) {}
             extractor.release()
         }
+    }
+
+    private fun logBufferSnapshot(requestId: Long, phase: String) {
+        val stats = NativeAudio.nativeGetDeckStats(deck)
+        Log.i("SonicMixBuffer", "id=$requestId deck=$deck phase=$phase readIndex=${stats.getOrElse(0) { -1L }} writeIndex=${stats.getOrElse(1) { -1L }} readableFrames=${stats.getOrElse(2) { -1L }} t=${android.os.SystemClock.elapsedRealtime()}")
     }
 
     private fun toStereoFloat(buffer: ByteBuffer, bytes: Int, channels: Int, encoding: Int): FloatArray {
