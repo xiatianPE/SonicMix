@@ -97,20 +97,35 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             val info = MediaCodec.BufferInfo()
             suspend fun applySeek(command: DeckCommand.Seek) {
                 extractor.seekTo(command.positionMs * 1_000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-                codec?.flush() ?: error("Decoder is unavailable")
+                val activeCodec = codec ?: error("Decoder is unavailable")
+                // flush() invalidates dequeued buffers; restart before queueing input again.
+                activeCodec.flush()
+                activeCodec.start()
                 NativeAudio.nativeClearDeck(deck)
                 resampler = SincResampler(rate)
                 inputEos = false
                 outputEos = false
+                Log.i(TAG, "Deck $deck seek applied: ${command.positionMs}ms; codec restarted")
                 command.result.complete(true)
+            }
+
+            fun takeLatestSeek(first: DeckCommand.Seek): DeckCommand.Seek {
+                var latest = first
+                while (true) {
+                    val next = commands.tryReceive().getOrNull() as? DeckCommand.Seek ?: break
+                    latest.result.complete(false)
+                    latest = next
+                }
+                return latest
             }
 
             while (true) {
                 currentCoroutineContext().ensureActive()
                 val pending = if (outputEos) commands.receive() else commands.tryReceive().getOrNull()
                 if (pending is DeckCommand.Seek) {
-                    try { applySeek(pending) }
-                    catch (t: Throwable) { pending.result.completeExceptionally(t); throw t }
+                    val latest = takeLatestSeek(pending)
+                    try { applySeek(latest) }
+                    catch (t: Throwable) { latest.result.completeExceptionally(t); throw t }
                     continue
                 }
                 if (outputEos) continue
@@ -141,17 +156,28 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                     }
                     MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                     else -> if (index >= 0) {
+                        var seekAfterRelease: DeckCommand.Seek? = null
                         try {
                             val out = codec.getOutputBuffer(index)
                             if (out != null && info.size > 0) {
                                 out.position(info.offset); out.limit(info.offset + info.size)
                                 val decoded = toStereoFloat(out.slice().order(ByteOrder.LITTLE_ENDIAN),
                                     info.size, channels, encoding)
-                                if (pushAll(resampler.process(decoded, false), ::applySeek)) continue
+                                seekAfterRelease = pushAll(resampler.process(decoded, false))
                             }
-                            outputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                            if (outputEos && pushAll(resampler.process(FloatArray(0), true), ::applySeek)) continue
-                        } finally { codec.releaseOutputBuffer(index, false) }
+                            if (seekAfterRelease == null) {
+                                outputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                                if (outputEos) seekAfterRelease = pushAll(resampler.process(FloatArray(0), true))
+                            }
+                        } finally {
+                            // Flush only after the dequeued output buffer has been released.
+                            codec.releaseOutputBuffer(index, false)
+                        }
+                        if (seekAfterRelease != null) {
+                            val latest = takeLatestSeek(seekAfterRelease!!)
+                            try { applySeek(latest) }
+                            catch (t: Throwable) { latest.result.completeExceptionally(t); throw t }
+                        }
                     }
                 }
             }
@@ -238,7 +264,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
         out[offset + 1] = right / 2.5f
     }
 
-    private suspend fun pushAll(pcm: FloatArray, handleSeek: suspend (DeckCommand.Seek) -> Unit): Boolean {
+    private suspend fun pushAll(pcm: FloatArray): DeckCommand.Seek? {
         var offset = 0
         val total = pcm.size / 2
         while (offset < total) {
@@ -253,15 +279,12 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             while (!NativeAudio.nativePush(deck, direct, frames)) {
                 currentCoroutineContext().ensureActive()
                 val pending = commands.tryReceive().getOrNull()
-                if (pending is DeckCommand.Seek) {
-                    handleSeek(pending)
-                    return true
-                }
+                if (pending is DeckCommand.Seek) return pending
                 delay(2)
             }
             offset += frames
         }
-        return false
+        return null
     }
 
     private fun intValue(f: MediaFormat, key: String, fallback: Int) =
