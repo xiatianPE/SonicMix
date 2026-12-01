@@ -22,7 +22,7 @@ android {
 
         externalNativeBuild {
             cmake {
-                cppFlags += "-std=c++20 -O2"
+                cppFlags += "-std=c++17 -O2"
                 arguments += "-DANDROID_STL=c++_shared"
             }
         }
@@ -51,6 +51,7 @@ android {
 
 dependencies {
     implementation("com.google.oboe:oboe:1.9.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
