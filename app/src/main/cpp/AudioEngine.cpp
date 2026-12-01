@@ -11,8 +11,9 @@
 
 namespace sonicmix {
 bool RingBuffer::write(const float* src, uint32_t frames) noexcept {
-    if (!src || frames == 0 || frames > kCapacityFrames ||
-        clearRequested_.load(std::memory_order_acquire)) return false;
+    if (!src || frames == 0 || frames > kCapacityFrames) return false;
+    const uint32_t generation = clearGeneration_.load(std::memory_order_acquire);
+    if (generation != clearAck_.load(std::memory_order_acquire)) return false;
 
     const uint32_t write = writePos_.load(std::memory_order_relaxed);
     const uint32_t read = readPos_.load(std::memory_order_acquire);
@@ -23,17 +24,25 @@ bool RingBuffer::write(const float* src, uint32_t frames) noexcept {
     for (uint32_t i = 0; i < frames * 2u; ++i)
         samples_[(sampleIndex + i) & (kCapacityFrames * 2u - 1u)] = src[i];
 
+    // A clear can race the copy. Never publish a block from an old generation.
+    if (clearGeneration_.load(std::memory_order_acquire) != generation) return false;
     writePos_.store(write + frames, std::memory_order_release);
+    // If clear raced the publish, request another callback-side discard.
+    if (clearGeneration_.load(std::memory_order_acquire) != generation) {
+        clearGeneration_.fetch_add(1, std::memory_order_release);
+        return false;
+    }
     return true;
 }
 
 void RingBuffer::serviceClear() noexcept {
-    // Only the Oboe callback advances readPos_. The producer remains blocked
-    // until the callback has discarded the previous generation.
-    if (clearRequested_.load(std::memory_order_acquire)) {
+    // Only the Oboe callback advances readPos_. Generation counters prevent
+    // a clear request racing a producer publish from exposing stale PCM.
+    const uint32_t generation = clearGeneration_.load(std::memory_order_acquire);
+    if (generation != clearAck_.load(std::memory_order_relaxed)) {
         const uint32_t write = writePos_.load(std::memory_order_acquire);
         readPos_.store(write, std::memory_order_release);
-        clearRequested_.store(false, std::memory_order_release);
+        clearAck_.store(generation, std::memory_order_release);
     }
 }
 
