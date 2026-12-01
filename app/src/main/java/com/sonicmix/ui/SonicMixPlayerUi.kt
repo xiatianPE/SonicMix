@@ -59,8 +59,12 @@ fun SonicMixPlayerUi(
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var crossfadeUi by remember { mutableFloatStateOf(if (activeDeck == 0) 0f else 1f) }
     val current = tracks.getOrNull(currentIndex)
-    val nextIndex = displayOrder.firstOrNull { it != currentIndex }
-        ?: tracks.indices.firstOrNull { it != currentIndex } ?: -1
+    val queuePosition = displayOrder.indexOf(currentIndex)
+    val nextIndex = if (displayOrder.size > 1 && queuePosition >= 0) {
+        displayOrder[(queuePosition + 1) % displayOrder.size]
+    } else {
+        tracks.indices.firstOrNull { it != currentIndex } ?: -1
+    }
     val next = tracks.getOrNull(nextIndex)
     val filtered = remember(tracks, query) {
         if (query.isBlank()) tracks else tracks.filter {
