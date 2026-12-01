@@ -74,6 +74,7 @@ private:
     std::atomic<float> gains_[2]{1.0f, 0.0f};
     std::atomic<float> masterGain_{1.0f};
     std::atomic<bool> paused_{false};
+    std::atomic<bool> engineEnabled_{false};
 
     // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
     std::array<float, (kLookaheadFrames + 1) * 2> limiterDelay_{};
