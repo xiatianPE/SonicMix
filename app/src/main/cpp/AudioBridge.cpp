@@ -79,3 +79,16 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeGetStreamState(JNIEnv*, jobject) {
     return static_cast<jint>(gEngine.streamState());
 }
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetUnderrunEvents(JNIEnv*, jobject, jint deck) {
+    return static_cast<jlong>(gEngine.underrunEvents(deck));
+}
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetMasterGain(JNIEnv*, jobject) {
+    return gEngine.masterGain();
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeIsPaused(JNIEnv*, jobject) {
+    return gEngine.isPaused() ? JNI_TRUE : JNI_FALSE;
+}
