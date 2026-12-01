@@ -8,7 +8,13 @@ data class Track(
     val artist: String,
     val uri: Uri,
     val durationMs: Long,
-    val albumArtUri: Uri?
+    val albumArtUri: Uri?,
+    val filePath: String = uri.toString(),
+    val fileSizeBytes: Long = 0L,
+    val bitrate: Long = 0L,
+    val modifiedTimeSec: Long = 0L
 ) {
+    fun bpmCacheKey(): String = "$filePath|$modifiedTimeSec"
+
     override fun toString(): String = "$title · $artist"
 }
