@@ -13,6 +13,9 @@ object NativeAudio {
     external fun nativeSetPaused(paused: Boolean)
     external fun nativeClearDeck(deck: Int)
     external fun nativeGetUnderrunFrames(deck: Int): Long
+    external fun nativeGetOutputFrames(): Long
+    external fun nativeGetOutputLatencyFrames(): Long
+    external fun nativeGetOutputSampleRate(): Int
 
     /** Direct-buffer write from the decoder coroutine; never called by Oboe callback. */
     external fun nativePush(deck: Int, pcm: ByteBuffer, frames: Int): Boolean

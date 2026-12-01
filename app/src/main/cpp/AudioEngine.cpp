@@ -159,6 +159,26 @@ uint64_t AudioEngine::underrunFrames(int deck) const noexcept {
     return decks_[deck].underrunFrames();
 }
 
+int64_t AudioEngine::outputLatencyFrames() noexcept {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (!stream_) return 0;
+    try {
+        const auto timestamp = stream_->getTimestamp(CLOCK_MONOTONIC);
+        if (!timestamp) return 0;
+        const int64_t written = stream_->getFramesWritten();
+        const int64_t presented = timestamp.value().position;
+        return std::max<int64_t>(0, written - presented);
+    } catch (...) {
+        return 0;
+    }
+}
+
+int32_t AudioEngine::outputSampleRate() noexcept {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (!stream_) return 48000;
+    try { return stream_->getSampleRate(); } catch (...) { return 48000; }
+}
+
 void AudioEngine::onErrorAfterClose(oboe::AudioStream*, oboe::Result error) {
     // Oboe error callback is not the audio data callback. Do not reopen inline:
     // signal the dedicated control thread, which serializes stream lifecycle.
@@ -206,6 +226,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     oboe::AudioStream*, void* audioData, int32_t numFrames) {
     auto* out = static_cast<float*>(audioData);
     if (numFrames <= 0) return oboe::DataCallbackResult::Continue;
+    outputFrames_.fetch_add(static_cast<int64_t>(numFrames), std::memory_order_relaxed);
     if (paused_.load(std::memory_order_relaxed)) {
         std::fill(out, out + numFrames * 2, 0.0f);
         return oboe::DataCallbackResult::Continue;

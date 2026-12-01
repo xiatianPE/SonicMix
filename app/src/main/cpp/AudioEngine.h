@@ -59,6 +59,9 @@ public:
     }
     void clearDeck(int deck);
     uint64_t underrunFrames(int deck) const noexcept;
+    int64_t outputFrames() const noexcept { return outputFrames_.load(std::memory_order_relaxed); }
+    int64_t outputLatencyFrames() noexcept;
+    int32_t outputSampleRate() noexcept;
 
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream*, void* audioData, int32_t numFrames) override;
@@ -75,6 +78,7 @@ private:
     std::atomic<float> masterGain_{1.0f};
     std::atomic<bool> paused_{false};
     std::atomic<bool> engineEnabled_{false};
+    std::atomic<int64_t> outputFrames_{0};
 
     // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
     std::array<float, (kLookaheadFrames + 1) * 2> limiterDelay_{};

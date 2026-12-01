@@ -35,6 +35,18 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeGetUnderrunFrames(JNIEnv*, jobject, jint deck) {
     return static_cast<jlong>(gEngine.underrunFrames(deck));
 }
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetOutputFrames(JNIEnv*, jobject) {
+    return static_cast<jlong>(gEngine.outputFrames());
+}
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetOutputLatencyFrames(JNIEnv*, jobject) {
+    return static_cast<jlong>(gEngine.outputLatencyFrames());
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetOutputSampleRate(JNIEnv*, jobject) {
+    return static_cast<jint>(gEngine.outputSampleRate());
+}
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativePush(JNIEnv* env, jobject, jint deck,
                                                jobject pcmBuffer, jint frames) {
