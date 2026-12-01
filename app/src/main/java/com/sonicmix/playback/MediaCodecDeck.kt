@@ -84,6 +84,8 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             codec = MediaCodec.createDecoderByType(selectedFormat.getString(MediaFormat.KEY_MIME)!!)
             codec.configure(selectedFormat, null, null, 0)
             codec.start()
+            // MediaCodec does not expose a public state property; track the documented lifecycle transitions here.
+            var codecState = "EXECUTING"
 
             var format = codec.outputFormat
             var rate = intValue(format, MediaFormat.KEY_SAMPLE_RATE,
@@ -98,21 +100,23 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             suspend fun applySeek(command: DeckCommand.Seek) {
                 val startedAt = android.os.SystemClock.elapsedRealtime()
                 val activeCodec = codec ?: error("Decoder is unavailable")
-                Log.i("SonicMixSeek", "decode-start id=${command.requestId} deck=$deck targetMs=${command.positionMs} t=$startedAt codecState=${activeCodec.state} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
+                Log.i("SonicMixSeek", "decode-start id=${command.requestId} deck=$deck targetMs=${command.positionMs} t=$startedAt codecState=$codecState codecName=${activeCodec.name} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
                 logBufferSnapshot(command.requestId, "before")
                 extractor.seekTo(command.positionMs * 1_000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
                 Log.i("SonicMixSeek", "extractor-seek id=${command.requestId} deck=$deck sampleTimeUs=${extractor.sampleTime} targetMs=${command.positionMs}")
                 // flush() invalidates dequeued buffers; restart before queueing input again.
-                Log.i("SonicMixSeek", "flush-before id=${command.requestId} deck=$deck codecState=${activeCodec.state} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
+                Log.i("SonicMixSeek", "flush-before id=${command.requestId} deck=$deck codecState=$codecState codecName=${activeCodec.name} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
                 activeCodec.flush()
-                Log.i("SonicMixSeek", "flush-after id=${command.requestId} deck=$deck codecState=${activeCodec.state} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
+                codecState = "FLUSHED"
+                Log.i("SonicMixSeek", "flush-after id=${command.requestId} deck=$deck codecState=$codecState codecName=${activeCodec.name} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
                 activeCodec.start()
-                Log.i("SonicMixSeek", "restart-after-flush id=${command.requestId} deck=$deck codecState=${activeCodec.state}")
+                codecState = "EXECUTING"
+                Log.i("SonicMixSeek", "restart-after-flush id=${command.requestId} deck=$deck codecState=$codecState codecName=${activeCodec.name}")
                 NativeAudio.nativeClearDeck(deck)
                 resampler = SincResampler(rate)
                 inputEos = false
                 outputEos = false
-                Log.i("SonicMixSeek", "decode-end id=${command.requestId} deck=$deck targetMs=${command.positionMs} t=${android.os.SystemClock.elapsedRealtime()} codecState=${activeCodec.state} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
+                Log.i("SonicMixSeek", "decode-end id=${command.requestId} deck=$deck targetMs=${command.positionMs} t=${android.os.SystemClock.elapsedRealtime()} codecState=$codecState codecName=${activeCodec.name} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
                 logBufferSnapshot(command.requestId, "immediate")
                 scope.launch {
                     delay(100)
