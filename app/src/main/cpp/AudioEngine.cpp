@@ -108,10 +108,15 @@ bool AudioEngine::openStreamLocked() {
 
 bool AudioEngine::start() {
     std::lock_guard<std::mutex> lock(streamMutex_);
-    return openStreamLocked();
+    engineEnabled_.store(true, std::memory_order_release);
+    const bool ok = openStreamLocked();
+    if (!ok) engineEnabled_.store(false, std::memory_order_release);
+    return ok;
 }
 
 void AudioEngine::stop() {
+    engineEnabled_.store(false, std::memory_order_release);
+    recoveryRequested_.store(false, std::memory_order_release);
     std::lock_guard<std::mutex> lock(streamMutex_);
     if (stream_) {
         stream_->requestStop();
@@ -122,13 +127,17 @@ void AudioEngine::stop() {
 }
 
 bool AudioEngine::restart() {
+    engineEnabled_.store(true, std::memory_order_release);
+    recoveryRequested_.store(false, std::memory_order_release);
     std::lock_guard<std::mutex> lock(streamMutex_);
     if (stream_) {
         stream_->requestStop();
         stream_->close();
         stream_.reset();
     }
-    return openStreamLocked();
+    const bool ok = openStreamLocked();
+    if (!ok) engineEnabled_.store(false, std::memory_order_release);
+    return ok;
 }
 
 bool AudioEngine::push(int deck, const float* pcm, uint32_t frames) {
@@ -153,6 +162,7 @@ uint64_t AudioEngine::underrunFrames(int deck) const noexcept {
 void AudioEngine::onErrorAfterClose(oboe::AudioStream*, oboe::Result error) {
     // Oboe error callback is not the audio data callback. Do not reopen inline:
     // signal the dedicated control thread, which serializes stream lifecycle.
+    if (!engineEnabled_.load(std::memory_order_acquire)) return;
     SM_LOGW("Oboe onErrorAfterClose: %s; scheduling stream recovery",
             oboe::convertToText(error));
     recoveryRequested_.store(true, std::memory_order_release);
@@ -172,8 +182,10 @@ void AudioEngine::recoveryLoop() {
 
         bool opened = false;
         for (int attempt = 0; attempt < 10 && !shuttingDown_.load(); ++attempt) {
+            if (!engineEnabled_.load(std::memory_order_acquire)) break;
             {
                 std::lock_guard<std::mutex> lock(streamMutex_);
+                if (!engineEnabled_.load(std::memory_order_acquire)) break;
                 if (stream_) {
                     stream_->close();
                     stream_.reset();
