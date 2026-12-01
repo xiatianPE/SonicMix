@@ -320,14 +320,14 @@ class MainActivity : ComponentActivity() {
         if (!enabled) {
             queueOrder.clear()
             queueOrder.addAll(tracks.indices)
-            status = "Smart DJ 已关闭 · 恢复曲库默认顺序"
+            status = "智能 DJ 已关闭 · 恢复曲库默认顺序"
         } else {
             if (currentIndex in tracks.indices) rebuildSmartQueue(currentIndex)
             else {
                 queueOrder.clear()
                 queueOrder.addAll(tracks.indices)
             }
-            status = "Smart DJ 已开启 · BPM 最近邻排序"
+            status = "智能 DJ 已开启 · BPM 最近邻排序"
         }
     }
 
@@ -599,13 +599,13 @@ private fun PlayerScreen(
             Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("SonicMix", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                    Text("YOUR MUSIC · AUTOMIX", color = Color.White.copy(alpha = .55f), fontSize = 10.sp, letterSpacing = 2.sp)
+                    Text("本地音乐 · 自动混音", color = Color.White.copy(alpha = .55f), fontSize = 10.sp, letterSpacing = 2.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(
                         selected = smartDJEnabled,
                         onClick = onToggleSmartDJ,
-                        label = { Text("Smart DJ", fontSize = 11.sp) }
+                        label = { Text("智能 DJ", fontSize = 11.sp) }
                     )
                     Spacer(Modifier.width(6.dp))
                     TextButton(onClick = onRefresh) { Text("刷新曲库") }
