@@ -45,6 +45,8 @@ fun SonicMixPlayerUi(
     positionMs: Long,
     deckBPositionMs: Long,
     transitionSeconds: Int,
+    crossfadeValue: Float,
+    hasDeckB: Boolean,
     status: String,
     bpmById: Map<Long, Int>,
     bpmAnalyzing: Map<Long, Boolean>,
@@ -58,13 +60,14 @@ fun SonicMixPlayerUi(
     onNext: () -> Unit,
     onSeek: (Long) -> Unit,
     onTransitionSecondsChange: (Int) -> Unit,
+    onCrossfadeChange: (Float) -> Unit,
     onTogglePlayback: () -> Unit,
     onAutoMixChange: (Boolean) -> Unit,
     onRefresh: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
-    var crossfadeUi by remember { mutableFloatStateOf(if (activeDeck == 0) 0f else 1f) }
+    val crossfadeUi = crossfadeValue
     var transitionSecondsUi by remember(transitionSeconds) { mutableFloatStateOf(transitionSeconds.toFloat()) }
     var seeking by remember { mutableStateOf(false) }
     var seekProgress by remember { mutableFloatStateOf(0f) }
@@ -210,7 +213,7 @@ fun SonicMixPlayerUi(
                             Text("正在播放", color = TextMain, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.weight(1f))
                             Text(
-                                if (isMixing) "交叉淡化" else "Deck ${if (activeDeck == 0) "A" else "B"}",
+                                if (isMixing) "交叉淡化" else "Deck A · 主曲目",
                                 color = if (activeDeck == 0) DeckA else DeckB, fontSize = 11.sp
                             )
                         }
@@ -277,13 +280,11 @@ fun SonicMixPlayerUi(
                                 Switch(checked = autoMixEnabled, onCheckedChange = onAutoMixChange)
                             }
                             Spacer(Modifier.height(14.dp))
-                            DeckLine("A", DeckA, if (activeDeck == 0) current else next,
-                                active = activeDeck == 0, bpmById = bpmById,
-                                positionMs = if (activeDeck == 0) positionMs else deckBPositionMs)
+                            DeckLine("A", DeckA, current,
+                                active = true, bpmById = bpmById, positionMs = positionMs)
                             Spacer(Modifier.height(12.dp))
-                            DeckLine("B", DeckB, if (activeDeck == 1) current else next,
-                                active = activeDeck == 1, bpmById = bpmById,
-                                positionMs = if (activeDeck == 1) positionMs else deckBPositionMs)
+                            DeckLine("B", DeckB, next,
+                                active = isMixing, bpmById = bpmById, positionMs = deckBPositionMs)
                             Spacer(Modifier.height(16.dp))
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -292,7 +293,8 @@ fun SonicMixPlayerUi(
                             }
                             Slider(
                                 value = crossfadeUi,
-                                onValueChange = { crossfadeUi = it },
+                                onValueChange = onCrossfadeChange,
+                                enabled = hasDeckB && (!autoMixEnabled || isMixing),
                                 colors = SliderDefaults.colors(
                                     thumbColor = if (crossfadeUi < .5f) DeckA else DeckB,
                                     activeTrackColor = if (crossfadeUi < .5f) DeckA else DeckB

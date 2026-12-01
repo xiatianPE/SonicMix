@@ -67,8 +67,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     private val tracks = mutableStateListOf<Track>()
@@ -153,6 +156,8 @@ class MainActivity : ComponentActivity() {
     private var positionAnchorFrames by mutableLongStateOf(0L)
     private var mixTargetAnchorFrames by mutableLongStateOf(0L)
     private var transitionSeconds by mutableIntStateOf(4)
+    private var crossfadeValue by mutableFloatStateOf(0f)
+    private var manualOverrideForTrack = false
     private var accent by mutableStateOf(Color(0xFF6D5CE8))
     private var engineStarted = false
     private var playRequestId = 0
@@ -188,10 +193,13 @@ class MainActivity : ComponentActivity() {
                 if (isMixing) {
                     val fraction = ((positionMs - mixStartPosition) / mixDurationMs.toFloat()).coerceIn(0f, 1f)
                     val oldDeck = activeDeck
-                    NativeAudio.nativeSetGain(oldDeck, 1f - fraction)
-                    NativeAudio.nativeSetGain(mixTargetDeck, fraction)
+                    val outgoing = cos(fraction * PI / 2.0).toFloat()
+                    val incoming = sin(fraction * PI / 2.0).toFloat()
+                    NativeAudio.nativeSetGain(oldDeck, outgoing)
+                    NativeAudio.nativeSetGain(mixTargetDeck, incoming)
+                    crossfadeValue = fraction
                     if (fraction >= 1f) finishMix()
-                } else if (autoMixEnabled && remaining <= transitionSeconds * 1_000L && tracks.size > 1) {
+                } else if (autoMixEnabled && !manualOverrideForTrack && remaining <= transitionSeconds * 1_000L && tracks.size > 1) {
                     beginMix(false)
                 } else if (remaining <= 0L) {
                     if (tracks.size > 1) nextTrackIndex()?.let(::playIndex)
@@ -229,6 +237,8 @@ class MainActivity : ComponentActivity() {
                 positionMs = positionMs,
                 deckBPositionMs = deckBPositionMs,
                 transitionSeconds = transitionSeconds,
+                crossfadeValue = crossfadeValue,
+                hasDeckB = tracks.size > 1 && nextTrackIndex() != null,
                 status = status,
                 bpmById = bpmById.toMap(),
                 bpmAnalyzing = bpmAnalyzing.toMap(),
@@ -240,6 +250,7 @@ class MainActivity : ComponentActivity() {
                 onSelect = ::selectTrack,
                 onPrevious = ::previousAction,
                 onSeek = ::seekToPosition,
+                onCrossfadeChange = ::setManualCrossfade,
                 onTransitionSecondsChange = { transitionSeconds = it.coerceIn(2, 16).let { value -> (value / 2) * 2 } },
                 onNext = { nextTrackIndex()?.let(::playIndex) },
                 onTogglePlayback = ::togglePlayback,
@@ -416,11 +427,14 @@ class MainActivity : ComponentActivity() {
             }
             engineStarted = true
             isMixing = false
+            manualOverrideForTrack = false
+            crossfadeValue = 0f
             mixCompleted = false
             deck(0).stop()
             deck(1).stop()
             activeDeck = 0
             mixTargetDeck = 1
+            crossfadeValue = 0f
             NativeAudio.nativeSetGain(0, 1f)
             NativeAudio.nativeSetGain(1, 0f)
             deck(activeDeck).start(track.uri)
@@ -455,6 +469,7 @@ class MainActivity : ComponentActivity() {
         val next = nextTrackIndex() ?: return
         mixTargetDeck = 1 - activeDeck
         isMixing = true
+        crossfadeValue = 0f
         mixCompleted = false
         mixStartPosition = positionMs
         mixDurationMs = transitionSeconds * 1_000L
@@ -479,6 +494,8 @@ class MainActivity : ComponentActivity() {
         positionMs = ((outputFrames - mixTargetAnchorFrames - latencyFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
         deckBPositionMs = 0L
         isMixing = false
+        manualOverrideForTrack = false
+        crossfadeValue = 0f
         mixCompleted = true
         deck(oldDeck).stop()
         NativeAudio.nativeSetGain(oldDeck, 0f)
@@ -538,6 +555,25 @@ class MainActivity : ComponentActivity() {
                 status = "已跳转至 " + (target / 1000L) + " 秒"
             } else status = "跳转失败，请重试"
         }
+    }
+
+    private fun setManualCrossfade(value: Float) {
+        val hasSecondDeck = tracks.size > 1 && nextTrackIndex() != null
+        if (!hasSecondDeck) {
+            crossfadeValue = 0f
+            NativeAudio.nativeSetGain(activeDeck, 1f)
+            NativeAudio.nativeSetGain(1 - activeDeck, 0f)
+            return
+        }
+        val x = value.coerceIn(0f, 1f)
+        if (isMixing) {
+            isMixing = false
+            manualOverrideForTrack = true
+            status = "自动过渡已取消 · 手动交叉淡化"
+        }
+        crossfadeValue = x
+        NativeAudio.nativeSetGain(activeDeck, cos(x * PI / 2.0).toFloat())
+        NativeAudio.nativeSetGain(1 - activeDeck, sin(x * PI / 2.0).toFloat())
     }
 
     private fun previousAction() {
