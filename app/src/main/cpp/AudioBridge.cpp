@@ -58,3 +58,24 @@ Java_com_sonicmix_audio_NativeAudio_nativePush(JNIEnv* env, jobject, jint deck,
         return JNI_FALSE;
     return gEngine.push(deck, data, static_cast<uint32_t>(frames)) ? JNI_TRUE : JNI_FALSE;
 }
+
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetDeckStats(JNIEnv* env, jobject, jint deck) {
+    const auto stats = gEngine.deckStats(deck);
+    jlong values[3] = {
+        static_cast<jlong>(stats[0]),
+        static_cast<jlong>(stats[1]),
+        static_cast<jlong>(stats[2])
+    };
+    jlongArray result = env->NewLongArray(3);
+    if (result) env->SetLongArrayRegion(result, 0, 3, values);
+    return result;
+}
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetGain(JNIEnv*, jobject, jint deck) {
+    return gEngine.gain(deck);
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetStreamState(JNIEnv*, jobject) {
+    return static_cast<jint>(gEngine.streamState());
+}
