@@ -11,6 +11,8 @@ import com.sonicmix.audio.NativeAudio
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CompletableDeferred
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.*
@@ -26,6 +28,11 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private val mutex = Mutex()
     private var worker: Job? = null
     private val direct = ByteBuffer.allocateDirect(MAX_FRAMES * 2 * 4).order(ByteOrder.nativeOrder())
+    private val commands = Channel<DeckCommand>(Channel.UNLIMITED)
+
+    private sealed interface DeckCommand {
+        data class Seek(val positionMs: Long, val result: CompletableDeferred<Boolean>) : DeckCommand
+    }
 
     fun start(uri: Uri) {
         worker?.cancel()
@@ -45,6 +52,14 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 }
             }
         }
+    }
+
+    /** Enqueue a seek; MediaExtractor/MediaCodec are touched only by the decoder worker. */
+    suspend fun seekTo(positionMs: Long): Boolean {
+        if (worker?.isActive != true) return false
+        val result = CompletableDeferred<Boolean>()
+        commands.send(DeckCommand.Seek(positionMs.coerceAtLeast(0L), result))
+        return result.await()
     }
 
     fun stop() { worker?.cancel(); worker = null }
@@ -81,8 +96,25 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             var outputEos = false
             val info = MediaCodec.BufferInfo()
 
-            while (!outputEos) {
+            while (true) {
                 currentCoroutineContext().ensureActive()
+                val pending = if (outputEos) commands.receive() else commands.tryReceive().getOrNull()
+                if (pending is DeckCommand.Seek) {
+                    try {
+                        extractor.seekTo(pending.positionMs * 1_000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                        codec.flush()
+                        NativeAudio.nativeClearDeck(deck)
+                        resampler = SincResampler(rate)
+                        inputEos = false
+                        outputEos = false
+                        pending.result.complete(true)
+                    } catch (t: Throwable) {
+                        pending.result.completeExceptionally(t)
+                        throw t
+                    }
+                    continue
+                }
+                if (outputEos) continue
                 if (!inputEos) {
                     val index = codec.dequeueInputBuffer(10_000)
                     if (index >= 0) {
@@ -125,6 +157,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 }
             }
         } finally {
+            while (true) {
+                val pending = commands.tryReceive().getOrNull() ?: break
+                if (pending is DeckCommand.Seek) pending.result.complete(false)
+            }
             try { codec?.stop() } catch (_: Throwable) {}
             try { codec?.release() } catch (_: Throwable) {}
             extractor.release()
