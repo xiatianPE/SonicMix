@@ -211,7 +211,6 @@ class MainActivity : ComponentActivity() {
         }
         val next = (currentIndex + 1) % tracks.size
         mixTargetDeck = 1 - activeDeck
-        if (manual && mixCompleted) return
         isMixing = true
         mixCompleted = false
         mixStartPosition = positionMs
@@ -224,9 +223,10 @@ class MainActivity : ComponentActivity() {
     private fun finishMix() {
         if (!isMixing) return
         val oldDeck = activeDeck
+        val oldTrackDuration = tracks[currentIndex].durationMs
         activeDeck = mixTargetDeck
         currentIndex = (currentIndex + 1) % tracks.size
-        positionMs = max(0L, positionMs - tracks[currentIndex - 1].durationMs)
+        positionMs = max(0L, positionMs - oldTrackDuration)
         isMixing = false
         mixCompleted = true
         deck(oldDeck).stop()
