@@ -24,6 +24,7 @@ class RingBuffer {
 public:
     bool write(const float* src, uint32_t frames) noexcept;
     uint32_t read(float* dst, uint32_t frames) noexcept;
+    void serviceClear() noexcept;
     void requestClear() noexcept {
         clearRequested_.store(true, std::memory_order_release);
     }
