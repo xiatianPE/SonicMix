@@ -226,6 +226,15 @@ class MainActivity : ComponentActivity() {
             }
         }
         audioManager = getSystemService(AudioManager::class.java)
+        val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(noisyReceiver, noisyFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(noisyReceiver, noisyFilter)
+        }
+        noisyReceiverRegistered = true
+        audioManager?.registerAudioDeviceCallback(audioDeviceCallback, handler)
         requestAudioPermission()
         handler.post(tick)
     }
@@ -456,28 +465,6 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
-    override fun onStart() {
-        super.onStart()
-        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(noisyReceiver, filter)
-        }
-        noisyReceiverRegistered = true
-        audioManager?.registerAudioDeviceCallback(audioDeviceCallback, handler)
-    }
-
-    override fun onStop() {
-        if (noisyReceiverRegistered) {
-            unregisterReceiver(noisyReceiver)
-            noisyReceiverRegistered = false
-        }
-        audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
-        super.onStop()
-    }
-
     private fun requestAudioFocus(): Boolean {
         val manager = audioManager ?: return false
         return if (Build.VERSION.SDK_INT >= 26) {
@@ -520,6 +507,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(tick)
+        if (noisyReceiverRegistered) {
+            unregisterReceiver(noisyReceiver)
+            noisyReceiverRegistered = false
+        }
+        audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
         abandonAudioFocus()
         activityScope.cancel()
         deckA.release()
