@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.sonicmix"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.sonicmix"
@@ -21,6 +22,7 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++20 -O2"
+                arguments += "-DANDROID_STL=c++_shared"
             }
         }
     }
