@@ -545,12 +545,13 @@ class MainActivity : ComponentActivity() {
         activityScope.launch {
             if (isMixing) {
                 isMixing = false
-                crossfadeValue = 0f
-                manualOverrideForTrack = false
                 deck(mixTargetDeck).stop()
-                NativeAudio.nativeSetGain(activeDeck, 1f)
-                NativeAudio.nativeSetGain(mixTargetDeck, 0f)
             }
+            // A manual crossfade can also leave the active deck at zero gain.
+            // Every seek returns the output to the current deck before decoding.
+            crossfadeValue = 0f
+            NativeAudio.nativeSetGain(activeDeck, 1f)
+            NativeAudio.nativeSetGain(1 - activeDeck, 0f)
             val success = runCatching { deck(activeDeck).seekTo(target) }.getOrDefault(false)
             if (requestId != seekRequestId) return@launch
             if (success) {
