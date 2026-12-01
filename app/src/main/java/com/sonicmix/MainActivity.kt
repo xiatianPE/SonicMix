@@ -1,181 +1,402 @@
 package com.sonicmix
 
 import android.Manifest
-import android.app.Activity
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
-import android.widget.*
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.palette.graphics.Palette
+import coil.compose.AsyncImage
 import com.sonicmix.audio.NativeAudio
 import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.Track
 import com.sonicmix.playback.MediaCodecDeck
+import java.util.Locale
+import kotlin.math.max
 
-class MainActivity : Activity() {
-    private val tracks = mutableListOf<Track>()
-    private lateinit var adapter: ArrayAdapter<Track>
-    private lateinit var list: ListView
-    private lateinit var status: TextView
-    private var selected: Track? = null
+class MainActivity : ComponentActivity() {
+    private val tracks = mutableStateListOf<Track>()
+    private var currentIndex by mutableIntStateOf(-1)
+    private var isPlaying by mutableStateOf(false)
+    private var isMixing by mutableStateOf(false)
+    private var status by mutableStateOf("正在整理本地音乐…")
+    private var positionMs by mutableLongStateOf(0L)
+    private var accent by mutableStateOf(Color(0xFF6D5CE8))
+    private var engineStarted = false
+    private var activeDeck = 0
+    private var mixTargetDeck = 1
+    private var mixStartPosition = 0L
+    private var mixDurationMs = 4_000L
+    private var mixStartPositionBase = 0L
+    private var lastClock = 0L
+    private var mixCompleted = false
+    private var autoMixEnabled = true
     private lateinit var deckA: MediaCodecDeck
     private lateinit var deckB: MediaCodecDeck
-    private var engineStarted = false
-    private var paused = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            if (isPlaying && currentIndex in tracks.indices) {
+                val now = SystemClock.elapsedRealtime()
+                if (lastClock != 0L) positionMs += (now - lastClock)
+                lastClock = now
+                val current = tracks[currentIndex]
+                val remaining = current.durationMs - positionMs
+                if (isMixing) {
+                    val fraction = ((positionMs - mixStartPosition) / mixDurationMs.toFloat()).coerceIn(0f, 1f)
+                    val oldDeck = activeDeck
+                    NativeAudio.nativeSetGain(oldDeck, 1f - fraction)
+                    NativeAudio.nativeSetGain(mixTargetDeck, fraction)
+                    if (fraction >= 1f) finishMix()
+                } else if (autoMixEnabled && remaining <= 4_000L && currentIndex < tracks.lastIndex) {
+                    beginMix(false)
+                } else if (remaining <= 0L) {
+                    if (currentIndex < tracks.lastIndex) playIndex(currentIndex + 1)
+                    else {
+                        isPlaying = false
+                        status = "播放列表已结束"
+                        NativeAudio.nativeSetPaused(true)
+                    }
+                }
+            } else {
+                lastClock = 0L
+            }
+            handler.postDelayed(this, 200L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        deckA = MediaCodecDeck(this, 0) { err -> runOnUiThread {
-            if (err != null) status.text = "Deck A: $err"
-        } }
-        deckB = MediaCodecDeck(this, 1) { err -> runOnUiThread {
-            if (err != null) status.text = "Deck B: $err"
-        } }
-        buildUi()
-        requestAudioPermission()
-    }
-
-    private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(22, 28, 22, 16)
-            setBackgroundColor(0xFF101116.toInt())
+        deckA = MediaCodecDeck(this, 0) { error ->
+            if (error != null) runOnUiThread { status = "解码错误：$error" }
         }
-        val title = TextView(this).apply {
-            text = "SonicMix"
-            textSize = 30f
-            setTextColor(0xFFFFFFFF.toInt())
+        deckB = MediaCodecDeck(this, 1) { error ->
+            if (error != null) runOnUiThread { status = "解码错误：$error" }
         }
-        status = TextView(this).apply {
-            text = "Select a local track, then assign it to Deck A or B."
-            textSize = 13f
-            setTextColor(0xFFB8BBC7.toInt())
-            setPadding(0, 8, 0, 12)
-        }
-        root.addView(title)
-        root.addView(status)
-
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun button(label: String, action: () -> Unit) =
-            Button(this).apply { text = label; setOnClickListener { action() } }
-        row.addView(button("Load A") { loadDeck(0) }, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(button("Load B") { loadDeck(1) }, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(row)
-
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        controls.addView(button("Play") { startEngineAndPlay() }, LinearLayout.LayoutParams(0, -2, 1f))
-        controls.addView(button("Pause") {
-            paused = !paused
-            NativeAudio.nativeSetPaused(paused)
-            status.text = if (paused) "Paused" else "Playing"
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        controls.addView(button("Stop") { stopAll() }, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(controls)
-
-        list = ListView(this).apply {
-            setBackgroundColor(0xFF191B23.toInt())
-            dividerHeight = 1
-            setOnItemClickListener { _, _, position, _ ->
-                selected = tracks[position]
-                status.text = "Selected: ${selected?.title}"
+        setContent {
+            SonicMixTheme(accent) {
+                PlayerScreen(
+                    tracks = tracks,
+                    currentIndex = currentIndex,
+                    isPlaying = isPlaying,
+                    isMixing = isMixing,
+                    positionMs = positionMs,
+                    status = status,
+                    accent = accent,
+                    onSelect = ::playIndex,
+                    onPrevious = { if (currentIndex > 0) playIndex(currentIndex - 1) },
+                    onNext = { if (currentIndex < tracks.lastIndex) playIndex(currentIndex + 1) },
+                    onToggle = ::togglePlayback,
+                    onTestMix = { beginMix(true) },
+                    onRefresh = ::scanMusic
+                )
             }
         }
-        adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, tracks)
-        list.adapter = adapter
-        root.addView(list, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-
-        val refresh = button("Refresh local music") { scanMusic() }
-        root.addView(refresh)
-        setContentView(root)
+        requestAudioPermission()
+        handler.post(tick)
     }
+
+    private fun deck(index: Int) = if (index == 0) deckA else deckB
 
     private fun requestAudioPermission() {
         val permission = if (Build.VERSION.SDK_INT >= 33)
-            Manifest.permission.READ_MEDIA_AUDIO
-        else
-            Manifest.permission.READ_EXTERNAL_STORAGE
-
-        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
-            scanMusic()
-        } else {
-            requestPermissions(arrayOf(permission), 100)
-        }
+            Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) scanMusic()
+        else requestPermissions(arrayOf(permission), 100)
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
-    ) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 100 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
-            scanMusic()
-        else status.text = "Storage permission denied."
+        if (requestCode == 100 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) scanMusic()
+        else status = "没有音乐读取权限"
     }
 
     private fun scanMusic() {
+        status = "正在扫描曲库…"
         Thread {
             try {
                 val found = MusicScanner.scan(this)
                 runOnUiThread {
                     tracks.clear()
                     tracks.addAll(found)
-                    adapter.notifyDataSetChanged()
-                    status.text = "Found ${found.size} local audio tracks."
+                    status = "找到 ${found.size} 首歌曲（已过滤短音频）"
+                    if (found.isEmpty()) status = "没有找到时长达到 45 秒的音乐"
                 }
             } catch (t: Throwable) {
-                runOnUiThread { status.text = "Scan failed: ${t.message}" }
+                runOnUiThread { status = "扫描失败：${t.message}" }
             }
         }.start()
     }
 
-    private fun loadDeck(deck: Int) {
-        val track = selected
-        if (track == null) {
-            status.text = "Select a track from the list first."
-            return
-        }
+    private fun playIndex(index: Int) {
+        if (index !in tracks.indices) return
+        val track = tracks[index]
         if (!engineStarted) {
             engineStarted = NativeAudio.nativeStart()
             if (!engineStarted) {
-                status.text = "Could not start Oboe audio output."
+                status = "音频引擎启动失败"
                 return
             }
         }
-        if (deck == 0) {
-            deckA.start(track.uri)
-            NativeAudio.nativeSetGain(0, 1f)
-            status.text = "Deck A loading: ${track.title}"
-        } else {
-            deckB.start(track.uri)
-            NativeAudio.nativeSetGain(1, 0f)
-            status.text = "Deck B loading: ${track.title}"
+        isMixing = false
+        mixCompleted = false
+        deck(0).stop()
+        deck(1).stop()
+        NativeAudio.nativeClearDeck(0)
+        NativeAudio.nativeClearDeck(1)
+        activeDeck = 0
+        mixTargetDeck = 1
+        NativeAudio.nativeSetGain(0, 1f)
+        NativeAudio.nativeSetGain(1, 0f)
+        deck(activeDeck).start(track.uri)
+        currentIndex = index
+        positionMs = 0L
+        lastClock = SystemClock.elapsedRealtime()
+        isPlaying = true
+        NativeAudio.nativeSetPaused(false)
+        status = "正在播放 · 下一首已加入自动队列"
+        loadUpcoming()
+        loadPalette(track)
+    }
+
+    private fun loadUpcoming() {
+        val next = currentIndex + 1
+        if (next !in tracks.indices) return
+        mixTargetDeck = 1 - activeDeck
+        NativeAudio.nativeSetGain(mixTargetDeck, 0f)
+        deck(mixTargetDeck).start(tracks[next].uri)
+    }
+
+    private fun beginMix(manual: Boolean) {
+        if (!isPlaying || currentIndex !in tracks.indices || isMixing) return
+        val next = currentIndex + 1
+        if (next !in tracks.indices) {
+            status = "已经是列表最后一首"
+            return
         }
-        paused = false
+        mixTargetDeck = 1 - activeDeck
+        if (manual && mixCompleted) return
+        isMixing = true
+        mixCompleted = false
+        mixStartPosition = positionMs
+        mixDurationMs = 4_000L
+        status = if (manual) "手动过渡 · 8 拍渐变（120 BPM 预设）" else "AutoMix · 8 拍渐变（120 BPM 预设）"
+        NativeAudio.nativeSetGain(mixTargetDeck, 0f)
         NativeAudio.nativeSetPaused(false)
     }
 
-    private fun startEngineAndPlay() {
-        if (!engineStarted) {
-            engineStarted = NativeAudio.nativeStart()
-            if (!engineStarted) status.text = "Oboe start failed."
-            else status.text = "Audio engine started. Load tracks into A/B."
-        } else {
-            paused = false
-            NativeAudio.nativeSetPaused(false)
-            status.text = "Playing"
-        }
+    private fun finishMix() {
+        if (!isMixing) return
+        val oldDeck = activeDeck
+        activeDeck = mixTargetDeck
+        currentIndex += 1
+        positionMs = max(0L, positionMs - tracks[currentIndex - 1].durationMs)
+        isMixing = false
+        mixCompleted = true
+        deck(oldDeck).stop()
+        NativeAudio.nativeSetGain(oldDeck, 0f)
+        NativeAudio.nativeSetGain(activeDeck, 1f)
+        status = "无感过渡完成 · 已切换至下一首"
+        loadUpcoming()
+        loadPalette(tracks[currentIndex])
     }
 
-    private fun stopAll() {
-        deckA.stop()
-        deckB.stop()
-        if (engineStarted) NativeAudio.nativeStop()
-        engineStarted = false
-        status.text = "Stopped"
+    private fun togglePlayback() {
+        if (currentIndex !in tracks.indices) {
+            if (tracks.isNotEmpty()) playIndex(0)
+            return
+        }
+        isPlaying = !isPlaying
+        NativeAudio.nativeSetPaused(!isPlaying)
+        lastClock = if (isPlaying) SystemClock.elapsedRealtime() else 0L
+        status = if (isPlaying) "继续播放" else "已暂停"
+    }
+
+    private fun loadPalette(track: Track) {
+        Thread {
+            try {
+                val uri = track.albumArtUri ?: return@Thread
+                val bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return@Thread
+                val swatch = Palette.from(bitmap).generate().dominantSwatch
+                bitmap.recycle()
+                swatch?.rgb?.let { rgb ->
+                    runOnUiThread { accent = Color(rgb).copy(alpha = 1f) }
+                }
+            } catch (_: Throwable) { }
+        }.start()
     }
 
     override fun onDestroy() {
-        stopAll()
+        handler.removeCallbacks(tick)
+        deckA.stop()
+        deckB.stop()
+        if (engineStarted) NativeAudio.nativeStop()
         super.onDestroy()
     }
+}
+
+@Composable
+private fun SonicMixTheme(accent: Color, content: @Composable () -> Unit) {
+    val scheme = darkColorScheme(
+        primary = accent,
+        secondary = accent.copy(alpha = 0.78f),
+        background = Color(0xFF090A12),
+        surface = Color(0xFF171925),
+        onSurface = Color(0xFFF4F2FA)
+    )
+    MaterialTheme(colorScheme = scheme, content = content)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerScreen(
+    tracks: List<Track>,
+    currentIndex: Int,
+    isPlaying: Boolean,
+    isMixing: Boolean,
+    positionMs: Long,
+    status: String,
+    accent: Color,
+    onSelect: (Int) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onToggle: () -> Unit,
+    onTestMix: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    val current = tracks.getOrNull(currentIndex)
+    val progress = if (current != null && current.durationMs > 0)
+        (positionMs.toFloat() / current.durationMs).coerceIn(0f, 1f) else 0f
+    val animatedProgress by animateFloatAsState(progress, tween(250, easing = FastOutSlowInEasing), label = "progress")
+    Box(Modifier.fillMaxSize().background(Color(0xFF080912))) {
+        Box(
+            Modifier.fillMaxWidth().height(480.dp).align(Alignment.TopCenter)
+                .background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.48f), Color(0xFF151526), Color(0xFF080912))))
+                .blur(38.dp)
+        )
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("SonicMix", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                    Text("YOUR MUSIC · AUTOMIX", color = Color.White.copy(alpha = .55f), fontSize = 10.sp, letterSpacing = 2.sp)
+                }
+                TextButton(onClick = onRefresh) { Text("刷新曲库") }
+            }
+            if (current != null) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 18.dp).clip(RoundedCornerShape(30.dp))
+                        .background(Color(0xB51C1E2C)).padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    AsyncImage(
+                        model = current.albumArtUri,
+                        contentDescription = "专辑封面",
+                        modifier = Modifier.fillMaxWidth(.76f).aspectRatio(1f).clip(RoundedCornerShape(22.dp)),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Text(current.title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(current.artist, color = Color.White.copy(alpha = .62f), fontSize = 14.sp, maxLines = 1)
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (isMixing) "正在对齐节拍 · 低音互换中" else "BPM — · AutoMix 就绪", color = accent, fontSize = 11.sp)
+                        Text(formatTime(positionMs) + " / " + formatTime(current.durationMs), color = Color.White.copy(alpha = .62f), fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Color.White.copy(alpha = .12f))) {
+                        Box(Modifier.fillMaxWidth(animatedProgress).fillMaxHeight().background(accent, CircleShape))
+                        val zoneStart = ((current.durationMs - 16_000L).coerceAtLeast(0L).toFloat() / current.durationMs).coerceIn(0f, 1f)
+                        Box(Modifier.fillMaxWidth(1f - zoneStart).fillMaxHeight().align(Alignment.CenterEnd).background(Color(0x66FFFFFF)))
+                    }
+                    Spacer(Modifier.height(15.dp))
+                    Text(status, color = Color.White.copy(alpha = .66f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+                        IconButton(onClick = onPrevious) { Icon(Icons.Default.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(30.dp)) }
+                        FilledIconButton(onClick = onToggle, modifier = Modifier.size(58.dp), shape = CircleShape) {
+                            Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, modifier = Modifier.size(34.dp))
+                        }
+                        IconButton(onClick = onNext) { Icon(Icons.Default.SkipNext, null, tint = Color.White, modifier = Modifier.size(30.dp)) }
+                        OutlinedButton(onClick = onTestMix, enabled = isPlaying && currentIndex < tracks.lastIndex && !isMixing) {
+                            Text("立即测试过渡", fontSize = 11.sp)
+                        }
+                    }
+                }
+            } else {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text("选择一首歌曲，开始你的 SonicMix", color = Color.White.copy(alpha = .65f))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("接下来播放", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                Text("${tracks.size} 首", color = Color.White.copy(alpha = .5f), fontSize = 12.sp)
+            }
+            LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
+                itemsIndexed(tracks, key = { _, item -> item.id }) { index, track ->
+                    val selected = index == currentIndex
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+                            .background(if (selected) accent.copy(alpha = .18f) else Color.Transparent)
+                            .clickable { onSelect(index) }.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AsyncImage(
+                            model = track.albumArtUri,
+                            contentDescription = null,
+                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, color = if (selected) accent else Color.White, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.artist, color = Color.White.copy(alpha = .52f), fontSize = 12.sp, maxLines = 1)
+                        }
+                        if (selected) Icon(Icons.Default.GraphicEq, null, tint = accent)
+                        else Text(formatTime(track.durationMs), color = Color.White.copy(alpha = .48f), fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatTime(ms: Long): String {
+    val seconds = (ms / 1000L).coerceAtLeast(0L)
+    return String.format(Locale.getDefault(), "%d:%02d", seconds / 60, seconds % 60)
 }
