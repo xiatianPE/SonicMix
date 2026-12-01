@@ -1,126 +1,126 @@
 package com.sonicmix.playback
 
 import android.content.Context
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.util.Log
 import com.sonicmix.audio.NativeAudio
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.floor
+import kotlin.math.*
 
 /**
- * One decoder worker per deck. Decoded PCM is converted to float stereo
- * and linearly resampled to the engine's fixed 48 kHz rate.
+ * One producer coroutine per deck, serialized by decodeMutex. MediaCodec,
+ * PCM conversion, FIR resampling and direct-buffer writes run on Dispatchers.IO.
+ * Oboe's callback is the sole ring consumer and never enters JNI.
  */
-class MediaCodecDeck(
-    private val context: Context,
-    private val deck: Int,
-    private val onFinished: (String?) -> Unit
-) {
-    @Volatile private var worker: Thread? = null
-    @Volatile private var stopRequested = false
+class MediaCodecDeck(context: Context, private val deck: Int, private val onFinished: (String?) -> Unit) {
+    private val app = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
+    private var worker: Job? = null
+    private val direct = ByteBuffer.allocateDirect(MAX_FRAMES * 2 * 4).order(ByteOrder.nativeOrder())
 
     fun start(uri: Uri) {
-        stop()
-        NativeAudio.nativeClearDeck(deck)
-        stopRequested = false
-        worker = Thread({
-            var error: String? = null
-            try {
-                decode(uri)
-            } catch (t: Throwable) {
-                error = t.message ?: t.javaClass.simpleName
-            } finally {
-                onFinished(error)
+        worker?.cancel()
+        worker = scope.launch {
+            mutex.withLock {
+                var error: String? = null
+                try {
+                    NativeAudio.nativeClearDeck(deck)
+                    decode(uri)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    error = t.message ?: t.javaClass.simpleName
+                    Log.e(TAG, "Deck $deck decode failed", t)
+                } finally {
+                    withContext(NonCancellable + Dispatchers.Main.immediate) { onFinished(error) }
+                }
             }
-        }, "SonicMix-Decoder-$deck").apply {
-            priority = Thread.NORM_PRIORITY
-            start()
         }
     }
 
-    fun stop() {
-        stopRequested = true
-        worker?.interrupt()
-        worker?.join(500)
-        worker = null
-    }
+    fun stop() { worker?.cancel(); worker = null }
+    fun release() { stop(); scope.cancel() }
 
-    private fun decode(uri: Uri) {
+    private suspend fun decode(uri: Uri) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            extractor.setDataSource(context, uri, null)
-            var trackIndex = -1
-            var inputFormat: MediaFormat? = null
+            extractor.setDataSource(app, uri, null)
+            var track = -1
+            var source: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
                 val f = extractor.getTrackFormat(i)
-                val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
-                if (mime.startsWith("audio/")) {
-                    trackIndex = i
-                    inputFormat = f
-                    break
+                if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) {
+                    track = i; source = f; break
                 }
             }
-            require(trackIndex >= 0 && inputFormat != null) {
-                "No supported audio track found"
-            }
-            extractor.selectTrack(trackIndex)
-            val mime = inputFormat.getString(MediaFormat.KEY_MIME)!!
-            codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(inputFormat, null, null, 0)
+            require(track >= 0 && source != null) { "No supported audio track found" }
+            extractor.selectTrack(track)
+            codec = MediaCodec.createDecoderByType(source.getString(MediaFormat.KEY_MIME)!!)
+            codec.configure(source, null, null, 0)
             codec.start()
 
-            val info = MediaCodec.BufferInfo()
+            var format = codec.outputFormat
+            var rate = intValue(format, MediaFormat.KEY_SAMPLE_RATE,
+                intValue(source, MediaFormat.KEY_SAMPLE_RATE, 44100))
+            var channels = intValue(format, MediaFormat.KEY_CHANNEL_COUNT,
+                intValue(source, MediaFormat.KEY_CHANNEL_COUNT, 2))
+            var encoding = intValue(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            var resampler = SincResampler(rate)
             var inputEos = false
             var outputEos = false
-            var sampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE))
-                inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
-            var channels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT))
-                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2
+            val info = MediaCodec.BufferInfo()
 
-            while (!outputEos && !stopRequested) {
+            while (!outputEos) {
+                currentCoroutineContext().ensureActive()
                 if (!inputEos) {
-                    val inIndex = codec.dequeueInputBuffer(10_000)
-                    if (inIndex >= 0) {
-                        val inputBuffer = codec.getInputBuffer(inIndex)!!
-                        inputBuffer.clear()
-                        val size = extractor.readSampleData(inputBuffer, 0)
+                    val index = codec.dequeueInputBuffer(10_000)
+                    if (index >= 0) {
+                        val input = codec.getInputBuffer(index) ?: error("Missing codec input buffer")
+                        input.clear()
+                        val size = extractor.readSampleData(input, 0)
                         if (size < 0) {
-                            codec.queueInputBuffer(
-                                inIndex, 0, 0, 0,
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                            )
+                            codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEos = true
                         } else {
-                            codec.queueInputBuffer(
-                                inIndex, 0, size,
-                                extractor.sampleTime,
-                                extractor.sampleFlags
-                            )
+                            codec.queueInputBuffer(index, 0, size, extractor.sampleTime, extractor.sampleFlags)
                             extractor.advance()
                         }
                     }
                 }
 
-                val outIndex = codec.dequeueOutputBuffer(info, 10_000)
-                if (outIndex >= 0) {
-                    val outputBuffer = codec.getOutputBuffer(outIndex)
-                    if (info.size > 0 && outputBuffer != null) {
-                        outputBuffer.position(info.offset)
-                        outputBuffer.limit(info.offset + info.size)
-                        val outFormat = codec.outputFormat
-                        sampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                        val pcm = outputBuffer.slice().order(ByteOrder.LITTLE_ENDIAN)
-                        val floats = pcm16ToStereo48k(pcm, info.size, channels, sampleRate)
-                        pushAll(floats)
+                when (val index = codec.dequeueOutputBuffer(info, 10_000)) {
+                    MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        format = codec.outputFormat
+                        val newRate = intValue(format, MediaFormat.KEY_SAMPLE_RATE, rate)
+                        channels = intValue(format, MediaFormat.KEY_CHANNEL_COUNT, channels)
+                        encoding = intValue(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                        if (newRate != rate) { rate = newRate; resampler = SincResampler(rate) }
+                        Log.i(TAG, "Deck $deck format: ${rate}Hz, $channels ch, PCM=$encoding")
                     }
-                    outputEos =
-                        (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                    codec.releaseOutputBuffer(outIndex, false)
+                    MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+                    else -> if (index >= 0) {
+                        try {
+                            val out = codec.getOutputBuffer(index)
+                            if (out != null && info.size > 0) {
+                                out.position(info.offset); out.limit(info.offset + info.size)
+                                val decoded = toStereoFloat(out.slice().order(ByteOrder.LITTLE_ENDIAN),
+                                    info.size, channels, encoding)
+                                pushAll(resampler.process(decoded, false))
+                            }
+                            outputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            if (outputEos) pushAll(resampler.process(FloatArray(0), true))
+                        } finally { codec.releaseOutputBuffer(index, false) }
+                    }
                 }
             }
         } finally {
@@ -130,65 +130,121 @@ class MediaCodecDeck(
         }
     }
 
-    private fun pcm16ToStereo48k(
-        buffer: ByteBuffer,
-        byteCount: Int,
-        channels: Int,
-        sourceRate: Int
-    ): FloatArray {
+    private fun toStereoFloat(buffer: ByteBuffer, bytes: Int, channels: Int, encoding: Int): FloatArray {
         require(channels in 1..8) { "Unsupported channel count: $channels" }
-        require(sourceRate > 0) { "Invalid sample rate" }
-        val bytesPerFrame = channels * 2
-        val sourceFrames = byteCount / bytesPerFrame
-        if (sourceFrames <= 0) return FloatArray(0)
-
-        val src = FloatArray(sourceFrames * 2)
+        val sampleBytes = when (encoding) {
+            AudioFormat.ENCODING_PCM_16BIT -> 2
+            AudioFormat.ENCODING_PCM_FLOAT -> 4
+            AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+            else -> error("Unsupported PCM encoding: $encoding")
+        }
+        val frames = bytes / (channels * sampleBytes)
+        val result = FloatArray(frames * 2)
         buffer.order(ByteOrder.LITTLE_ENDIAN)
-        val channelSamples = ShortArray(channels)
-        for (i in 0 until sourceFrames) {
+        for (frame in 0 until frames) {
+            val c = FloatArray(channels)
             for (ch in 0 until channels) {
-                channelSamples[ch] = buffer.short
-            }
-            val left = channelSamples[0] / 32768.0f
-            val right = if (channels == 1) left
-                        else channelSamples[1] / 32768.0f
-            src[i * 2] = left
-            src[i * 2 + 1] = right
-        }
-
-        if (sourceRate == 48000) return src
-        val outFrames = floor(sourceFrames * 48000.0 / sourceRate).toInt()
-        val out = FloatArray(outFrames * 2)
-        val ratio = sourceRate.toDouble() / 48000.0
-        for (i in 0 until outFrames) {
-            val pos = i * ratio
-            val i0 = pos.toInt().coerceAtMost(sourceFrames - 1)
-            val i1 = (i0 + 1).coerceAtMost(sourceFrames - 1)
-            val frac = (pos - i0).toFloat()
-            for (ch in 0..1) {
-                val a = src[i0 * 2 + ch]
-                val b = src[i1 * 2 + ch]
-                out[i * 2 + ch] = a + (b - a) * frac
-            }
-        }
-        return out
-    }
-
-    private fun pushAll(pcm: FloatArray) {
-        var offsetFrames = 0
-        val totalFrames = pcm.size / 2
-        while (offsetFrames < totalFrames && !stopRequested) {
-            val frames = minOf(2048, totalFrames - offsetFrames)
-            val chunk = pcm.copyOfRange(
-                offsetFrames * 2, (offsetFrames + frames) * 2
-            )
-            while (!stopRequested &&
-                !NativeAudio.nativePush(deck, chunk, frames)) {
-                try { Thread.sleep(3) } catch (_: InterruptedException) {
-                    if (stopRequested) return
+                c[ch] = when (encoding) {
+                    AudioFormat.ENCODING_PCM_16BIT -> buffer.short / 32768f
+                    AudioFormat.ENCODING_PCM_FLOAT -> buffer.float.let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
+                    AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
+                        val b0 = buffer.get().toInt() and 255
+                        val b1 = buffer.get().toInt() and 255
+                        val b2 = buffer.get().toInt() and 255
+                        var v = b0 or (b1 shl 8) or (b2 shl 16)
+                        if (v and 0x800000 != 0) v = v or -0x1000000
+                        v / 8388608f
+                    }
+                    else -> 0f
                 }
             }
-            offsetFrames += frames
+            val (l, r) = downmix(c)
+            result[frame * 2] = l
+            result[frame * 2 + 1] = r
+        }
+        return result
+    }
+
+    // Assumed channel order: FL, FR, FC, LFE, BL, BR, SL, SR.
+    private fun downmix(c: FloatArray): Pair<Float, Float> {
+        if (c.size == 1) return c[0] to c[0]
+        if (c.size == 2) return c[0] to c[1]
+        val center = c.getOrElse(2) { 0f } * 0.70710678f
+        val lfe = c.getOrElse(3) { 0f } * 0.31622777f
+        val left = c[0] + center + lfe + c.getOrElse(4) { 0f } * 0.70710678f +
+            c.getOrElse(6) { 0f } * 0.70710678f
+        val right = c[1] + center + lfe + c.getOrElse(5) { 0f } * 0.70710678f +
+            c.getOrElse(7) { 0f } * 0.70710678f
+        return (left / 2.5f).coerceIn(-1f, 1f) to (right / 2.5f).coerceIn(-1f, 1f)
+    }
+
+    private suspend fun pushAll(pcm: FloatArray) {
+        var offset = 0
+        val total = pcm.size / 2
+        while (offset < total) {
+            currentCoroutineContext().ensureActive()
+            val frames = min(MAX_FRAMES, total - offset)
+            direct.clear()
+            repeat(frames) { i ->
+                direct.putFloat(pcm[(offset + i) * 2])
+                direct.putFloat(pcm[(offset + i) * 2 + 1])
+            }
+            direct.flip()
+            while (!NativeAudio.nativePush(deck, direct, frames)) {
+                currentCoroutineContext().ensureActive()
+                delay(2)
+            }
+            offset += frames
         }
     }
+
+    private fun intValue(f: MediaFormat, key: String, fallback: Int) =
+        if (f.containsKey(key)) f.getInteger(key) else fallback
+
+    /** Stateful 32-tap windowed-sinc FIR; phase/history span codec output buffers. */
+    private class SincResampler(sourceRate: Int) {
+        private val ratio = sourceRate.toDouble() / 48000.0
+        private val cutoff = min(1.0, 48000.0 / sourceRate) * 0.94
+        private val half = 16
+        private var carry = FloatArray(half * 2)
+        private var carryFrames = half
+        private var phase = half.toDouble()
+
+        fun process(input: FloatArray, eos: Boolean): FloatArray {
+            val inFrames = input.size / 2
+            val data = FloatArray((carryFrames + inFrames) * 2)
+            carry.copyInto(data, 0, 0, carryFrames * 2)
+            input.copyInto(data, carryFrames * 2)
+            val total = carryFrames + inFrames
+            val output = ArrayList<Float>()
+            while (if (eos) phase < total else phase + half < total) {
+                val center = floor(phase).toInt()
+                var l = 0.0; var r = 0.0; var norm = 0.0
+                for (tap in center - half + 1..center + half) {
+                    val d = tap - phase
+                    val x = d / half
+                    if (abs(x) >= 1.0) continue
+                    val window = 0.5 + 0.5 * cos(PI * x)
+                    val z = d * cutoff
+                    val sinc = if (abs(z) < 1e-9) 1.0 else sin(PI * z) / (PI * z)
+                    val w = cutoff * sinc * window
+                    if (tap in 0 until total) {
+                        l += data[tap * 2] * w
+                        r += data[tap * 2 + 1] * w
+                    }
+                    norm += w
+                }
+                output.add(if (norm != 0.0) (l / norm).toFloat() else 0f)
+                output.add(if (norm != 0.0) (r / norm).toFloat() else 0f)
+                phase += ratio
+            }
+            val keepFrom = (floor(phase).toInt() - half - 1).coerceIn(0, total)
+            carryFrames = total - keepFrom
+            carry = data.copyOfRange(keepFrom * 2, total * 2)
+            phase -= keepFrom
+            return FloatArray(output.size) { output[it] }
+        }
+    }
+
+    companion object { private const val TAG = "SonicMixDecoder"; private const val MAX_FRAMES = 2048 }
 }
