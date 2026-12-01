@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
         else requestPermissions(arrayOf(permission), 100)
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 100 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) scanMusic()
         else status = "没有音乐读取权限"
