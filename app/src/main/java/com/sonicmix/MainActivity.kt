@@ -76,7 +76,7 @@ class MainActivity : Activity() {
             dividerHeight = 1
             setOnItemClickListener { _, _, position, _ ->
                 selected = tracks[position]
-                status.text = "Selected: \${selected?.title}"
+                status.text = "Selected: ${selected?.title}"
             }
         }
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, tracks)
@@ -120,10 +120,10 @@ class MainActivity : Activity() {
                     tracks.clear()
                     tracks.addAll(found)
                     adapter.notifyDataSetChanged()
-                    status.text = "Found \${found.size} local audio tracks."
+                    status.text = "Found ${found.size} local audio tracks."
                 }
             } catch (t: Throwable) {
-                runOnUiThread { status.text = "Scan failed: \${t.message}" }
+                runOnUiThread { status.text = "Scan failed: ${t.message}" }
             }
         }.start()
     }
@@ -144,11 +144,11 @@ class MainActivity : Activity() {
         if (deck == 0) {
             deckA.start(track.uri)
             NativeAudio.nativeSetGain(0, 1f)
-            status.text = "Deck A loading: \${track.title}"
+            status.text = "Deck A loading: ${track.title}"
         } else {
             deckB.start(track.uri)
             NativeAudio.nativeSetGain(1, 0f)
-            status.text = "Deck B loading: \${track.title}"
+            status.text = "Deck B loading: ${track.title}"
         }
         paused = false
         NativeAudio.nativeSetPaused(false)
