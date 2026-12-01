@@ -67,7 +67,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             val selectedFormat = requireNotNull(source) { "No supported audio format" }
             extractor.selectTrack(track)
             codec = MediaCodec.createDecoderByType(selectedFormat.getString(MediaFormat.KEY_MIME)!!)
-            codec.configure(source, null, null, 0)
+            codec.configure(selectedFormat, null, null, 0)
             codec.start()
 
             var format = codec.outputFormat
