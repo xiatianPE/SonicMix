@@ -13,6 +13,9 @@ object NativeAudio {
     external fun nativeSetPaused(paused: Boolean)
     external fun nativeClearDeck(deck: Int)
     external fun nativeGetUnderrunFrames(deck: Int): Long
+    external fun nativeGetUnderrunEvents(deck: Int): Long
+    external fun nativeGetMasterGain(): Float
+    external fun nativeIsPaused(): Boolean
     external fun nativeGetDeckStats(deck: Int): LongArray
     external fun nativeGetGain(deck: Int): Float
     external fun nativeGetStreamState(): Int
