@@ -154,6 +154,22 @@ void AudioEngine::clearDeck(int deck) {
     if (deck >= 0 && deck <= 1) decks_[deck].requestClear();
 }
 
+std::array<uint64_t, 3> AudioEngine::deckStats(int deck) const noexcept {
+    if (deck < 0 || deck > 1) return {0, 0, 0};
+    return decks_[deck].stats();
+}
+
+float AudioEngine::gain(int deck) const noexcept {
+    if (deck < 0 || deck > 1) return 0.0f;
+    return gains_[deck].load(std::memory_order_relaxed);
+}
+
+int32_t AudioEngine::streamState() noexcept {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (!stream_) return -1;
+    return static_cast<int32_t>(stream_->getState());
+}
+
 uint64_t AudioEngine::underrunFrames(int deck) const noexcept {
     if (deck < 0 || deck > 1) return 0;
     return decks_[deck].underrunFrames();
