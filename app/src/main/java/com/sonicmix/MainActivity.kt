@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
     private var positionMs by mutableLongStateOf(0L)
     private var accent by mutableStateOf(Color(0xFF6D5CE8))
     private var engineStarted = false
+    private var playRequestId = 0
     private var activeDeck = 0
     private var mixTargetDeck = 1
     private var mixStartPosition = 0L
@@ -372,30 +373,41 @@ class MainActivity : ComponentActivity() {
             status = "无法获得音频焦点"
             return
         }
-        if (!engineStarted) {
-            engineStarted = NativeAudio.nativeStart()
-            if (!engineStarted) {
-                status = "音频引擎启动失败"
-                return
+        val requestId = ++playRequestId
+        // Opening/reopening Oboe may block while Android selects an output route.
+        // Keep that work on Dispatchers.IO; all UI and Compose state stays on Main.
+        isPlaying = false
+        lastClock = 0L
+        if (engineStarted) NativeAudio.nativeSetPaused(true)
+        status = "正在启动音频输出…"
+        activityScope.launch {
+            val started = if (engineStarted) true else withContext(Dispatchers.IO) {
+                NativeAudio.nativeStart()
             }
+            if (requestId != playRequestId) return@launch
+            if (!started) {
+                status = "音频引擎启动失败"
+                return@launch
+            }
+            engineStarted = true
+            isMixing = false
+            mixCompleted = false
+            deck(0).stop()
+            deck(1).stop()
+            activeDeck = 0
+            mixTargetDeck = 1
+            NativeAudio.nativeSetGain(0, 1f)
+            NativeAudio.nativeSetGain(1, 0f)
+            deck(activeDeck).start(track.uri)
+            currentIndex = index
+            positionMs = 0L
+            lastClock = SystemClock.elapsedRealtime()
+            isPlaying = true
+            NativeAudio.nativeSetPaused(false)
+            status = "正在播放 · 下一首已加入自动队列"
+            loadUpcoming()
+            loadPalette(track)
         }
-        isMixing = false
-        mixCompleted = false
-        deck(0).stop()
-        deck(1).stop()
-        activeDeck = 0
-        mixTargetDeck = 1
-        NativeAudio.nativeSetGain(0, 1f)
-        NativeAudio.nativeSetGain(1, 0f)
-        deck(activeDeck).start(track.uri)
-        currentIndex = index
-        positionMs = 0L
-        lastClock = SystemClock.elapsedRealtime()
-        isPlaying = true
-        NativeAudio.nativeSetPaused(false)
-        status = "正在播放 · 下一首已加入自动队列"
-        loadUpcoming()
-        loadPalette(track)
     }
 
     private fun loadUpcoming() {
@@ -522,7 +534,10 @@ class MainActivity : ComponentActivity() {
         activityScope.cancel()
         deckA.release()
         deckB.release()
-        if (engineStarted) NativeAudio.nativeStop()
+        if (engineStarted) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { NativeAudio.nativeStop() }
+            engineStarted = false
+        }
         super.onDestroy()
     }
 }
