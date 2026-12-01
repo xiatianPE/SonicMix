@@ -19,7 +19,7 @@ Run these commands from the repository root if you want the libraries checked ou
 ```bash
 git submodule add https://github.com/google/oboe.git third_party/oboe
 git submodule add https://github.com/aubio/aubio.git third_party/aubio
-git submodule add https://github.com/renatgarcia/soundtouch.git third_party/soundtouch
+git submodule add https://codeberg.org/soundtouch/soundtouch.git third_party/soundtouch
 git submodule update --init --recursive
 ```
 
