@@ -1,12 +1,19 @@
 package com.sonicmix.audio
 
+import java.nio.ByteBuffer
+
 object NativeAudio {
     init { System.loadLibrary("sonicmix") }
 
     external fun nativeStart(): Boolean
     external fun nativeStop()
+    external fun nativeRestartOutput(): Boolean
     external fun nativeSetGain(deck: Int, gain: Float)
+    external fun nativeSetMasterGain(gain: Float)
     external fun nativeSetPaused(paused: Boolean)
     external fun nativeClearDeck(deck: Int)
-    external fun nativePush(deck: Int, pcm: FloatArray, frames: Int): Boolean
+    external fun nativeGetUnderrunFrames(deck: Int): Long
+
+    /** Direct-buffer write from the decoder coroutine; never called by Oboe callback. */
+    external fun nativePush(deck: Int, pcm: ByteBuffer, frames: Int): Boolean
 }
