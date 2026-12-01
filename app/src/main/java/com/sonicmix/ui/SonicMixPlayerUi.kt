@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -58,6 +60,7 @@ fun SonicMixPlayerUi(
     var query by rememberSaveable { mutableStateOf("") }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var crossfadeUi by remember { mutableFloatStateOf(if (activeDeck == 0) 0f else 1f) }
+    var transitionSecondsUi by remember { mutableFloatStateOf(4f) }
     val current = tracks.getOrNull(currentIndex)
     val queuePosition = displayOrder.indexOf(currentIndex)
     val nextIndex = if (displayOrder.size > 1 && queuePosition >= 0) {
@@ -84,31 +87,28 @@ fun SonicMixPlayerUi(
         Box(Modifier.fillMaxSize().background(Ink)) {
             Column(Modifier.fillMaxSize()) {
                 Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 22.dp, vertical = 18.dp),
+                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 22.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("SonicMix", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TextMain)
-                        Text("LOCAL MUSIC · SMART MIX", fontSize = 10.sp, letterSpacing = 2.sp, color = Muted)
-                    }
+                    Text("SonicMix", modifier = Modifier.weight(1f),
+                        fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextMain)
                     IconButton(onClick = onRefresh) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "重新扫描曲库", tint = TextMain)
                     }
                 }
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(18.dp)).background(SurfaceCard).padding(14.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("SMART DJ", fontWeight = FontWeight.Bold, color = TextMain)
-                        Text("根据 BPM 自动排列下一首", fontSize = 12.sp, color = Muted)
+                        Text("智能 DJ", fontWeight = FontWeight.SemiBold, color = TextMain, fontSize = 14.sp)
+                        Text("根据 BPM 自动排列下一首", fontSize = 11.sp, color = Muted)
                     }
                     Switch(checked = smartDjEnabled, onCheckedChange = onToggleSmartDJ)
                 }
                 OutlinedTextField(
                     value = query, onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
                     singleLine = true, placeholder = { Text("搜索歌名或歌手") },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     shape = CircleShape,
@@ -118,14 +118,12 @@ fun SonicMixPlayerUi(
                         focusedPlaceholderColor = Muted, unfocusedPlaceholderColor = Muted,
                     ),
                 )
-                Row(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("曲库", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = TextMain)
-                    Spacer(Modifier.width(8.dp))
-                    Text("${filtered.size} 首", color = Muted, fontSize = 12.sp)
+                Row(Modifier.padding(horizontal = 24.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("曲库 · ${filtered.size} 首", color = Muted, fontSize = 11.sp)
                 }
-                if (status.isNotBlank()) {
+                if (status.isNotBlank() && status != "已暂停") {
                     Text(status, color = Muted, fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 3.dp),
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 LazyColumn(
@@ -161,8 +159,14 @@ fun SonicMixPlayerUi(
                             .clickable { showNowPlaying = true }.navigationBarsPadding().padding(12.dp)
                     ) {
                         val progress = if (current.durationMs > 0) (positionMs.toFloat() / current.durationMs).coerceIn(0f, 1f) else 0f
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp),
-                            color = if (activeDeck == 0) DeckA else DeckB, trackColor = SurfaceHigh)
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
+                            color = if (activeDeck == 0) DeckA else DeckB,
+                            trackColor = SurfaceHigh,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                        )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Cover(current, 44.dp)
                             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -180,79 +184,162 @@ fun SonicMixPlayerUi(
             }
 
             if (showNowPlaying && current != null) {
-                Column(
-                    Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding()
-                        .padding(horizontal = 22.dp).padding(bottom = 12.dp)
+                BoxWithConstraints(
+                    Modifier.fillMaxSize().background(Ink)
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { showNowPlaying = false }) {
-                            Icon(Icons.Rounded.KeyboardArrowDown, "收起", tint = TextMain)
-                        }
-                        Text("正在播放", color = TextMain, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.weight(1f))
-                        Text(if (isMixing) "CROSSFADE" else "DECK ${if (activeDeck == 0) "A" else "B"}",
-                            color = if (activeDeck == 0) DeckA else DeckB, fontSize = 11.sp)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Cover(current, 270.dp, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(28.dp)))
-                    Spacer(Modifier.height(18.dp))
-                    Text(current.title, color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(current.artist, color = Muted)
-                    bpmById[current.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 8.dp)) }
-                    Spacer(Modifier.height(12.dp))
-                    val progress = if (current.durationMs > 0) (positionMs.toFloat() / current.durationMs).coerceIn(0f, 1f) else 0f
-                    // TODO: 尚未实现真正的 seek；MediaCodecDeck 目前没有安全的跳转管线。保持禁用，避免假装跳转成功。
-                    Slider(value = progress, onValueChange = {}, enabled = false,
-                        colors = SliderDefaults.colors(disabledThumbColor = DeckA, disabledActiveTrackColor = DeckA))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(time(positionMs), color = Muted, fontSize = 11.sp)
-                        Text(time(current.durationMs), color = Muted, fontSize = 11.sp)
-                    }
-                    Text("进度为播放时钟估算；拖动跳转尚未实现", color = Muted, fontSize = 10.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onPrevious) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(34.dp)) }
-                        FilledIconButton(onClick = onTogglePlayback, modifier = Modifier.size(68.dp),
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = DeckA, contentColor = Ink)) {
-                            Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = null, modifier = Modifier.size(38.dp))
-                        }
-                        IconButton(onClick = onNext) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(34.dp)) }
-                    }
-                    Spacer(Modifier.height(18.dp))
-                    Column(Modifier.fillMaxWidth().weight(1f, fill = false)
-                        .clip(RoundedCornerShape(22.dp)).background(SurfaceCard).padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("混音台", color = TextMain, fontWeight = FontWeight.SemiBold)
-                                Text("曲目结尾自动与下一首衔接", color = Muted, fontSize = 11.sp)
+                    val coverSize = minOf(maxWidth * 0.78f, maxHeight * 0.38f)
+                    Column(
+                        Modifier.fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 22.dp)
+                            .padding(bottom = 16.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { showNowPlaying = false }) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, "收起", tint = TextMain)
                             }
-                            Switch(checked = autoMixEnabled, onCheckedChange = onAutoMixChange)
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        DeckLine("A", DeckA, if (activeDeck == 0) current else next,
-                            active = activeDeck == 0, bpmById = bpmById)
-                        Spacer(Modifier.height(10.dp))
-                        DeckLine("B", DeckB, if (activeDeck == 1) current else next,
-                            active = activeDeck == 1, bpmById = bpmById)
-                        Spacer(Modifier.height(14.dp))
-                        Text("交叉淡化（仅保存界面值，尚未接入音频增益）", color = Muted, fontSize = 11.sp)
-                        Slider(value = crossfadeUi, onValueChange = { crossfadeUi = it },
-                            colors = SliderDefaults.colors(thumbColor = if (crossfadeUi < .5f) DeckA else DeckB,
-                                activeTrackColor = if (crossfadeUi < .5f) DeckA else DeckB))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("A", color = DeckA, fontWeight = FontWeight.Bold)
-                            Text("B", color = DeckB, fontWeight = FontWeight.Bold)
+                            Text("正在播放", color = TextMain, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                if (isMixing) "交叉淡化" else "Deck ${if (activeDeck == 0) "A" else "B"}",
+                                color = if (activeDeck == 0) DeckA else DeckB, fontSize = 11.sp
+                            )
                         }
                         Spacer(Modifier.height(6.dp))
+                        Cover(current, coverSize, Modifier.align(Alignment.CenterHorizontally))
+                        Spacer(Modifier.height(14.dp))
+                        Text(current.title, color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(current.artist, color = Muted)
+                        bpmById[current.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 6.dp)) }
+                        Spacer(Modifier.height(8.dp))
+                        val progress = if (current.durationMs > 0) (positionMs.toFloat() / current.durationMs).coerceIn(0f, 1f) else 0f
+                        // TODO: 尚未实现真正的 seek；这里只显示播放时钟估算进度。
+                        Slider(
+                            value = progress,
+                            onValueChange = {},
+                            enabled = false,
+                            colors = SliderDefaults.colors(disabledThumbColor = DeckA, disabledActiveTrackColor = DeckA),
+                            thumb = {
+                                Box(Modifier.size(16.dp).clip(CircleShape).background(DeckA.copy(alpha = 0.55f)))
+                            },
+                            track = { sliderState ->
+                                SliderDefaults.Track(
+                                    sliderState = sliderState,
+                                    drawStopIndicator = null,
+                                    thumbTrackGapSize = 0.dp,
+                                )
+                            },
+                        )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("过渡时长", color = Muted, fontSize = 11.sp)
-                            Text("4 秒（当前固定）", color = TextMain, fontSize = 11.sp)
+                            Text(time(positionMs), color = Muted, fontSize = 11.sp)
+                            Text(time(current.durationMs), color = Muted, fontSize = 11.sp)
+                        }
+                        Text("进度为播放时钟估算；拖动跳转尚未实现", color = Muted, fontSize = 10.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onPrevious) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(34.dp)) }
+                            FilledIconButton(onClick = onTogglePlayback, modifier = Modifier.size(68.dp),
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = DeckA, contentColor = Ink)) {
+                                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = null, modifier = Modifier.size(38.dp))
+                            }
+                            IconButton(onClick = onNext) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(34.dp)) }
+                        }
+                        Spacer(Modifier.height(14.dp))
+
+                        // Mixer is deliberately vertical: the AutoMix switch has its own header row,
+                        // separate from both sliders, so it cannot cover a slider thumb or track.
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(SurfaceCard)
+                                .padding(16.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("混音台", color = TextMain, fontWeight = FontWeight.SemiBold)
+                                    Text("曲目结尾自动与下一首衔接", color = Muted, fontSize = 11.sp)
+                                }
+                                Switch(checked = autoMixEnabled, onCheckedChange = onAutoMixChange)
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            DeckLine("A", DeckA, if (activeDeck == 0) current else next,
+                                active = activeDeck == 0, bpmById = bpmById)
+                            Spacer(Modifier.height(12.dp))
+                            DeckLine("B", DeckB, if (activeDeck == 1) current else next,
+                                active = activeDeck == 1, bpmById = bpmById)
+                            Spacer(Modifier.height(16.dp))
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("交叉淡化", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.width(8.dp))
+                                Text("暂未生效", color = Muted, fontSize = 10.sp)
+                            }
+                            Slider(
+                                value = crossfadeUi,
+                                onValueChange = { crossfadeUi = it },
+                                colors = SliderDefaults.colors(
+                                    thumbColor = if (crossfadeUi < .5f) DeckA else DeckB,
+                                    activeTrackColor = if (crossfadeUi < .5f) DeckA else DeckB
+                                ),
+                                thumb = {
+                                    Box(Modifier.size(16.dp).clip(RoundedCornerShape(3.dp))
+                                        .background(if (crossfadeUi < .5f) DeckA else DeckB))
+                                },
+                                track = { sliderState ->
+                                    SliderDefaults.Track(
+                                        sliderState = sliderState,
+                                        drawStopIndicator = null,
+                                        thumbTrackGapSize = 0.dp,
+                                    )
+                                },
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("A", color = DeckA, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                Text("B", color = DeckB, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+                            Spacer(Modifier.height(14.dp))
+
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("过渡时长", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.width(8.dp))
+                                Text("暂未生效", color = Muted, fontSize = 10.sp)
+                                Spacer(Modifier.weight(1f))
+                                Text("${transitionSecondsUi.toInt()} 秒", color = TextMain, fontSize = 11.sp)
+                            }
+                            Slider(
+                                value = transitionSecondsUi,
+                                onValueChange = { transitionSecondsUi = it },
+                                valueRange = 1f..12f,
+                                steps = 10,
+                                colors = SliderDefaults.colors(thumbColor = DeckB, activeTrackColor = DeckB),
+                                thumb = {
+                                    Box(Modifier.size(16.dp).clip(CircleShape).background(DeckB))
+                                },
+                                track = { sliderState ->
+                                    SliderDefaults.Track(
+                                        sliderState = sliderState,
+                                        drawStopIndicator = null,
+                                        thumbTrackGapSize = 0.dp,
+                                    )
+                                },
+                            )
+                            Text("当前自动过渡仍固定为 4 秒", color = Muted, fontSize = 10.sp)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        if (status.isNotBlank() && status != "已暂停") {
+                            Text(status, color = Muted, fontSize = 10.sp, maxLines = 2)
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    if (status.isNotBlank()) Text(status, color = Muted, fontSize = 10.sp, maxLines = 2)
                 }
             }
         }
