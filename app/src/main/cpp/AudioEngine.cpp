@@ -27,15 +27,18 @@ bool RingBuffer::write(const float* src, uint32_t frames) noexcept {
     return true;
 }
 
-uint32_t RingBuffer::read(float* dst, uint32_t frames) noexcept {
-    // Only the callback mutates readPos_. A clear request is acknowledged
-    // after the old write position is consumed, before the producer resumes.
+void RingBuffer::serviceClear() noexcept {
+    // Only the Oboe callback advances readPos_. The producer remains blocked
+    // until the callback has discarded the previous generation.
     if (clearRequested_.load(std::memory_order_acquire)) {
         const uint32_t write = writePos_.load(std::memory_order_acquire);
         readPos_.store(write, std::memory_order_release);
         clearRequested_.store(false, std::memory_order_release);
     }
+}
 
+uint32_t RingBuffer::read(float* dst, uint32_t frames) noexcept {
+    serviceClear();
     const uint32_t read = readPos_.load(std::memory_order_relaxed);
     const uint32_t write = writePos_.load(std::memory_order_acquire);
     const uint32_t available = write - read;
@@ -194,13 +197,20 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     }
 
     // Fixed-size stack buffers; no allocation, mutex, logging or JNI here.
-    std::array<float, kMaxCallbackFrames * 2> a{};
-    std::array<float, kMaxCallbackFrames * 2> b{};
-    decks_[0].read(a.data(), static_cast<uint32_t>(numFrames));
-    decks_[1].read(b.data(), static_cast<uint32_t>(numFrames));
+    std::array<float, kMaxCallbackFrames * 2> a;
+    std::array<float, kMaxCallbackFrames * 2> b;
     const float ga = gains_[0].load(std::memory_order_relaxed);
     const float gb = gains_[1].load(std::memory_order_relaxed);
     const float master = masterGain_.load(std::memory_order_relaxed);
+
+    // Always service clear requests, but do not consume a preloaded deck while
+    // its gain is zero. Otherwise Deck B would play silently before crossfade.
+    decks_[0].serviceClear();
+    decks_[1].serviceClear();
+    if (ga > 0.00001f) decks_[0].read(a.data(), static_cast<uint32_t>(numFrames));
+    else std::fill(a.begin(), a.begin() + numFrames * 2, 0.0f);
+    if (gb > 0.00001f) decks_[1].read(b.data(), static_cast<uint32_t>(numFrames));
+    else std::fill(b.begin(), b.begin() + numFrames * 2, 0.0f);
 
     constexpr float kCeiling = 0.89125094f; // -1 dBFS
     for (int frame = 0; frame < numFrames; ++frame) {
