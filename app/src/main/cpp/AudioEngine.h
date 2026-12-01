@@ -1,61 +1,90 @@
 #pragma once
+
 #include <oboe/Oboe.h>
 #include <array>
 #include <atomic>
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <condition_variable>
+#include <thread>
 
 namespace sonicmix {
 constexpr uint32_t kCapacityFrames = 32768;
+constexpr uint32_t kRingMask = kCapacityFrames - 1;
 constexpr int kChannels = 2;
+constexpr int kLookaheadFrames = 240; // 5 ms at 48 kHz
 
+// One decoder coroutine is the sole producer; Oboe's callback is the sole
+// consumer. The callback owns readPos; the decoder owns writePos.
+// clearRequested is a hand-off: the callback advances readPos to writePos
+// before allowing the next producer write. No callback locks or allocates.
 class RingBuffer {
 public:
-    bool write(const float* src, uint32_t frames) noexcept {
-        const uint32_t w = writePos.load(std::memory_order_relaxed);
-        const uint32_t r = readPos.load(std::memory_order_acquire);
-        if (frames > kCapacityFrames - (w - r)) return false;
-        for (uint32_t i = 0; i < frames * 2; ++i)
-            samples[((w * 2u) + i) % (kCapacityFrames * 2u)] = src[i];
-        writePos.store(w + frames, std::memory_order_release);
-        return true;
+    bool write(const float* src, uint32_t frames) noexcept;
+    uint32_t read(float* dst, uint32_t frames) noexcept;
+    void requestClear() noexcept {
+        clearRequested_.store(true, std::memory_order_release);
     }
-
-    uint32_t read(float* dst, uint32_t frames) noexcept {
-        const uint32_t r = readPos.load(std::memory_order_relaxed);
-        const uint32_t w = writePos.load(std::memory_order_acquire);
-        const uint32_t count = std::min(frames, w - r);
-        for (uint32_t i = 0; i < count * 2; ++i)
-            dst[i] = samples[((r * 2u) + i) % (kCapacityFrames * 2u)];
-        readPos.store(r + count, std::memory_order_release);
-        return count;
-    }
-
-    void reset() noexcept {
-        readPos.store(0, std::memory_order_relaxed);
-        writePos.store(0, std::memory_order_relaxed);
+    uint64_t underrunFrames() const noexcept {
+        return underrunFrames_.load(std::memory_order_relaxed);
     }
 private:
-    alignas(64) std::array<float, kCapacityFrames * 2> samples{};
-    alignas(64) std::atomic<uint32_t> writePos{0};
-    alignas(64) std::atomic<uint32_t> readPos{0};
+    alignas(64) std::array<float, kCapacityFrames * 2> samples_{};
+    alignas(64) std::atomic<uint32_t> writePos_{0};
+    alignas(64) std::atomic<uint32_t> readPos_{0};
+    std::atomic<bool> clearRequested_{false};
+    std::atomic<uint64_t> underrunFrames_{0};
 };
 
-class AudioEngine final : public oboe::AudioStreamDataCallback {
+class AudioEngine final : public oboe::AudioStreamDataCallback,
+                          public oboe::AudioStreamErrorCallback {
 public:
+    AudioEngine();
+    ~AudioEngine() override;
+
     bool start();
     void stop();
+    bool restart();
     bool push(int deck, const float* pcm, uint32_t frames);
     void setGain(int deck, float gain);
-    void setPaused(bool paused) { paused_.store(paused, std::memory_order_relaxed); }
+    void setMasterGain(float gain) noexcept {
+        masterGain_.store(std::clamp(gain, 0.0f, 1.0f), std::memory_order_relaxed);
+    }
+    void setPaused(bool paused) noexcept {
+        paused_.store(paused, std::memory_order_relaxed);
+    }
     void clearDeck(int deck);
+    uint64_t underrunFrames(int deck) const noexcept;
+
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream*, void* audioData, int32_t numFrames) override;
+    void onErrorAfterClose(oboe::AudioStream*, oboe::Result error) override;
+
 private:
+    bool openStreamLocked();
+    void recoveryLoop();
+
     std::shared_ptr<oboe::AudioStream> stream_;
+    std::mutex streamMutex_; // control/recovery threads only; never the RT callback
     RingBuffer decks_[2];
     std::atomic<float> gains_[2]{1.0f, 0.0f};
+    std::atomic<float> masterGain_{1.0f};
     std::atomic<bool> paused_{false};
+
+    // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
+    std::array<float, (kLookaheadFrames + 1) * 2> limiterDelay_{};
+    uint32_t limiterRead_{0};
+    uint32_t limiterWrite_{0};
+    uint32_t limiterCount_{0};
+    float limiterGain_{1.0f};
+    const float limiterReleaseCoeff_;
+
+    std::atomic<bool> recoveryRequested_{false};
+    std::atomic<bool> shuttingDown_{false};
+    std::mutex recoveryMutex_;
+    std::condition_variable recoveryCv_;
+    std::thread recoveryThread_;
 };
-}
+} // namespace sonicmix
