@@ -445,7 +445,13 @@ class MainActivity : ComponentActivity() {
             if (tracks.isNotEmpty()) playIndex(0)
             return
         }
-        isPlaying = !isPlaying
+        val resume = !isPlaying
+        if (resume && !requestAudioFocus()) {
+            status = "无法获得音频焦点"
+            return
+        }
+        if (resume) focusWasPlaying = false
+        isPlaying = resume
         NativeAudio.nativeSetPaused(!isPlaying)
         lastClock = if (isPlaying) SystemClock.elapsedRealtime() else 0L
         status = if (isPlaying) "继续播放" else "已暂停"
