@@ -142,10 +142,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
         val frames = bytes / (channels * sampleBytes)
         val result = FloatArray(frames * 2)
         buffer.order(ByteOrder.LITTLE_ENDIAN)
+        val channelSamples = FloatArray(channels)
         for (frame in 0 until frames) {
-            val c = FloatArray(channels)
             for (ch in 0 until channels) {
-                c[ch] = when (encoding) {
+                channelSamples[ch] = when (encoding) {
                     AudioFormat.ENCODING_PCM_16BIT -> buffer.short / 32768f
                     AudioFormat.ENCODING_PCM_FLOAT -> buffer.float.let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
                     AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
@@ -159,19 +159,22 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                     else -> 0f
                 }
             }
-            val (l, r) = downmix(c)
-            result[frame * 2] = l
-            result[frame * 2 + 1] = r
+            downmix(channelSamples, result, frame * 2)
         }
         return result
     }
 
     // Assumed channel order: FL, FR, FC, LFE, BL, BR, SL, SR.
-    private fun downmix(c: FloatArray): Pair<Float, Float> {
-        if (c.size == 1) return c[0] to c[0]
-        if (c.size == 2) return c[0] to c[1]
+    private fun downmix(c: FloatArray, out: FloatArray, offset: Int) {
+        if (c.size == 1) {
+            out[offset] = c[0]; out[offset + 1] = c[0]
+            return
+        }
+        if (c.size == 2) {
+            out[offset] = c[0]; out[offset + 1] = c[1]
+            return
+        }
         val k = 0.70710678f
-        val lfe = 0.31622777f
         val left: Float
         val right: Float
         when (c.size) {
@@ -179,7 +182,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 left = c[0] + c[2] * k
                 right = c[1] + c[2] * k
             }
-            4 -> { // Quad: FL, FR, BL, BR (not 4.0/LFE)
+            4 -> { // Quad: FL, FR, BL, BR
                 left = c[0] + c[2] * k
                 right = c[1] + c[3] * k
             }
@@ -187,16 +190,15 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 left = c[0] + c[2] * k + c[3] * k
                 right = c[1] + c[2] * k + c[4] * k
             }
-            else -> { // 5.1 / 6.1 / 7.1: FL, FR, FC, LFE, BL, BR, SL, SR
+            else -> { // FL, FR, FC, LFE, BL, BR, SL, SR
                 val center = c[2] * k
-                val low = c[3] * lfe
-                left = c[0] + center + low + c.getOrElse(4) { 0f } * k +
-                    c.getOrElse(6) { 0f } * k
-                right = c[1] + center + low + c.getOrElse(5) { 0f } * k +
-                    c.getOrElse(7) { 0f } * k
+                val low = c[3] * 0.31622777f
+                left = c[0] + center + low + c.getOrElse(4) { 0f } * k + c.getOrElse(6) { 0f } * k
+                right = c[1] + center + low + c.getOrElse(5) { 0f } * k + c.getOrElse(7) { 0f } * k
             }
         }
-        return (left / 2.5f).coerceIn(-1f, 1f) to (right / 2.5f).coerceIn(-1f, 1f)
+        out[offset] = (left / 2.5f).coerceIn(-1f, 1f)
+        out[offset + 1] = (right / 2.5f).coerceIn(-1f, 1f)
     }
 
     private suspend fun pushAll(pcm: FloatArray) {
@@ -237,7 +239,9 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             carry.copyInto(data, 0, 0, carryFrames * 2)
             input.copyInto(data, carryFrames * 2)
             val total = carryFrames + inFrames
-            val output = ArrayList<Float>()
+            val maxOutputFrames = ceil((total + half).toDouble() / ratio).toInt() + 2
+            val output = FloatArray(maxOutputFrames * 2)
+            var outputFrames = 0
             while (if (eos) phase < total else phase + half < total) {
                 val center = floor(phase).toInt()
                 var l = 0.0; var r = 0.0; var norm = 0.0
@@ -255,15 +259,16 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                     }
                     norm += w
                 }
-                output.add(if (norm != 0.0) (l / norm).toFloat() else 0f)
-                output.add(if (norm != 0.0) (r / norm).toFloat() else 0f)
+                output[outputFrames * 2] = if (norm != 0.0) (l / norm).toFloat() else 0f
+                output[outputFrames * 2 + 1] = if (norm != 0.0) (r / norm).toFloat() else 0f
+                outputFrames++
                 phase += ratio
             }
             val keepFrom = (floor(phase).toInt() - half - 1).coerceIn(0, total)
             carryFrames = total - keepFrom
             carry = data.copyOfRange(keepFrom * 2, total * 2)
             phase -= keepFrom
-            return FloatArray(output.size) { output[it] }
+            return output.copyOf(outputFrames * 2)
         }
     }
 
