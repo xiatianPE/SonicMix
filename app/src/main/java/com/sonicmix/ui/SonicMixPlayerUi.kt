@@ -86,9 +86,9 @@ fun SonicMixPlayerUi(
         )
     ) {
         Box(Modifier.fillMaxSize().background(Ink)) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 22.dp, vertical = 10.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("SonicMix", modifier = Modifier.weight(1f),
@@ -157,7 +157,7 @@ fun SonicMixPlayerUi(
                 if (current != null) {
                     Column(
                         Modifier.fillMaxWidth().background(SurfaceCard)
-                            .clickable { showNowPlaying = true }.navigationBarsPadding().padding(12.dp)
+                            .clickable { showNowPlaying = true }.padding(12.dp)
                     ) {
                         val progress = if (current.durationMs > 0) (positionMs.toFloat() / current.durationMs).coerceIn(0f, 1f) else 0f
                         LinearProgressIndicator(
