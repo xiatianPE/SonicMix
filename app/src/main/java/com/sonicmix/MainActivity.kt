@@ -2,6 +2,15 @@ package com.sonicmix
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.util.Log
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
@@ -48,7 +57,14 @@ import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.Track
 import com.sonicmix.playback.MediaCodecDeck
 import java.util.Locale
-import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -58,8 +74,64 @@ class MainActivity : ComponentActivity() {
     private val bpmById = mutableStateMapOf<Long, Int>()
     private val bpmAnalyzing = mutableStateMapOf<Long, Boolean>()
     private var smartDJEnabled by mutableStateOf(false)
-    private val bpmExecutor = Executors.newFixedThreadPool(2) { task ->
-        Thread(task, "SonicMix-BPM").apply { priority = Thread.MIN_PRIORITY }
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val bpmSemaphore = Semaphore(2)
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var focusWasPlaying = false
+    private var noisyReceiverRegistered = false
+    private var lastUnderrunPoll = 0L
+    private val lastUnderrunFrames = LongArray(2)
+    private val noisyReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && isPlaying) {
+                isPlaying = false
+                lastClock = 0L
+                NativeAudio.nativeSetPaused(true)
+                status = "音频输出设备已断开 · 已暂停"
+            }
+        }
+    }
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = restartOutputAfterRouteChange()
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = restartOutputAfterRouteChange()
+    }
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                focusWasPlaying = false
+                if (isPlaying) {
+                    isPlaying = false
+                    lastClock = 0L
+                    NativeAudio.nativeSetPaused(true)
+                }
+                NativeAudio.nativeSetMasterGain(1f)
+                status = "音频焦点已被其他应用占用"
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                focusWasPlaying = isPlaying
+                if (isPlaying) {
+                    isPlaying = false
+                    lastClock = 0L
+                    NativeAudio.nativeSetPaused(true)
+                }
+                status = "音频焦点暂时丢失 · 已暂停"
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                NativeAudio.nativeSetMasterGain(0.20f)
+                status = "其他应用播放 · 已自动降低音量"
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                NativeAudio.nativeSetMasterGain(1f)
+                if (focusWasPlaying) {
+                    focusWasPlaying = false
+                    isPlaying = true
+                    lastClock = SystemClock.elapsedRealtime()
+                    NativeAudio.nativeSetPaused(false)
+                    status = "已恢复播放"
+                }
+            }
+        }
     }
     private val bpmPrefs by lazy { getSharedPreferences("sonicmix_bpm_cache", MODE_PRIVATE) }
     private var currentIndex by mutableIntStateOf(-1)
@@ -84,6 +156,16 @@ class MainActivity : ComponentActivity() {
         override fun run() {
             if (isPlaying && currentIndex in tracks.indices) {
                 val now = SystemClock.elapsedRealtime()
+                if (now - lastUnderrunPoll >= 5_000L) {
+                    lastUnderrunPoll = now
+                    for (deckIndex in 0..1) {
+                        val count = NativeAudio.nativeGetUnderrunFrames(deckIndex)
+                        if (count > lastUnderrunFrames[deckIndex]) {
+                            Log.w("SonicMixAudio", "Deck $deckIndex underrun +${count - lastUnderrunFrames[deckIndex]} frames (total=$count)")
+                            lastUnderrunFrames[deckIndex] = count
+                        }
+                    }
+                }
                 if (lastClock != 0L) positionMs += (now - lastClock)
                 lastClock = now
                 val current = tracks[currentIndex]
@@ -143,6 +225,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        audioManager = getSystemService(AudioManager::class.java)
         requestAudioPermission()
         handler.post(tick)
     }
@@ -164,24 +247,22 @@ class MainActivity : ComponentActivity() {
 
     private fun scanMusic() {
         status = "正在扫描曲库…"
-        Thread {
+        activityScope.launch {
             try {
-                val found = MusicScanner.scan(this)
-                runOnUiThread {
-                    tracks.clear()
-                    tracks.addAll(found)
-                    queueOrder.clear()
-                    queueOrder.addAll(found.indices)
-                    bpmById.clear()
-                    bpmAnalyzing.clear()
-                    scheduleBpmAnalysis(found)
-                    status = "找到 ${found.size} 首歌曲（已去重，BPM 后台分析中）"
-                    if (found.isEmpty()) status = "没有找到时长达到 45 秒的音乐"
-                }
+                val found = withContext(Dispatchers.IO) { MusicScanner.scan(this@MainActivity) }
+                tracks.clear()
+                tracks.addAll(found)
+                queueOrder.clear()
+                queueOrder.addAll(found.indices)
+                bpmById.clear()
+                bpmAnalyzing.clear()
+                scheduleBpmAnalysis(found)
+                status = "找到 ${found.size} 首歌曲（已去重，BPM 后台分析中）"
+                if (found.isEmpty()) status = "没有找到时长达到 45 秒的音乐"
             } catch (t: Throwable) {
-                runOnUiThread { status = "扫描失败：${t.message}" }
+                status = "扫描失败：${t.message}"
             }
-        }.start()
+        }
     }
 
     private fun scheduleBpmAnalysis(items: List<Track>) {
@@ -192,16 +273,18 @@ class MainActivity : ComponentActivity() {
                 if (cached > 0) bpmById[track.id] = cached
             } else {
                 bpmAnalyzing[track.id] = true
-                bpmExecutor.execute {
-                    val bpm = com.sonicmix.library.BpmAnalyzer.analyze(this, track.uri)
-                    bpmPrefs.edit().putInt(cacheKey, bpm ?: -1).apply()
-                    runOnUiThread {
-                        bpmAnalyzing[track.id] = false
-                        if (bpm != null) bpmById[track.id] = bpm
-                        if (smartDJEnabled && currentIndex in tracks.indices && !isMixing) {
-                            rebuildSmartQueue(currentIndex)
-                            if (isPlaying) loadUpcoming()
+                activityScope.launch {
+                    val bpm = bpmSemaphore.withPermit {
+                        withContext(Dispatchers.IO) {
+                            com.sonicmix.library.BpmAnalyzer.analyze(this@MainActivity, track.uri)
                         }
+                    }
+                    bpmPrefs.edit().putInt(cacheKey, bpm ?: -1).apply()
+                    bpmAnalyzing[track.id] = false
+                    if (bpm != null) bpmById[track.id] = bpm
+                    if (smartDJEnabled && currentIndex in tracks.indices && !isMixing) {
+                        rebuildSmartQueue(currentIndex)
+                        if (isPlaying) loadUpcoming()
                     }
                 }
             }
@@ -276,6 +359,10 @@ class MainActivity : ComponentActivity() {
     private fun playIndex(index: Int) {
         if (index !in tracks.indices) return
         val track = tracks[index]
+        if (!requestAudioFocus()) {
+            status = "无法获得音频焦点"
+            return
+        }
         if (!engineStarted) {
             engineStarted = NativeAudio.nativeStart()
             if (!engineStarted) {
@@ -287,8 +374,6 @@ class MainActivity : ComponentActivity() {
         mixCompleted = false
         deck(0).stop()
         deck(1).stop()
-        NativeAudio.nativeClearDeck(0)
-        NativeAudio.nativeClearDeck(1)
         activeDeck = 0
         mixTargetDeck = 1
         NativeAudio.nativeSetGain(0, 1f)
@@ -318,7 +403,7 @@ class MainActivity : ComponentActivity() {
             status = "已经是列表最后一首"
             return
         }
-        val next = (currentIndex + 1) % tracks.size
+        val next = nextTrackIndex() ?: return
         mixTargetDeck = 1 - activeDeck
         isMixing = true
         mixCompleted = false
@@ -371,11 +456,70 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") registerReceiver(noisyReceiver, filter)
+        noisyReceiverRegistered = true
+        audioManager?.registerAudioDeviceCallback(audioDeviceCallback, handler)
+    }
+
+    override fun onStop() {
+        if (noisyReceiverRegistered) {
+            unregisterReceiver(noisyReceiver)
+            noisyReceiverRegistered = false
+        }
+        audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
+        super.onStop()
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        val manager = audioManager ?: return false
+        return if (Build.VERSION.SDK_INT >= 26) {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(focusListener, handler)
+                .setAcceptsDelayedFocusGain(false)
+                .build()
+            audioFocusRequest = request
+            manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } else {
+            @Suppress("DEPRECATION")
+            manager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) ==
+                AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val manager = audioManager ?: return
+        if (Build.VERSION.SDK_INT >= 26) {
+            audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
+            audioFocusRequest = null
+        } else {
+            @Suppress("DEPRECATION")
+            manager.abandonAudioFocus(focusListener)
+        }
+    }
+
+    private fun restartOutputAfterRouteChange() {
+        if (!engineStarted) return
+        activityScope.launch(Dispatchers.IO) {
+            if (!NativeAudio.nativeRestartOutput()) Log.w("SonicMix", "Oboe output restart failed after route change")
+        }
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(tick)
-        deckA.stop()
-        deckB.stop()
-        bpmExecutor.shutdownNow()
+        abandonAudioFocus()
+        activityScope.cancel()
+        deckA.release()
+        deckB.release()
         if (engineStarted) NativeAudio.nativeStop()
         super.onDestroy()
     }
