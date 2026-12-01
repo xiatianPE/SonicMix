@@ -95,23 +95,22 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             var inputEos = false
             var outputEos = false
             val info = MediaCodec.BufferInfo()
+            suspend fun applySeek(command: DeckCommand.Seek) {
+                extractor.seekTo(command.positionMs * 1_000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                codec?.flush() ?: error("Decoder is unavailable")
+                NativeAudio.nativeClearDeck(deck)
+                resampler = SincResampler(rate)
+                inputEos = false
+                outputEos = false
+                command.result.complete(true)
+            }
 
             while (true) {
                 currentCoroutineContext().ensureActive()
                 val pending = if (outputEos) commands.receive() else commands.tryReceive().getOrNull()
                 if (pending is DeckCommand.Seek) {
-                    try {
-                        extractor.seekTo(pending.positionMs * 1_000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-                        codec.flush()
-                        NativeAudio.nativeClearDeck(deck)
-                        resampler = SincResampler(rate)
-                        inputEos = false
-                        outputEos = false
-                        pending.result.complete(true)
-                    } catch (t: Throwable) {
-                        pending.result.completeExceptionally(t)
-                        throw t
-                    }
+                    try { applySeek(pending) }
+                    catch (t: Throwable) { pending.result.completeExceptionally(t); throw t }
                     continue
                 }
                 if (outputEos) continue
@@ -148,10 +147,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                                 out.position(info.offset); out.limit(info.offset + info.size)
                                 val decoded = toStereoFloat(out.slice().order(ByteOrder.LITTLE_ENDIAN),
                                     info.size, channels, encoding)
-                                pushAll(resampler.process(decoded, false))
+                                if (pushAll(resampler.process(decoded, false), ::applySeek)) continue
                             }
                             outputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                            if (outputEos) pushAll(resampler.process(FloatArray(0), true))
+                            if (outputEos && pushAll(resampler.process(FloatArray(0), true), ::applySeek)) continue
                         } finally { codec.releaseOutputBuffer(index, false) }
                     }
                 }
@@ -239,7 +238,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
         out[offset + 1] = right / 2.5f
     }
 
-    private suspend fun pushAll(pcm: FloatArray) {
+    private suspend fun pushAll(pcm: FloatArray, handleSeek: suspend (DeckCommand.Seek) -> Unit): Boolean {
         var offset = 0
         val total = pcm.size / 2
         while (offset < total) {
@@ -253,10 +252,16 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             direct.flip()
             while (!NativeAudio.nativePush(deck, direct, frames)) {
                 currentCoroutineContext().ensureActive()
+                val pending = commands.tryReceive().getOrNull()
+                if (pending is DeckCommand.Seek) {
+                    handleSeek(pending)
+                    return true
+                }
                 delay(2)
             }
             offset += frames
         }
+        return false
     }
 
     private fun intValue(f: MediaFormat, key: String, fallback: Int) =

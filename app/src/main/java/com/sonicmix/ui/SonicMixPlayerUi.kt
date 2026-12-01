@@ -43,6 +43,8 @@ fun SonicMixPlayerUi(
     isPlaying: Boolean,
     isMixing: Boolean,
     positionMs: Long,
+    deckBPositionMs: Long,
+    transitionSeconds: Int,
     status: String,
     bpmById: Map<Long, Int>,
     bpmAnalyzing: Map<Long, Boolean>,
@@ -54,6 +56,8 @@ fun SonicMixPlayerUi(
     onSelect: (Int) -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onTransitionSecondsChange: (Int) -> Unit,
     onTogglePlayback: () -> Unit,
     onAutoMixChange: (Boolean) -> Unit,
     onRefresh: () -> Unit,
@@ -61,7 +65,9 @@ fun SonicMixPlayerUi(
     var query by rememberSaveable { mutableStateOf("") }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var crossfadeUi by remember { mutableFloatStateOf(if (activeDeck == 0) 0f else 1f) }
-    var transitionSecondsUi by remember { mutableFloatStateOf(4f) }
+    var transitionSecondsUi by remember(transitionSeconds) { mutableFloatStateOf(transitionSeconds.toFloat()) }
+    var seeking by remember { mutableStateOf(false) }
+    var seekProgress by remember { mutableFloatStateOf(0f) }
     val current = tracks.getOrNull(currentIndex)
     val queuePosition = displayOrder.indexOf(currentIndex)
     val nextIndex = if (displayOrder.size > 1 && queuePosition >= 0) {
@@ -217,14 +223,16 @@ fun SonicMixPlayerUi(
                         bpmById[current.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 6.dp)) }
                         Spacer(Modifier.height(8.dp))
                         val progress = if (current.durationMs > 0) (positionMs.toFloat() / current.durationMs).coerceIn(0f, 1f) else 0f
-                        // TODO: 尚未实现真正的 seek；这里只显示播放时钟估算进度。
                         Slider(
-                            value = progress,
-                            onValueChange = {},
-                            enabled = false,
-                            colors = SliderDefaults.colors(disabledThumbColor = DeckA, disabledActiveTrackColor = DeckA),
+                            value = if (seeking) seekProgress else progress,
+                            onValueChange = { seekProgress = it; seeking = true },
+                            onValueChangeFinished = {
+                                onSeek((seekProgress * current.durationMs).toLong())
+                                seeking = false
+                            },
+                            colors = SliderDefaults.colors(thumbColor = DeckA, activeTrackColor = DeckA),
                             thumb = {
-                                Box(Modifier.size(16.dp).clip(CircleShape).background(DeckA.copy(alpha = 0.55f)))
+                                Box(Modifier.size(16.dp).clip(CircleShape).background(DeckA))
                             },
                             track = { sliderState ->
                                 SliderDefaults.Track(
@@ -238,7 +246,6 @@ fun SonicMixPlayerUi(
                             Text(time(positionMs), color = Muted, fontSize = 11.sp)
                             Text(time(current.durationMs), color = Muted, fontSize = 11.sp)
                         }
-                        Text("进度为播放时钟估算；拖动跳转尚未实现", color = Muted, fontSize = 10.sp)
                         Spacer(Modifier.height(4.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = onPrevious) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(34.dp)) }
@@ -271,16 +278,17 @@ fun SonicMixPlayerUi(
                             }
                             Spacer(Modifier.height(14.dp))
                             DeckLine("A", DeckA, if (activeDeck == 0) current else next,
-                                active = activeDeck == 0, bpmById = bpmById)
+                                active = activeDeck == 0, bpmById = bpmById,
+                                positionMs = if (activeDeck == 0) positionMs else deckBPositionMs)
                             Spacer(Modifier.height(12.dp))
                             DeckLine("B", DeckB, if (activeDeck == 1) current else next,
-                                active = activeDeck == 1, bpmById = bpmById)
+                                active = activeDeck == 1, bpmById = bpmById,
+                                positionMs = if (activeDeck == 1) positionMs else deckBPositionMs)
                             Spacer(Modifier.height(16.dp))
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("交叉淡化", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 Spacer(Modifier.width(8.dp))
-                                Text("暂未生效", color = Muted, fontSize = 10.sp)
                             }
                             Slider(
                                 value = crossfadeUi,
@@ -313,15 +321,15 @@ fun SonicMixPlayerUi(
                             ) {
                                 Text("过渡时长", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 Spacer(Modifier.width(8.dp))
-                                Text("暂未生效", color = Muted, fontSize = 10.sp)
                                 Spacer(Modifier.weight(1f))
                                 Text("${transitionSecondsUi.toInt()} 秒", color = TextMain, fontSize = 11.sp)
                             }
                             Slider(
                                 value = transitionSecondsUi,
                                 onValueChange = { transitionSecondsUi = it },
-                                valueRange = 1f..12f,
-                                steps = 10,
+                                onValueChangeFinished = { onTransitionSecondsChange(transitionSecondsUi.toInt()) },
+                                valueRange = 2f..16f,
+                                steps = 6,
                                 colors = SliderDefaults.colors(thumbColor = DeckB, activeTrackColor = DeckB),
                                 thumb = {
                                     Box(Modifier.size(16.dp).clip(CircleShape).background(DeckB))
@@ -334,7 +342,6 @@ fun SonicMixPlayerUi(
                                     )
                                 },
                             )
-                            Text("当前自动过渡仍固定为 4 秒", color = Muted, fontSize = 10.sp)
                         }
                         Spacer(Modifier.height(10.dp))
                         if (status.isNotBlank() && status != "已暂停") {
@@ -360,7 +367,7 @@ private fun Cover(track: Track, size: androidx.compose.ui.unit.Dp, modifier: Mod
 }
 
 @Composable
-private fun DeckLine(label: String, color: Color, track: Track?, active: Boolean, bpmById: Map<Long, Int>) {
+private fun DeckLine(label: String, color: Color, track: Track?, active: Boolean, bpmById: Map<Long, Int>, positionMs: Long) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(30.dp).clip(CircleShape).background(color.copy(alpha = if (active) 1f else .3f)),
             contentAlignment = Alignment.Center) {
@@ -369,6 +376,7 @@ private fun DeckLine(label: String, color: Color, track: Track?, active: Boolean
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
             Text(track?.title ?: "空闲", color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track?.artist ?: "等待下一首", color = Muted, fontSize = 11.sp)
+            Text(time(positionMs), color = color.copy(alpha = .8f), fontSize = 10.sp)
         }
         track?.let { bpmById[it.id]?.let { bpm -> Text("$bpm BPM", color = Muted, fontSize = 10.sp) } }
     }
