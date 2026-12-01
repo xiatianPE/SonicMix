@@ -26,7 +26,7 @@ public:
     uint32_t read(float* dst, uint32_t frames) noexcept;
     void serviceClear() noexcept;
     void requestClear() noexcept {
-        clearRequested_.store(true, std::memory_order_release);
+        clearGeneration_.fetch_add(1, std::memory_order_release);
     }
     uint64_t underrunFrames() const noexcept {
         return underrunFrames_.load(std::memory_order_relaxed);
@@ -35,7 +35,8 @@ private:
     alignas(64) std::array<float, kCapacityFrames * 2> samples_{};
     alignas(64) std::atomic<uint32_t> writePos_{0};
     alignas(64) std::atomic<uint32_t> readPos_{0};
-    std::atomic<bool> clearRequested_{false};
+    std::atomic<uint32_t> clearGeneration_{0};
+    std::atomic<uint32_t> clearAck_{0};
     std::atomic<uint64_t> underrunFrames_{0};
 };
 
