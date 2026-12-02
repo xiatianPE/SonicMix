@@ -110,6 +110,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var positionAnchorFrames by mutableLongStateOf(0L)
     private var mixTargetAnchorFrames by mutableLongStateOf(0L)
     var transitionSeconds by mutableIntStateOf(4)
+        private set
     var crossfadeValue by mutableFloatStateOf(0f)
         private set
     private var manualOverrideForTrack = false
