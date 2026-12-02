@@ -234,7 +234,7 @@ class PlaybackController private constructor(context: Context) {
                 NativeAudio.nativeSetPaused(false)
                 status = "已恢复播放"
             },
-            setMasterGain = NativeAudio::nativeSetMasterGain,
+            setMasterGain = { gain -> NativeAudio.nativeSetMasterGain(gain) },
             setStatus = { status = it }
         )
         val controlFilter = IntentFilter().apply {
