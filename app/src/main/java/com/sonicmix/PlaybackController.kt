@@ -149,7 +149,7 @@ class PlaybackController private constructor(context: Context) {
             }
         }
     }
-    private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", MODE_PRIVATE) }
+    private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", Context.MODE_PRIVATE) }
     var currentIndex by mutableIntStateOf(-1)
         private set
     var isPlaying by mutableStateOf(false)
