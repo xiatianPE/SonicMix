@@ -1,7 +1,7 @@
 package com.sonicmix.library
 
 import android.content.Context
-import android.net.Uri
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -20,15 +20,19 @@ data class LyricsResult(
 }
 
 /**
- * Loads sidecar LRC files first, then queries LRCLIB.
- * Network work is intended to run on Dispatchers.IO.
+ * Loads a readable same-folder LRC file first, then queries LRCLIB.
+ * Call from Dispatchers.IO; HTTP connections have bounded timeouts.
  */
 object LyricsRepository {
     fun load(context: Context, track: Track): LyricsResult {
         loadLocalLrc(track)?.let { return it }
-        return runCatching { loadFromLrclib(track) }
-            .getOrNull()
-            ?: LyricsResult(emptyList(), false, "未找到歌词")
+        return try {
+            loadFromLrclib(track)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            LyricsResult(emptyList(), false, "获取歌词失败")
+        }
     }
 
     private fun loadLocalLrc(track: Track): LyricsResult? {
@@ -45,41 +49,74 @@ object LyricsRepository {
     }
 
     private fun loadFromLrclib(track: Track): LyricsResult {
-        val query = listOf(
-            "track_name" to track.title,
-            "artist_name" to track.artist,
-            "album_name" to track.album,
-            "duration" to (track.durationMs / 1000L).toString()
-        ).filter { it.second.isNotBlank() }
-            .joinToString("&") { (key, value) -> "$key=${encode(value)}" }
-        val connection = (URL("https://lrclib.net/api/get?$query").openConnection() as HttpURLConnection).apply {
+        val exactQuery = buildList {
+            add("track_name" to track.title)
+            add("artist_name" to track.artist)
+            if (track.album.isNotBlank()) add("album_name" to track.album)
+            add("duration" to (track.durationMs / 1000L).toString())
+        }.joinToString("&") { (key, value) -> "$key=${encode(value)}" }
+
+        requestJson("https://lrclib.net/api/get?$exactQuery")?.let { exact ->
+            extractLyrics(exact, "LRCLIB")?.let { return it }
+        }
+
+        val searchQuery = encode("${track.title} ${track.artist}")
+        val search = requestArray("https://lrclib.net/api/search?q=$searchQuery")
+        val best = (0 until search.length()).mapNotNull { search.optJSONObject(it) }
+            .maxByOrNull { candidate ->
+                var score = 0
+                if (candidate.optString("trackName").equals(track.title, true)) score += 4
+                if (candidate.optString("artistName").equals(track.artist, true)) score += 4
+                if (candidate.optString("albumName").equals(track.album, true)) score += 1
+                val seconds = candidate.optDouble("duration", -1.0)
+                if (seconds >= 0 && kotlin.math.abs(seconds - track.durationMs / 1000.0) <= 3.0) score += 2
+                score
+            }
+        return best?.let { extractLyrics(it, "LRCLIB 搜索") }
+            ?: LyricsResult(emptyList(), false, "未找到匹配歌词")
+    }
+
+    private fun requestJson(url: String): JSONObject? {
+        val body = request(url) ?: return null
+        return runCatching { JSONObject(body) }.getOrNull()
+    }
+
+    private fun requestArray(url: String): JSONArray {
+        val body = request(url) ?: return JSONArray()
+        return runCatching { JSONArray(body) }.getOrDefault(JSONArray())
+    }
+
+    private fun request(url: String): String? {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8_000
             readTimeout = 8_000
             setRequestProperty("User-Agent", "SonicMix/0.2 (Android music player)")
             setRequestProperty("Accept", "application/json")
         }
-        try {
-            if (connection.responseCode !in 200..299) return LyricsResult(emptyList(), false, "LRCLIB")
-            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val json = JSONObject(body)
-            val synced = json.optString("syncedLyrics").trim()
-            if (synced.isNotEmpty()) {
-                val parsed = parseLrc(synced)
-                if (parsed.isNotEmpty()) return LyricsResult(parsed, true, "LRCLIB")
-            }
-            val plain = json.optString("plainLyrics").trim()
-            if (plain.isNotEmpty()) {
-                return LyricsResult(
-                    plain.lines().filter { it.isNotBlank() }.map { LyricLine(-1L, it.trim()) },
-                    false,
-                    "LRCLIB · 纯文本"
-                )
-            }
-            return LyricsResult(emptyList(), false, "LRCLIB")
+        return try {
+            if (connection.responseCode !in 200..299) null
+            else connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun extractLyrics(json: JSONObject, source: String): LyricsResult? {
+        val synced = json.optString("syncedLyrics").trim()
+        if (synced.isNotEmpty()) {
+            val parsed = parseLrc(synced)
+            if (parsed.isNotEmpty()) return LyricsResult(parsed, true, source)
+        }
+        val plain = json.optString("plainLyrics").trim()
+        if (plain.isNotEmpty()) {
+            return LyricsResult(
+                plain.lines().filter { it.isNotBlank() }.map { LyricLine(-1L, it.trim()) },
+                false,
+                "$source · 纯文本"
+            )
+        }
+        return null
     }
 
     private fun parseLrc(raw: String): List<LyricLine> {
