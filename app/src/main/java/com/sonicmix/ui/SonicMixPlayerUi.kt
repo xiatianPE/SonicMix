@@ -6,11 +6,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,12 +26,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -53,7 +47,7 @@ private val DeckA = Color(0xFFFF668C)
 private val DeckB = Color(0xFF61E4DE)
 private val TextMain = Color(0xFFF7F4FA)
 private val Muted = Color(0xFFB5ACBF)
-private val GlassShape = RoundedCornerShape(26.dp)
+private val PanelShape = RoundedCornerShape(22.dp)
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -94,9 +88,6 @@ fun SonicMixPlayerUi(
     val preferences = remember(context) {
         context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
     }
-    var frostedGlass by remember { mutableStateOf(preferences.getBoolean("frosted_glass", true)) }
-    var liquidGlass by remember { mutableStateOf(preferences.getBoolean("liquid_glass", true)) }
-    var animatedBackground by remember { mutableStateOf(preferences.getBoolean("animated_background", true)) }
     var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
     var transitionSecondsUi by remember(transitionSeconds) { mutableFloatStateOf(transitionSeconds.toFloat()) }
     var seeking by remember { mutableStateOf(false) }
@@ -133,7 +124,6 @@ fun SonicMixPlayerUi(
         )
     ) {
         Box(Modifier.fillMaxSize().background(Ink)) {
-            LiquidBackdrop(enabled = animatedBackground)
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
@@ -158,7 +148,7 @@ fun SonicMixPlayerUi(
                         }
                     }
                     item(key = "smart-dj") {
-                        GlassPanel(frostedGlass, liquidGlass, Modifier.fillMaxWidth()) {
+                        SurfacePanel(Modifier.fillMaxWidth()) {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -222,7 +212,7 @@ fun SonicMixPlayerUi(
                     }
                 }
                 if (current != null) {
-                    GlassPanel(frostedGlass, liquidGlass, Modifier.fillMaxWidth().clickable { showNowPlaying = true }, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), contentPadding = 12.dp) {
+                    SurfacePanel(Modifier.fillMaxWidth().clickable { showNowPlaying = true }, shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp), contentPadding = 12.dp) {
                         val progress = if (currentDurationMs > 0) (positionMs.toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f
                         Column {
                             LinearProgressIndicator(
@@ -258,7 +248,6 @@ fun SonicMixPlayerUi(
                 exit = androidx.compose.animation.fadeOut(tween(180)) + androidx.compose.animation.slideOutVertically(tween(240)) { it / 6 },
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize().background(Ink.copy(alpha = .97f))) {
-                    LiquidBackdrop(enabled = animatedBackground)
                     val coverSize = minOf(maxWidth * .78f, maxHeight * .34f)
                     val coverScale by animateFloatAsState(
                         targetValue = if (isPlaying && coverMotion) 1f else .97f,
@@ -276,17 +265,13 @@ fun SonicMixPlayerUi(
                             }
                             Text("正在播放", color = TextMain, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.weight(1f))
-                            Text(if (isMixing) "LIQUID MIX" else "NOW PLAYING",
+                            Text(if (isMixing) "AUTO MIX" else "NOW PLAYING",
                                 color = if (activeDeck == 0) DeckA else DeckB, fontSize = 9.sp, letterSpacing = 1.6.sp)
                         }
                         Spacer(Modifier.height(10.dp))
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Box(
-                                Modifier.size(coverSize * .92f).blur(32.dp)
-                                    .background(Brush.radialGradient(listOf(DeckA.copy(alpha = .34f), DeckB.copy(alpha = .12f), Color.Transparent)), CircleShape)
-                            )
                             Box(Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) {
-                                Cover(current!!, coverSize, Modifier.shadow(28.dp, RoundedCornerShape(30.dp)))
+                                Cover(current!!, coverSize, Modifier.shadow(18.dp, RoundedCornerShape(26.dp)))
                             }
                         }
                         Spacer(Modifier.height(24.dp))
@@ -322,7 +307,7 @@ fun SonicMixPlayerUi(
                             Text(time(currentDurationMs), color = Muted, fontSize = 11.sp)
                         }
                         Spacer(Modifier.height(12.dp))
-                        GlassPanel(frostedGlass, liquidGlass, Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), contentPadding = 10.dp) {
+                        SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 10.dp) {
                             Row(Modifier.fillMaxWidth().height(68.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
                                 FilledIconButton(
@@ -338,7 +323,7 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(16.dp))
-                        GlassPanel(frostedGlass, liquidGlass, Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), contentPadding = 16.dp) {
+                        SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("混音台", color = TextMain, fontWeight = FontWeight.SemiBold)
@@ -388,7 +373,6 @@ fun SonicMixPlayerUi(
                 exit = androidx.compose.animation.fadeOut(tween(160)) + androidx.compose.animation.slideOutVertically(tween(220)) { it / 7 },
             ) {
                 Box(Modifier.fillMaxSize().background(Ink.copy(alpha = .98f))) {
-                    LiquidBackdrop(enabled = animatedBackground)
                     Column(
                         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                             .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
@@ -401,55 +385,16 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        Text("播放界面", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text("播放动效", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
-                        GlassPanel(frostedGlass, liquidGlass, Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.BlurOn,
-                                title = "毛玻璃效果",
-                                description = "半透明磨砂面板与柔和背景层次",
-                                checked = frostedGlass,
-                                onCheckedChange = { frostedGlass = it; savePreference("frosted_glass", it) }
-                            )
-                            HorizontalDivider(color = Color.White.copy(alpha = .08f), modifier = Modifier.padding(vertical = 8.dp))
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.WaterDrop,
-                                title = "液态玻璃",
-                                description = "GPU 动态光学高光、色散边缘与流动反射",
-                                checked = liquidGlass,
-                                onCheckedChange = { liquidGlass = it; savePreference("liquid_glass", it) }
-                            )
-                            HorizontalDivider(color = Color.White.copy(alpha = .08f), modifier = Modifier.padding(vertical = 8.dp))
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.AutoAwesome,
-                                title = "动态液态背景",
-                                description = "播放页柔和流动的彩色光晕",
-                                checked = animatedBackground,
-                                onCheckedChange = { animatedBackground = it; savePreference("animated_background", it) }
-                            )
-                            HorizontalDivider(color = Color.White.copy(alpha = .08f), modifier = Modifier.padding(vertical = 8.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             SettingsSwitchRow(
                                 icon = Icons.Rounded.Album,
                                 title = "封面呼吸动画",
-                                description = "播放时封面轻微缩放呼吸",
+                                description = "播放时封面轻微缩放",
                                 checked = coverMotion,
                                 onCheckedChange = { coverMotion = it; savePreference("cover_motion", it) }
                             )
-                        }
-                        Spacer(Modifier.height(20.dp))
-                        Text("效果预览", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Spacer(Modifier.height(10.dp))
-                        GlassPanel(frostedGlass, liquidGlass, Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(DeckA, DeckB))), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.GraphicEq, null, tint = Color.White, modifier = Modifier.size(28.dp))
-                                }
-                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                    Text("Liquid Glass", color = TextMain, fontWeight = FontWeight.SemiBold)
-                                    Text("SonicMix · Now Playing", color = Muted, fontSize = 11.sp)
-                                }
-                                Icon(Icons.Rounded.Waves, null, tint = DeckB)
-                            }
                         }
                         Spacer(Modifier.height(24.dp))
                         Text("提示：关闭动态背景或封面动画可减少视觉动效；外观设置会自动保存。", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
@@ -462,71 +407,19 @@ fun SonicMixPlayerUi(
 }
 
 @Composable
-private fun LiquidBackdrop(enabled: Boolean) {
-    if (!enabled) return
-    val transition = rememberInfiniteTransition(label = "liquid-backdrop")
-    val drift by transition.animateFloat(
-        initialValue = -34f, targetValue = 34f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = FastOutSlowInEasing), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse),
-        label = "liquid-drift"
-    )
-    val driftTwo by transition.animateFloat(
-        initialValue = 28f, targetValue = -28f,
-        animationSpec = infiniteRepeatable(tween(11000, easing = FastOutSlowInEasing), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse),
-        label = "liquid-drift-two"
-    )
-    Canvas(Modifier.fillMaxSize()) {
-        drawRect(Brush.linearGradient(listOf(Color(0xFF171421), Color(0xFF100F18), Color(0xFF17131F))))
-        drawCircle(
-            brush = Brush.radialGradient(listOf(DeckA.copy(alpha = .22f), DeckA.copy(alpha = .04f), Color.Transparent)),
-            radius = size.minDimension * .62f,
-            center = Offset(size.width * .12f + drift, size.height * .22f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(listOf(DeckB.copy(alpha = .16f), DeckB.copy(alpha = .035f), Color.Transparent)),
-            radius = size.minDimension * .58f,
-            center = Offset(size.width * .88f + driftTwo, size.height * .68f)
-        )
-    }
-}
-
-@Composable
-private fun GlassPanel(
-    frosted: Boolean,
-    liquid: Boolean,
+private fun SurfacePanel(
     modifier: Modifier = Modifier,
-    shape: androidx.compose.ui.graphics.Shape = GlassShape,
+    shape: androidx.compose.ui.graphics.Shape = PanelShape,
     contentPadding: androidx.compose.ui.unit.Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val base = when {
-        liquid -> Color(0xFF202A3A).copy(alpha = if (frosted) .30f else .46f)
-        frosted -> Color(0xFF292433).copy(alpha = .72f)
-        else -> SurfaceCard
-    }
-    val borderBrush = if (liquid) Brush.linearGradient(
-        0f to Color.White.copy(alpha = .72f),
-        .22f to Color(0xFFB8E8FF).copy(alpha = .30f),
-        .52f to Color.White.copy(alpha = .08f),
-        .78f to DeckB.copy(alpha = .28f),
-        1f to Color.White.copy(alpha = .48f),
-    ) else Brush.linearGradient(listOf(Color.White.copy(alpha = .10f), Color.White.copy(alpha = .04f)))
-
-    Box(modifier.clip(shape).background(base)) {
-        if (liquid) {
-            LiquidGlassLayer(Modifier.matchParentSize())
-        } else if (frosted) {
-            Box(
-                Modifier.matchParentSize().background(
-                    Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = .075f), Color.Transparent, Color.Black.copy(alpha = .10f))
-                    )
-                )
-            )
-        }
-        Box(Modifier.matchParentSize().border(if (liquid) 1.15.dp else 1.dp, borderBrush, shape))
-        Column(Modifier.padding(contentPadding), content = content)
-    }
+    Column(
+        modifier.clip(shape)
+            .background(SurfaceCard)
+            .border(1.dp, Color.White.copy(alpha = .07f), shape)
+            .padding(contentPadding),
+        content = content,
+    )
 }
 
 @Composable
