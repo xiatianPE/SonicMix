@@ -293,7 +293,7 @@ fun SonicMixPlayerUi(
                             Column(Modifier.weight(1f)) {
                                 Text(current!!.title, color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(current.artist, color = Muted, fontSize = 14.sp)
+                                Text(current!!.artist, color = Muted, fontSize = 14.sp)
                             }
                             Box(Modifier.clip(CircleShape).background(DeckA.copy(alpha = .14f)).padding(horizontal = 12.dp, vertical = 7.dp)) {
                                 Text(if (isMixing) "混音中" else "Deck ${if (activeDeck == 0) "A" else "B"}", color = DeckA, fontSize = 11.sp)
