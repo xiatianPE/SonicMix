@@ -149,7 +149,7 @@ class PlaybackController private constructor(context: Context) {
             }
         }
     }
-    private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", Context.MODE_PRIVATE) }
+    private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", MODE_PRIVATE) }
     var currentIndex by mutableIntStateOf(-1)
         private set
     var isPlaying by mutableStateOf(false)
@@ -222,7 +222,8 @@ class PlaybackController private constructor(context: Context) {
                     NativeAudio.nativeSetGain(oldDeck, outgoing)
                     NativeAudio.nativeSetGain(mixTargetDeck, incoming)
                     crossfadeValue = fraction
-                    if (fraction >= 1f) finishMix()
+                    // remaining <= 0 作为兜底：position 被钳在曲目时长上，不能只靠 fraction 判断结束
+                    if (fraction >= 1f || remaining <= 0L) finishMix()
                 } else if (autoMixEnabled && !manualOverrideForTrack && remaining <= transitionSeconds * 1_000L && tracks.size > 1) {
                     beginMix(false)
                 } else if (remaining <= 0L) {
@@ -607,7 +608,10 @@ class PlaybackController private constructor(context: Context) {
         crossfadeValue = 0f
         mixCompleted = false
         mixStartPosition = positionMs
-        mixDurationMs = transitionSeconds * 1_000L
+        // 过渡时长不能超过当前曲目剩余时间，否则 positionMs 到顶(=曲目时长)时 fraction 永远到不了 1，
+        // finishMix 永远不触发，界面就停在旧歌上
+        val remainingNow = (tracks[currentIndex].durationMs - positionMs).coerceAtLeast(0L)
+        mixDurationMs = (transitionSeconds * 1_000L).coerceAtMost(remainingNow).coerceAtLeast(500L)
         mixTargetAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
         deckBPositionMs = 0L
         status = if (manual) "手动过渡 · 8 拍渐变（120 BPM 预设）" else "AutoMix · 8 拍渐变（120 BPM 预设）"
