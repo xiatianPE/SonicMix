@@ -96,6 +96,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             var resampler = SincResampler(rate)
             var inputEos = false
             var outputEos = false
+            var targetUs = 0L // samples before this presentation time are dropped after a seek
             val info = MediaCodec.BufferInfo()
             suspend fun applySeek(command: DeckCommand.Seek) {
                 val startedAt = android.os.SystemClock.elapsedRealtime()
@@ -109,8 +110,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 activeCodec.flush()
                 codecState = "FLUSHED"
                 Log.i("SonicMixSeek", "flush-after id=${command.requestId} deck=$deck codecState=$codecState codecName=${activeCodec.name} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
-                activeCodec.start()
+                // Synchronous mode: flush() leaves the codec ready for input. start() is only
+                // required after flush() in asynchronous (callback) mode and can throw here.
                 codecState = "EXECUTING"
+                targetUs = command.positionMs * 1_000L
                 Log.i("SonicMixSeek", "restart-after-flush id=${command.requestId} deck=$deck codecState=$codecState codecName=${activeCodec.name}")
                 NativeAudio.nativeClearDeck(deck)
                 resampler = SincResampler(rate)
@@ -179,8 +182,14 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                             val out = codec.getOutputBuffer(index)
                             if (out != null && info.size > 0) {
                                 out.position(info.offset); out.limit(info.offset + info.size)
-                                val decoded = toStereoFloat(out.slice().order(ByteOrder.LITTLE_ENDIAN),
+                                var decoded = toStereoFloat(out.slice().order(ByteOrder.LITTLE_ENDIAN),
                                     info.size, channels, encoding)
+                                if (targetUs > 0L && info.presentationTimeUs < targetUs) {
+                                    val skip = ((targetUs - info.presentationTimeUs) * rate / 1_000_000L).toInt()
+                                    val frames = decoded.size / 2
+                                    decoded = if (skip >= frames) FloatArray(0)
+                                              else decoded.copyOfRange(skip * 2, decoded.size)
+                                }
                                 seekAfterRelease = pushAll(resampler.process(decoded, false))
                             }
                             if (seekAfterRelease == null) {
