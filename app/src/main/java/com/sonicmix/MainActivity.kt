@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.ViewModelProvider
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
@@ -243,10 +244,13 @@ class MainActivity : ComponentActivity() {
         deckB = MediaCodecDeck(this, 1) { error ->
             if (error != null) runOnUiThread { status = "解码错误：$error" }
         }
+        val playbackViewModel = ViewModelProvider(this)[PlaybackViewModel::class.java]
         setContent {
+            val currentSong by playbackViewModel.currentSong.collectAsState()
             com.sonicmix.ui.SonicMixPlayerUi(
                 tracks = tracks.toList(),
                 currentIndex = currentIndex,
+                currentSong = currentSong,
                 isPlaying = isPlaying,
                 isMixing = isMixing,
                 positionMs = positionMs,
@@ -455,6 +459,7 @@ class MainActivity : ComponentActivity() {
             NativeAudio.nativeSetGain(1, 0f)
             deck(activeDeck).start(track.uri)
             currentIndex = index
+            playbackViewModel.setCurrentSong(track)
             positionMs = 0L
             positionBaseMs = 0L
             positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
@@ -502,6 +507,7 @@ class MainActivity : ComponentActivity() {
         val oldTrackDuration = tracks[currentIndex].durationMs
         activeDeck = mixTargetDeck
         currentIndex = nextTrackIndex() ?: ((currentIndex + 1) % tracks.size)
+        playbackViewModel.setCurrentSong(tracks[currentIndex])
         val outputFrames = NativeAudio.nativeGetOutputFrames()
         val latencyFrames = NativeAudio.nativeGetOutputLatencyFrames()
         val sampleRate = NativeAudio.nativeGetOutputSampleRate().coerceAtLeast(1)
