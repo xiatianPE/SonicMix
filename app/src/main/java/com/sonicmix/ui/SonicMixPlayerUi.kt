@@ -112,13 +112,13 @@ fun SonicMixPlayerUi(
     var showAddTracks by rememberSaveable { mutableStateOf(false) }
     var renamingPlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
     var playlistName by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var lyricsReload by remember { mutableIntStateOf(0) }
     var lyricsResult by remember { mutableStateOf(LyricsResult(emptyList(), false, "尚未加载")) }
     var lyricsLoading by remember { mutableStateOf(false) }
-    val context = LocalContext.current
     var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
     val animatedPrimary by androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
     val animatedSecondary by androidx.compose.animation.animateColorAsState(artworkColors.secondary, tween(1300), label = "artwork-secondary")
