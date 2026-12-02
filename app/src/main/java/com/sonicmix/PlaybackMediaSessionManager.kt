@@ -122,7 +122,7 @@ internal class PlaybackMediaSessionManager(
         if (forceState || trackChanged || playingChanged ||
             (playingNow && now - lastStateSyncAt >= 3_000L)
         ) {
-            updatePlaybackState(track, playingNow, positionMs())
+            updatePlaybackState(playingNow, positionMs())
             lastStateSyncAt = now
         }
         if (trackChanged || playingChanged || artChanged) {
@@ -132,6 +132,11 @@ internal class PlaybackMediaSessionManager(
         syncedTrackId = track.id
         syncedPlaying = playingNow
         syncedArt = art
+    }
+
+    fun refreshNotification() {
+        val track = currentTrack() ?: return
+        refreshNotification(track, isPlaying(), currentArtwork(track), mediaSession)
     }
 
     private fun buildMetadata(track: Track, artwork: Bitmap?): MediaMetadata {
@@ -147,7 +152,7 @@ internal class PlaybackMediaSessionManager(
         return builder.build()
     }
 
-    private fun updatePlaybackState(track: Track, playing: Boolean, position: Long) {
+    private fun updatePlaybackState(playing: Boolean, position: Long) {
         val session = mediaSession ?: return
         val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
