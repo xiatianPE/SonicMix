@@ -159,10 +159,10 @@ object LyricsRepository {
     }
 
     private fun splitInlineTranslation(text: String): List<String> {
-        val quoted = Regex("^「(.+?)」\\s*「(.+?)」$").matchEntire(text)
+        val quoted = Regex("^「(.+?)」\\s*(?:/|／|｜|\\|)?\\s*「(.+?)」$").matchEntire(text)
         if (quoted != null) return listOf(quoted.groupValues[1], quoted.groupValues[2])
-        val separated = Regex("\\s+(?:/|／|\\|)\\s+").split(text, limit = 2)
-        return if (separated.size == 2) separated else listOf(text)
+        val separated = Regex("\\s*(?:/|／|｜|\\|)\\s*").split(text, limit = 2)
+        return if (separated.size == 2 && separated.all { it.isNotBlank() }) separated else listOf(text)
     }
 
     private fun cacheFile(context: Context, track: Track): File {
