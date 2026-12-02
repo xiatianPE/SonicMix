@@ -38,7 +38,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -123,11 +122,15 @@ fun SonicMixPlayerUi(
     var lyricsResult by remember { mutableStateOf(LyricsResult(emptyList(), false, "尚未加载")) }
     var lyricsLoading by remember { mutableStateOf(false) }
     var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
+    val artworkColorCache = remember(context) { mutableMapOf<String, ArtworkColors>() }
     val animatedPrimary by androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
     val animatedSecondary by androidx.compose.animation.animateColorAsState(artworkColors.secondary, tween(1300), label = "artwork-secondary")
     val animatedTertiary by androidx.compose.animation.animateColorAsState(artworkColors.tertiary, tween(1500), label = "artwork-tertiary")
     LaunchedEffect(currentSong?.id, currentSong?.albumArtUri) {
-        artworkColors = withContext(Dispatchers.IO) { extractArtworkColors(context, currentSong?.albumArtUri) }
+        val key = currentSong?.albumArtUri?.toString().orEmpty()
+        artworkColors = artworkColorCache[key] ?: withContext(Dispatchers.IO) {
+            extractArtworkColors(context, currentSong?.albumArtUri)
+        }.also { artworkColorCache[key] = it }
     }
     val preferences = remember(context) {
         context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
@@ -151,11 +154,20 @@ fun SonicMixPlayerUi(
             it.title.contains(query, true) || it.artist.contains(query, true)
         }
     }
-    LaunchedEffect(showLyrics, current?.id, lyricsReload) {
-        if (showLyrics && current != null) {
+    LaunchedEffect(current?.id, lyricsReload) {
+        if (current != null) {
             lyricsLoading = true
             lyricsResult = withContext(Dispatchers.IO) { LyricsRepository.load(context, current) }
             lyricsLoading = false
+        } else {
+            lyricsResult = LyricsResult(emptyList(), false, "尚未加载")
+        }
+    }
+    val lyricPositionState = rememberUpdatedState(positionMs)
+    val currentLyricIndex by remember(lyricsResult.lines, lyricsResult.synced) {
+        derivedStateOf {
+            if (lyricsResult.synced) lyricsResult.lines.indexOfLast { it.timeMs <= lyricPositionState.value }.coerceAtLeast(0)
+            else -1
         }
     }
     BackHandler(enabled = showLyrics || showSettings || showPlaylists || showNowPlaying) {
@@ -348,7 +360,25 @@ fun SonicMixPlayerUi(
                             }
                         }
                         bpmById[current!!.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
-                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val previewLine = lyricsResult.lines.getOrNull(currentLyricIndex)
+                            Column(
+                                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                    .clickable { showLyrics = true }.padding(vertical = 6.dp, horizontal = 4.dp)
+                            ) {
+                                Text(
+                                    previewLine?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词",
+                                    color = TextMain.copy(alpha = if (previewLine == null) .58f else 1f),
+                                    fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                if (!previewLine?.translatedText.isNullOrBlank()) {
+                                    Text(previewLine!!.translatedText, color = TextMain.copy(alpha = .72f),
+                                        fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                             TextButton(onClick = { showLyrics = true }) {
                                 Icon(Icons.Rounded.Lyrics, null, tint = TextMain, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -441,22 +471,11 @@ fun SonicMixPlayerUi(
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val lyricLines = lyricsResult.lines
-                    val activeLyricIndex = if (lyricsResult.synced) {
-                        lyricLines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
-                    } else -1
+                    val activeLyricIndex = currentLyricIndex
                     val lyricListState = rememberLazyListState()
                     val density = androidx.compose.ui.platform.LocalDensity.current
                     var userBrowsing by remember(current?.id) { mutableStateOf(false) }
                     var autoScrolling by remember { mutableStateOf(false) }
-                    var lyricSeeking by remember(current?.id) { mutableStateOf(false) }
-                    var lyricSeekProgress by remember(current?.id) {
-                        mutableFloatStateOf(
-                            if (currentDurationMs > 0L) (positionMs.toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f
-                        )
-                    }
-                    val playbackProgress = if (currentDurationMs > 0L) {
-                        (positionMs.toFloat() / currentDurationMs).coerceIn(0f, 1f)
-                    } else 0f
 
                     LaunchedEffect(activeLyricIndex, lyricsResult.synced, userBrowsing) {
                         if (activeLyricIndex >= 0 && lyricLines.isNotEmpty() && !userBrowsing) {
@@ -473,11 +492,7 @@ fun SonicMixPlayerUi(
                             if (scrolling && !autoScrolling) userBrowsing = true
                         }
                     }
-                    LaunchedEffect(positionMs, currentDurationMs, lyricSeeking) {
-                        if (!lyricSeeking) lyricSeekProgress = playbackProgress
-                    }
-
-                    LyricsFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary)
+                    LyricsFlowBackground(artworkColors.primary, artworkColors.secondary, artworkColors.tertiary)
                     Box(
                         Modifier.fillMaxSize().background(
                             Brush.verticalGradient(
@@ -602,76 +617,49 @@ fun SonicMixPlayerUi(
                                             ),
                                             label = "lyric-focus-$index"
                                         )
-                                        Text(
-                                            text = line.text,
-                                            modifier = Modifier.fillMaxWidth()
+                                        Column(
+                                            Modifier.fillMaxWidth()
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .clickable(enabled = lyricsResult.synced) {
                                                     onSeek(line.timeMs)
                                                     userBrowsing = false
                                                 }
-                                                .blur((1.35f * (1f - emphasis)).dp)
                                                 .graphicsLayer {
-                                                    alpha = .36f + .64f * emphasis
+                                                    alpha = .35f + .65f * emphasis
                                                     scaleX = .985f + .015f * emphasis
                                                     scaleY = .985f + .015f * emphasis
                                                 }
-                                                .padding(vertical = 5.dp, horizontal = 4.dp),
-                                            color = Color.White,
-                                            fontSize = (19f + 8f * emphasis).sp,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                            lineHeight = (28f + 8f * emphasis).sp
-                                        )
+                                                .padding(vertical = 5.dp, horizontal = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = line.originalText,
+                                                color = Color.White,
+                                                fontSize = (19f + 8f * emphasis).sp,
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                lineHeight = (28f + 8f * emphasis).sp
+                                            )
+                                            if (line.translatedText.isNotBlank()) {
+                                                Text(
+                                                    text = line.translatedText,
+                                                    color = Color.White.copy(alpha = .75f),
+                                                    fontSize = (14f + 7f * emphasis).sp,
+                                                    fontWeight = FontWeight.Normal,
+                                                    lineHeight = (21f + 5f * emphasis).sp
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)
-                                .shadow(18.dp, RoundedCornerShape(24.dp)),
-                            shape = RoundedCornerShape(24.dp),
-                            color = Color.White.copy(alpha = .105f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = .16f))
-                        ) {
-                            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                                Slider(
-                                    value = if (lyricSeeking) lyricSeekProgress else playbackProgress,
-                                    onValueChange = {
-                                        lyricSeekProgress = it
-                                        lyricSeeking = true
-                                    },
-                                    onValueChangeFinished = {
-                                        onSeek((lyricSeekProgress * currentDurationMs).toLong())
-                                        lyricSeeking = false
-                                    },
-                                    enabled = currentDurationMs > 0L,
-                                    modifier = Modifier.fillMaxWidth().height(26.dp),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.White,
-                                        activeTrackColor = Color.White,
-                                        inactiveTrackColor = Color.White.copy(alpha = .24f)
-                                    )
-                                )
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(time(if (lyricSeeking) (lyricSeekProgress * currentDurationMs).toLong() else positionMs), color = Color.White.copy(alpha = .66f), fontSize = 10.sp)
-                                    Spacer(Modifier.weight(1f))
-                                    IconButton(onClick = onTogglePlayback, modifier = Modifier.size(42.dp)) {
-                                        Icon(
-                                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            if (isPlaying) "暂停" else "播放",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(28.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    Text(time(currentDurationMs), color = Color.White.copy(alpha = .66f), fontSize = 10.sp)
-                                }
-                            }
-                        }
+                        LyricsTransportControls(
+                            positionMs = positionMs,
+                            durationMs = currentDurationMs,
+                            isPlaying = isPlaying,
+                            onSeek = onSeek,
+                            onTogglePlayback = onTogglePlayback
+                        )
                     }
                 }
             }
@@ -891,6 +879,58 @@ fun SonicMixPlayerUi(
 
 
 @Composable
+private fun LyricsTransportControls(
+    positionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    onSeek: (Long) -> Unit,
+    onTogglePlayback: () -> Unit
+) {
+    var seeking by remember { mutableStateOf(false) }
+    var seekProgress by remember { mutableFloatStateOf(0f) }
+    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    LaunchedEffect(positionMs, durationMs, seeking) {
+        if (!seeking) seekProgress = progress
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)
+            .shadow(18.dp, RoundedCornerShape(24.dp)),
+        shape = RoundedCornerShape(24.dp),
+        color = Color.White.copy(alpha = .105f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = .16f))
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Slider(
+                value = if (seeking) seekProgress else progress,
+                onValueChange = { seekProgress = it; seeking = true },
+                onValueChangeFinished = {
+                    onSeek((seekProgress * durationMs).toLong())
+                    seeking = false
+                },
+                enabled = durationMs > 0L,
+                modifier = Modifier.fillMaxWidth().height(26.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color.White.copy(alpha = .24f)
+                )
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(time(if (seeking) (seekProgress * durationMs).toLong() else positionMs),
+                    color = Color.White.copy(alpha = .66f), fontSize = 10.sp)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onTogglePlayback, modifier = Modifier.size(42.dp)) {
+                    Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        if (isPlaying) "暂停" else "播放", tint = Color.White, modifier = Modifier.size(28.dp))
+                }
+                Spacer(Modifier.weight(1f))
+                Text(time(durationMs), color = Color.White.copy(alpha = .66f), fontSize = 10.sp)
+            }
+        }
+    }
+}
+
+@Composable
 private fun ArtworkFlowBackground(primary: Color, secondary: Color, tertiary: Color) {
     val motion = rememberInfiniteTransition(label = "artwork-flow")
     val phase by motion.animateFloat(
@@ -953,54 +993,35 @@ private fun LyricsFlowBackground(
     secondary: Color,
     tertiary: Color,
 ) {
-    val flow = rememberInfiniteTransition(label = "lyrics-fluid-background")
-    val phaseA by flow.animateFloat(
-        initialValue = -.18f,
-        targetValue = 1.18f,
-        animationSpec = infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "lyrics-orb-a"
-    )
-    val phaseB by flow.animateFloat(
-        initialValue = 1.12f,
-        targetValue = -.12f,
-        animationSpec = infiniteRepeatable(tween(27_000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "lyrics-orb-b"
-    )
-    val breathe by flow.animateFloat(
-        initialValue = .82f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(tween(7_000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "lyrics-breathe"
-    )
     Canvas(Modifier.fillMaxSize()) {
         drawRect(Color(0xFF080910))
-        val radius = size.maxDimension * .82f * breathe
+        val radius = size.maxDimension * .82f
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(primary.copy(alpha = .58f), primary.copy(alpha = .22f), Color.Transparent),
-                center = Offset(size.width * phaseA, size.height * .30f),
+                center = Offset(size.width * .22f, size.height * .28f),
                 radius = radius
             ),
             radius = radius,
-            center = Offset(size.width * phaseA, size.height * .30f)
+            center = Offset(size.width * .22f, size.height * .28f)
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(secondary.copy(alpha = .48f), secondary.copy(alpha = .18f), Color.Transparent),
-                center = Offset(size.width * phaseB, size.height * .72f),
+                center = Offset(size.width * .82f, size.height * .72f),
                 radius = radius * .88f
             ),
             radius = radius * .88f,
-            center = Offset(size.width * phaseB, size.height * .72f)
+            center = Offset(size.width * .82f, size.height * .72f)
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(tertiary.copy(alpha = .34f), Color.Transparent),
-                center = Offset(size.width * (1f - phaseB * .45f), size.height * .48f),
+                center = Offset(size.width * .56f, size.height * .48f),
                 radius = radius * .72f
             ),
             radius = radius * .72f,
-            center = Offset(size.width * (1f - phaseB * .45f), size.height * .48f)
+            center = Offset(size.width * .56f, size.height * .48f)
         )
     }
 }
