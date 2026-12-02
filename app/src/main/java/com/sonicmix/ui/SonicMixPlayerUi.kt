@@ -38,7 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Offset
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -467,8 +467,9 @@ private fun ArtworkFlowBackground(primary: Color, secondary: Color, tertiary: Co
 private fun extractArtworkColors(context: Context, uri: Uri?): ArtworkColors {
     if (uri == null) return DefaultArtworkColors
     return try {
+        val options = BitmapFactory.Options().apply { inSampleSize = 4 }
         val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
+            BitmapFactory.decodeStream(stream, null, options)
         } ?: return DefaultArtworkColors
         try {
             val palette = Palette.from(bitmap).maximumColorCount(16).generate()
