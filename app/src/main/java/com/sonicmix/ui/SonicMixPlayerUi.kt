@@ -499,14 +499,34 @@ private fun GlassPanel(
     contentPadding: androidx.compose.ui.unit.Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val base = if (frosted) Color(0xFF292433).copy(alpha = .72f) else SurfaceCard
+    val base = when {
+        liquid -> Color(0xFF202A3A).copy(alpha = if (frosted) .30f else .46f)
+        frosted -> Color(0xFF292433).copy(alpha = .72f)
+        else -> SurfaceCard
+    }
     val borderBrush = if (liquid) Brush.linearGradient(
-        listOf(Color.White.copy(alpha = .42f), Color.White.copy(alpha = .06f), DeckB.copy(alpha = .22f), DeckA.copy(alpha = .18f))
+        0f to Color.White.copy(alpha = .72f),
+        .22f to Color(0xFFB8E8FF).copy(alpha = .30f),
+        .52f to Color.White.copy(alpha = .08f),
+        .78f to DeckB.copy(alpha = .28f),
+        1f to Color.White.copy(alpha = .48f),
     ) else Brush.linearGradient(listOf(Color.White.copy(alpha = .10f), Color.White.copy(alpha = .04f)))
-    Column(
-        modifier.clip(shape).background(base).border(1.dp, borderBrush, shape),
-        content = { Column(Modifier.padding(contentPadding), content = content) }
-    )
+
+    Box(modifier.clip(shape).background(base)) {
+        if (liquid) {
+            LiquidGlassLayer(Modifier.matchParentSize())
+        } else if (frosted) {
+            Box(
+                Modifier.matchParentSize().background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = .075f), Color.Transparent, Color.Black.copy(alpha = .10f))
+                    )
+                )
+            )
+        }
+        Box(Modifier.matchParentSize().border(if (liquid) 1.15.dp else 1.dp, borderBrush, shape))
+        Column(Modifier.padding(contentPadding), content = content)
+    }
 }
 
 @Composable
