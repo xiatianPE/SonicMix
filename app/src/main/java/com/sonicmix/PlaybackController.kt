@@ -1,25 +1,17 @@
 package com.sonicmix
 
 import android.Manifest
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.MediaMetadata
-import android.media.session.MediaSession
-import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -56,18 +48,12 @@ import kotlin.math.sin
 class PlaybackController private constructor(context: Context) {
     private val ctx: Context = context.applicationContext
     val playbackViewModel = PlaybackViewModel()
-    private val notificationChannelId = "sonicmix_playback"
-    private val playbackNotificationId = PlaybackService.NOTIFICATION_ID
-    private var mediaSession: MediaSession? = null
     private val _playerState = MutableStateFlow(PlayerState())
     val playerState: StateFlow<PlayerState> = _playerState.asStateFlow()
     private var controlReceiverRegistered = false
     private var artworkBitmap: Bitmap? = null
     private var artworkTrackId = Long.MIN_VALUE
-    private var syncedTrackId = Long.MIN_VALUE
-    private var syncedPlaying = false
-    private var syncedArt: Bitmap? = null
-    private var lastStateSyncAt = 0L
+    private lateinit var mediaSessionManager: PlaybackMediaSessionManager
     // 通知栏按钮 → 同一套播放逻辑
     private val controlReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -258,8 +244,20 @@ class PlaybackController private constructor(context: Context) {
         deckB = MediaCodecDeck(ctx, 1) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
-        createPlaybackNotificationChannel()
-        setupMediaSession()
+        mediaSessionManager = PlaybackMediaSessionManager(
+            context = ctx,
+            handler = handler,
+            currentTrack = { tracks.getOrNull(currentIndex) },
+            isPlaying = { isPlaying },
+            positionMs = { positionMs },
+            currentArtwork = { track ->
+                if (artworkTrackId == track.id) artworkBitmap else null
+            },
+            onTogglePlayback = ::togglePlayback,
+            onNext = ::nextAction,
+            onPrevious = ::previousAction,
+            onSeek = ::seekToPosition
+        )
         val controlFilter = IntentFilter().apply {
             addAction(ACTION_PREVIOUS)
             addAction(ACTION_TOGGLE)
@@ -423,135 +421,8 @@ class PlaybackController private constructor(context: Context) {
         publishPlayerState()
     }
 
-    private fun createPlaybackNotificationChannel() {
-        val channel = NotificationChannel(notificationChannelId, "SonicMix 正在播放", NotificationManager.IMPORTANCE_LOW)
-        channel.description = "显示当前播放曲目与播放控制"
-        channel.setShowBadge(false)
-        channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-    }
-
-    private fun contentPendingIntent(): PendingIntent {
-        val launchIntent = Intent(ctx, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        return PendingIntent.getActivity(ctx, 0, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    }
-
-    private fun actionPendingIntent(action: String, requestCode: Int): PendingIntent =
-        PendingIntent.getBroadcast(
-            ctx, requestCode,
-            Intent(action).setPackage(ctx.packageName),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-    // ---- MediaSession：系统控制中心 / 锁屏 / 耳机按键 都从这里接入 ----
-    private fun setupMediaSession() {
-        val session = MediaSession(ctx, "SonicMixSession")
-        session.setCallback(object : MediaSession.Callback() {
-            override fun onPlay() { if (!isPlaying) togglePlayback() }
-            override fun onPause() { if (isPlaying) togglePlayback() }
-            override fun onStop() { if (isPlaying) togglePlayback() }
-            override fun onSkipToNext() = nextAction()
-            override fun onSkipToPrevious() = previousAction()
-            override fun onSeekTo(pos: Long) = seekToPosition(pos)
-        }, handler)
-        session.setSessionActivity(contentPendingIntent())
-        mediaSession = session
-    }
-
-    private fun currentArtwork(track: Track): Bitmap? =
-        if (artworkTrackId == track.id) artworkBitmap else null
-
-    private fun buildMetadata(track: Track): MediaMetadata {
-        val builder = MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, track.title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, track.artist)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM, track.album)
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, track.durationMs)
-        currentArtwork(track)?.let {
-            builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
-            builder.putBitmap(MediaMetadata.METADATA_KEY_ART, it)
-        }
-        return builder.build()
-    }
-
-    private fun updatePlaybackState() {
-        val session = mediaSession ?: return
-        val track = tracks.getOrNull(currentIndex)
-        val state = when {
-            track == null -> PlaybackState.STATE_NONE
-            isPlaying -> PlaybackState.STATE_PLAYING
-            else -> PlaybackState.STATE_PAUSED
-        }
-        val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
-            PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or
-            PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-            PlaybackState.ACTION_SEEK_TO
-        session.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(actions)
-                .setState(state, positionMs.coerceAtLeast(0L), if (isPlaying) 1f else 0f, SystemClock.elapsedRealtime())
-                .build()
-        )
-    }
-
-    /**
-     * 把"当前曲目 / 播放状态 / 进度 / 封面"同步给 MediaSession 和通知。
-     * 每 200ms 由 tick 调用一次，只有真的变了才会重建通知。
-     */
     private fun syncMedia(forceState: Boolean = false) {
-        val session = mediaSession ?: return
-        val track = tracks.getOrNull(currentIndex) ?: return
-        val art = currentArtwork(track)
-        val trackChanged = track.id != syncedTrackId
-        val playingChanged = isPlaying != syncedPlaying
-        val artChanged = art !== syncedArt
-        val now = SystemClock.elapsedRealtime()
-        if (!session.isActive) session.isActive = true
-        if (trackChanged || artChanged) session.setMetadata(buildMetadata(track))
-        if (forceState || trackChanged || playingChanged || (isPlaying && now - lastStateSyncAt >= 3_000L)) {
-            updatePlaybackState()
-            lastStateSyncAt = now
-        }
-        if (trackChanged || playingChanged || artChanged) refreshPlaybackNotification(track)
-        syncedTrackId = track.id
-        syncedPlaying = isPlaying
-        syncedArt = art
-    }
-
-    private fun buildPlaybackNotification(track: Track): Notification {
-        val session = mediaSession
-        fun action(iconRes: Int, title: String, action: String, code: Int) =
-            Notification.Action.Builder(Icon.createWithResource(ctx, iconRes), title, actionPendingIntent(action, code)).build()
-        val builder = Notification.Builder(ctx, notificationChannelId)
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(track.title)
-            .setContentText(track.artist)
-            .setContentIntent(contentPendingIntent())
-            .setCategory(Notification.CATEGORY_TRANSPORT)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setOnlyAlertOnce(true)
-            .setOngoing(isPlaying)
-            .setShowWhen(false)
-            .addAction(action(android.R.drawable.ic_media_previous, "上一首", ACTION_PREVIOUS, 1))
-            .addAction(
-                if (isPlaying) action(android.R.drawable.ic_media_pause, "暂停", ACTION_TOGGLE, 2)
-                else action(android.R.drawable.ic_media_play, "播放", ACTION_TOGGLE, 2)
-            )
-            .addAction(action(android.R.drawable.ic_media_next, "下一首", ACTION_NEXT, 3))
-        currentArtwork(track)?.let { builder.setLargeIcon(it) }
-        if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        val style = Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2)
-        if (session != null) style.setMediaSession(session.sessionToken)
-        builder.setStyle(style)
-        return builder.build()
-    }
-
-    private fun refreshPlaybackNotification(track: Track?) {
-        if (track == null) return
-        val notification = buildPlaybackNotification(track)
-        PlaybackService.updateNotification(notification, isPlaying)
+        mediaSessionManager.sync(forceState)
     }
 
     private fun loadUpcoming() {
@@ -803,7 +674,7 @@ class PlaybackController private constructor(context: Context) {
     fun setStatusText(text: String) { status = text }
 
     fun onNotificationPermissionGranted() {
-        tracks.getOrNull(currentIndex)?.let { refreshPlaybackNotification(it) }
+        mediaSessionManager.refreshNotification()
     }
 
     /** 只在服务被关闭（划掉任务且未在播放）时调用。 */
@@ -813,9 +684,8 @@ class PlaybackController private constructor(context: Context) {
         if (noisyReceiverRegistered) { ctx.unregisterReceiver(noisyReceiver); noisyReceiverRegistered = false }
         audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
         abandonAudioFocus()
-        mediaSession?.let { it.isActive = false; it.release() }
-        mediaSession = null
-        NotificationManagerCompat.from(ctx).cancel(playbackNotificationId)
+        mediaSessionManager.release()
+        NotificationManagerCompat.from(ctx).cancel(PlaybackService.NOTIFICATION_ID)
         activityScope.cancel()
         deckA.release()
         deckB.release()
