@@ -30,8 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import java.util.ArrayDeque
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -69,13 +68,19 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     var smartDJEnabled by mutableStateOf(false)
         private set
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val bpmSemaphore = Semaphore(2)
+    private val pendingBpmTracks = ArrayDeque<Track>()
+    private var bpmWorkers = 0
+    private var bpmGeneration = 0
+    private var tracksSnapshot: List<Track> = emptyList()
+    private var queueSnapshot: List<Int> = emptyList()
+    private var queueTracksSnapshot: List<Track> = emptyList()
+    private var bpmByIdSnapshot: Map<Long, Int> = emptyMap()
+    private var bpmAnalyzingSnapshot: Map<Long, Boolean> = emptyMap()
     private var audioManager: AudioManager? = null
     private var noisyReceiverRegistered = false
     private lateinit var audioFocusManager: AudioFocusManager
     private var lastUnderrunPoll = 0L
     private var lastAudioDiagPoll = 0L
-    private val lastDiagUnderrunFrames = LongArray(2)
     private val lastUnderrunFrames = LongArray(2)
     private val noisyReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -133,15 +138,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val tick = object : Runnable {
         override fun run() {
             val diagnosticNow = SystemClock.elapsedRealtime()
-            if (engineStarted && diagnosticNow - lastAudioDiagPoll >= 1_000L) {
+            if (BuildConfig.DEBUG && isPlaying && diagnosticNow - lastAudioDiagPoll >= 5_000L) {
                 lastAudioDiagPoll = diagnosticNow
                 for (deckIndex in 0..1) {
                     val stats = NativeAudio.nativeGetDeckStats(deckIndex)
-                    val underruns = NativeAudio.nativeGetUnderrunFrames(deckIndex)
-                    val underrunDelta = (underruns - lastDiagUnderrunFrames[deckIndex]).coerceAtLeast(0L)
-                    lastDiagUnderrunFrames[deckIndex] = underruns
-                    val gain = NativeAudio.nativeGetGain(deckIndex)
-                    Log.i("SonicMixOboe", "t=$diagnosticNow streamState=${NativeAudio.nativeGetStreamState()} deck=$deckIndex readIndex=${stats.getOrElse(0) { -1L }} writeIndex=${stats.getOrElse(1) { -1L }} readableFrames=${stats.getOrElse(2) { -1L }} underrunDeltaFrames=$underrunDelta underrunTotalFrames=$underruns gain=$gain autoMixActive=$isMixing crossfade=$crossfadeValue activeDeck=$activeDeck")
+                    Log.d("SonicMixOboe", "deck=$deckIndex readableFrames=${stats.getOrElse(2) { -1L }} underrunFrames=${NativeAudio.nativeGetUnderrunFrames(deckIndex)} gain=${NativeAudio.nativeGetGain(deckIndex)}")
                 }
             }
             if (isPlaying && currentIndex in tracks.indices) {
@@ -264,10 +265,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 val found = withContext(Dispatchers.IO) { MusicScanner.scan(ctx) }
                 tracks.clear()
                 tracks.addAll(found)
+                tracksSnapshot = found.toList()
                 queueOrder.clear()
                 queueOrder.addAll(found.indices)
+                refreshQueueSnapshots()
                 bpmById.clear()
                 bpmAnalyzing.clear()
+                refreshBpmSnapshots()
                 scheduleBpmAnalysis(found)
                 status = "找到 ${found.size} 首歌曲（已去重，BPM 后台分析中）"
                 if (found.isEmpty()) status = "没有找到时长达到 45 秒的音乐"
