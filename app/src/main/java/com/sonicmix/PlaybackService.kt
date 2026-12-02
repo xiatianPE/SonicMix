@@ -1,6 +1,8 @@
 package com.sonicmix
 
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -30,6 +32,9 @@ class PlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         serviceInstance = this
+        ensureNotificationChannel()
+        // 在初始化两个解码 Deck / MediaSession 之前先提升前台，留足 Android 的 5 秒期限。
+        promoteToForeground(latestNotification ?: fallbackNotification())
         controller = PlaybackController.get(applicationContext)
     }
 
@@ -37,8 +42,19 @@ class PlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // startForegroundService() 后尽快提升前台；曲目就绪后再替换占位通知。
-        promoteToForeground(latestNotification ?: fallbackNotification())
+        if (!foreground) promoteToForeground(latestNotification ?: fallbackNotification())
         return START_NOT_STICKY
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(CHANNEL_ID, "SonicMix 正在播放", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "显示当前播放曲目与播放控制"
+                setShowBadge(false)
+                setSound(null, null)
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
     }
 
     private fun promoteToForeground(notification: Notification) {
