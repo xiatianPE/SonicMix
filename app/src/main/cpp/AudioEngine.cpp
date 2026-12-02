@@ -59,6 +59,7 @@ uint32_t RingBuffer::read(float* dst, uint32_t frames) noexcept {
     if (count < frames) {
         std::fill(dst + count * 2u, dst + frames * 2u, 0.0f);
         underrunFrames_.fetch_add(frames - count, std::memory_order_relaxed);
+        underrunEvents_.fetch_add(1, std::memory_order_relaxed);
     }
     readPos_.store(read + count, std::memory_order_release);
     return count;
@@ -154,9 +155,58 @@ void AudioEngine::clearDeck(int deck) {
     if (deck >= 0 && deck <= 1) decks_[deck].requestClear();
 }
 
+std::array<uint64_t, 3> AudioEngine::deckStats(int deck) const noexcept {
+    if (deck < 0 || deck > 1) return {0, 0, 0};
+    return decks_[deck].stats();
+}
+
+float AudioEngine::gain(int deck) const noexcept {
+    if (deck < 0 || deck > 1) return 0.0f;
+    return gains_[deck].load(std::memory_order_relaxed);
+}
+
+int32_t AudioEngine::streamState() noexcept {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (!stream_) return -1;
+    return static_cast<int32_t>(stream_->getState());
+}
+
+uint64_t AudioEngine::underrunEvents(int deck) const noexcept {
+    if (deck < 0 || deck > 1) return 0;
+    return decks_[deck].underrunEvents();
+}
+
+float AudioEngine::masterGain() const noexcept {
+    return masterGain_.load(std::memory_order_relaxed);
+}
+
+bool AudioEngine::isPaused() const noexcept {
+    return paused_.load(std::memory_order_relaxed);
+}
+
 uint64_t AudioEngine::underrunFrames(int deck) const noexcept {
     if (deck < 0 || deck > 1) return 0;
     return decks_[deck].underrunFrames();
+}
+
+int64_t AudioEngine::outputLatencyFrames() noexcept {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (!stream_) return 0;
+    try {
+        const auto timestamp = stream_->getTimestamp(CLOCK_MONOTONIC);
+        if (!timestamp) return 0;
+        const int64_t written = stream_->getFramesWritten();
+        const int64_t presented = timestamp.value().position;
+        return std::max<int64_t>(0, written - presented);
+    } catch (...) {
+        return 0;
+    }
+}
+
+int32_t AudioEngine::outputSampleRate() noexcept {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (!stream_) return 48000;
+    try { return stream_->getSampleRate(); } catch (...) { return 48000; }
 }
 
 void AudioEngine::onErrorAfterClose(oboe::AudioStream*, oboe::Result error) {
@@ -206,6 +256,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     oboe::AudioStream*, void* audioData, int32_t numFrames) {
     auto* out = static_cast<float*>(audioData);
     if (numFrames <= 0) return oboe::DataCallbackResult::Continue;
+    outputFrames_.fetch_add(static_cast<int64_t>(numFrames), std::memory_order_relaxed);
     if (paused_.load(std::memory_order_relaxed)) {
         std::fill(out, out + numFrames * 2, 0.0f);
         return oboe::DataCallbackResult::Continue;

@@ -28,6 +28,14 @@ public:
     void requestClear() noexcept {
         clearGeneration_.fetch_add(1, std::memory_order_release);
     }
+    std::array<uint64_t, 3> stats() const noexcept {
+        const uint32_t read = readPos_.load(std::memory_order_acquire);
+        const uint32_t write = writePos_.load(std::memory_order_acquire);
+        return {read, write, static_cast<uint32_t>(write - read)};
+    }
+    uint64_t underrunEvents() const noexcept {
+        return underrunEvents_.load(std::memory_order_relaxed);
+    }
     uint64_t underrunFrames() const noexcept {
         return underrunFrames_.load(std::memory_order_relaxed);
     }
@@ -38,6 +46,7 @@ private:
     std::atomic<uint32_t> clearGeneration_{0};
     std::atomic<uint32_t> clearAck_{0};
     std::atomic<uint64_t> underrunFrames_{0};
+    std::atomic<uint64_t> underrunEvents_{0};
 };
 
 class AudioEngine final : public oboe::AudioStreamDataCallback,
@@ -59,6 +68,15 @@ public:
     }
     void clearDeck(int deck);
     uint64_t underrunFrames(int deck) const noexcept;
+    uint64_t underrunEvents(int deck) const noexcept;
+    float masterGain() const noexcept;
+    bool isPaused() const noexcept;
+    std::array<uint64_t, 3> deckStats(int deck) const noexcept;
+    float gain(int deck) const noexcept;
+    int32_t streamState() noexcept;
+    int64_t outputFrames() const noexcept { return outputFrames_.load(std::memory_order_relaxed); }
+    int64_t outputLatencyFrames() noexcept;
+    int32_t outputSampleRate() noexcept;
 
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream*, void* audioData, int32_t numFrames) override;
@@ -75,6 +93,7 @@ private:
     std::atomic<float> masterGain_{1.0f};
     std::atomic<bool> paused_{false};
     std::atomic<bool> engineEnabled_{false};
+    std::atomic<int64_t> outputFrames_{0};
 
     // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
     std::array<float, (kLookaheadFrames + 1) * 2> limiterDelay_{};

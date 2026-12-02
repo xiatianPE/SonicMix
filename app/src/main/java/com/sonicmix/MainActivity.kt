@@ -18,6 +18,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -65,8 +67,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     private val tracks = mutableStateListOf<Track>()
@@ -81,10 +86,14 @@ class MainActivity : ComponentActivity() {
     private var focusWasPlaying = false
     private var noisyReceiverRegistered = false
     private var lastUnderrunPoll = 0L
+    private var lastAudioDiagPoll = 0L
+    private val lastDiagUnderrunFrames = LongArray(2)
     private val lastUnderrunFrames = LongArray(2)
     private val noisyReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && isPlaying) {
+                updatePlaybackPosition()
+                positionBaseMs = positionMs
                 isPlaying = false
                 lastClock = 0L
                 NativeAudio.nativeSetPaused(true)
@@ -101,6 +110,8 @@ class MainActivity : ComponentActivity() {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 focusWasPlaying = false
                 if (isPlaying) {
+                    updatePlaybackPosition()
+                    positionBaseMs = positionMs
                     isPlaying = false
                     lastClock = 0L
                     NativeAudio.nativeSetPaused(true)
@@ -111,6 +122,8 @@ class MainActivity : ComponentActivity() {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 focusWasPlaying = isPlaying
                 if (isPlaying) {
+                    updatePlaybackPosition()
+                    positionBaseMs = positionMs
                     isPlaying = false
                     lastClock = 0L
                     NativeAudio.nativeSetPaused(true)
@@ -126,6 +139,7 @@ class MainActivity : ComponentActivity() {
                 if (focusWasPlaying) {
                     focusWasPlaying = false
                     isPlaying = true
+                    positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
                     lastClock = SystemClock.elapsedRealtime()
                     NativeAudio.nativeSetPaused(false)
                     status = "已恢复播放"
@@ -139,9 +153,17 @@ class MainActivity : ComponentActivity() {
     private var isMixing by mutableStateOf(false)
     private var status by mutableStateOf("正在整理本地音乐…")
     private var positionMs by mutableLongStateOf(0L)
+    private var deckBPositionMs by mutableLongStateOf(0L)
+    private var positionBaseMs by mutableLongStateOf(0L)
+    private var positionAnchorFrames by mutableLongStateOf(0L)
+    private var mixTargetAnchorFrames by mutableLongStateOf(0L)
+    private var transitionSeconds by mutableIntStateOf(4)
+    private var crossfadeValue by mutableFloatStateOf(0f)
+    private var manualOverrideForTrack = false
     private var accent by mutableStateOf(Color(0xFF6D5CE8))
     private var engineStarted = false
     private var playRequestId = 0
+    private var seekRequestId = 0
     private var activeDeck = 0
     private var mixTargetDeck = 1
     private var mixStartPosition = 0L
@@ -149,12 +171,24 @@ class MainActivity : ComponentActivity() {
     private var mixStartPositionBase = 0L
     private var lastClock = 0L
     private var mixCompleted = false
-    private var autoMixEnabled = true
+    private var autoMixEnabled by mutableStateOf(true)
     private lateinit var deckA: MediaCodecDeck
     private lateinit var deckB: MediaCodecDeck
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
+            val diagnosticNow = SystemClock.elapsedRealtime()
+            if (engineStarted && diagnosticNow - lastAudioDiagPoll >= 1_000L) {
+                lastAudioDiagPoll = diagnosticNow
+                for (deckIndex in 0..1) {
+                    val stats = NativeAudio.nativeGetDeckStats(deckIndex)
+                    val underruns = NativeAudio.nativeGetUnderrunFrames(deckIndex)
+                    val underrunDelta = (underruns - lastDiagUnderrunFrames[deckIndex]).coerceAtLeast(0L)
+                    lastDiagUnderrunFrames[deckIndex] = underruns
+                    val gain = NativeAudio.nativeGetGain(deckIndex)
+                    Log.i("SonicMixOboe", "t=$diagnosticNow streamState=${NativeAudio.nativeGetStreamState()} deck=$deckIndex readIndex=${stats.getOrElse(0) { -1L }} writeIndex=${stats.getOrElse(1) { -1L }} readableFrames=${stats.getOrElse(2) { -1L }} underrunDeltaFrames=$underrunDelta underrunTotalFrames=$underruns gain=$gain autoMixActive=$isMixing crossfade=$crossfadeValue activeDeck=$activeDeck")
+                }
+            }
             if (isPlaying && currentIndex in tracks.indices) {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastUnderrunPoll >= 5_000L) {
@@ -167,17 +201,20 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                if (lastClock != 0L) positionMs += (now - lastClock)
+                updatePlaybackPosition()
                 lastClock = now
                 val current = tracks[currentIndex]
                 val remaining = current.durationMs - positionMs
                 if (isMixing) {
                     val fraction = ((positionMs - mixStartPosition) / mixDurationMs.toFloat()).coerceIn(0f, 1f)
                     val oldDeck = activeDeck
-                    NativeAudio.nativeSetGain(oldDeck, 1f - fraction)
-                    NativeAudio.nativeSetGain(mixTargetDeck, fraction)
+                    val outgoing = cos(fraction * PI / 2.0).toFloat()
+                    val incoming = sin(fraction * PI / 2.0).toFloat()
+                    NativeAudio.nativeSetGain(oldDeck, outgoing)
+                    NativeAudio.nativeSetGain(mixTargetDeck, incoming)
+                    crossfadeValue = fraction
                     if (fraction >= 1f) finishMix()
-                } else if (autoMixEnabled && remaining <= 4_000L && tracks.size > 1) {
+                } else if (autoMixEnabled && !manualOverrideForTrack && remaining <= transitionSeconds * 1_000L && tracks.size > 1) {
                     beginMix(false)
                 } else if (remaining <= 0L) {
                     if (tracks.size > 1) nextTrackIndex()?.let(::playIndex)
@@ -196,6 +233,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         deckA = MediaCodecDeck(this, 0) { error ->
             if (error != null) runOnUiThread { status = "解码错误：$error" }
         }
@@ -203,28 +244,38 @@ class MainActivity : ComponentActivity() {
             if (error != null) runOnUiThread { status = "解码错误：$error" }
         }
         setContent {
-            SonicMixTheme(accent) {
-                PlayerScreen(
-                    tracks = tracks,
-                    currentIndex = currentIndex,
-                    isPlaying = isPlaying,
-                    isMixing = isMixing,
-                    positionMs = positionMs,
-                    status = status,
-                    accent = accent,
-                    displayOrder = queueOrder.toList(),
-                    bpmById = bpmById,
-                    bpmAnalyzing = bpmAnalyzing,
-                    smartDJEnabled = smartDJEnabled,
-                    onToggleSmartDJ = { setSmartDJ(!smartDJEnabled) },
-                    onSelect = ::selectTrack,
-                    onPrevious = { previousTrackIndex()?.let(::playIndex) },
-                    onNext = { nextTrackIndex()?.let(::playIndex) },
-                    onToggle = ::togglePlayback,
-                    onTestMix = { beginMix(true) },
-                    onRefresh = ::scanMusic
-                )
-            }
+            com.sonicmix.ui.SonicMixPlayerUi(
+                tracks = tracks.toList(),
+                currentIndex = currentIndex,
+                isPlaying = isPlaying,
+                isMixing = isMixing,
+                positionMs = positionMs,
+                deckBPositionMs = deckBPositionMs,
+                transitionSeconds = transitionSeconds,
+                crossfadeValue = crossfadeValue,
+                hasDeckB = tracks.size > 1 && nextTrackIndex() != null,
+                status = status,
+                bpmById = bpmById.toMap(),
+                bpmAnalyzing = bpmAnalyzing.toMap(),
+                smartDjEnabled = smartDJEnabled,
+                autoMixEnabled = autoMixEnabled,
+                activeDeck = activeDeck,
+                displayOrder = queueOrder.toList(),
+                onToggleSmartDJ = ::setSmartDJ,
+                onSelect = ::selectTrack,
+                onPrevious = ::previousAction,
+                onSeek = ::seekToPosition,
+                onCrossfadeChange = ::setManualCrossfade,
+                onTransitionSecondsChange = { transitionSeconds = it.coerceIn(2, 16).let { value -> (value / 2) * 2 } },
+                onNext = { nextTrackIndex()?.let(::playIndex) },
+                onTogglePlayback = ::togglePlayback,
+                onAutoMixChange = {
+                    autoMixEnabled = it
+                    status = if (it) "AutoMix 已开启 · 将在曲目剩余 " + transitionSeconds + " 秒时自动衔接"
+                             else "AutoMix 已关闭"
+                },
+                onRefresh = ::scanMusic,
+            )
         }
         audioManager = getSystemService(AudioManager::class.java)
         val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
@@ -311,14 +362,14 @@ class MainActivity : ComponentActivity() {
         if (!enabled) {
             queueOrder.clear()
             queueOrder.addAll(tracks.indices)
-            status = "Smart DJ 已关闭 · 恢复曲库默认顺序"
+            status = "智能 DJ 已关闭 · 恢复曲库默认顺序"
         } else {
             if (currentIndex in tracks.indices) rebuildSmartQueue(currentIndex)
             else {
                 queueOrder.clear()
                 queueOrder.addAll(tracks.indices)
             }
-            status = "Smart DJ 已开启 · BPM 最近邻排序"
+            status = "智能 DJ 已开启 · BPM 最近邻排序"
         }
     }
 
@@ -374,6 +425,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         val requestId = ++playRequestId
+        seekRequestId++ // invalidate any seek still completing for the previous track
         // Opening/reopening Oboe may block while Android selects an output route.
         // Keep that work on Dispatchers.IO; all UI and Compose state stays on Main.
         isPlaying = false
@@ -391,16 +443,22 @@ class MainActivity : ComponentActivity() {
             }
             engineStarted = true
             isMixing = false
+            manualOverrideForTrack = false
+            crossfadeValue = 0f
             mixCompleted = false
             deck(0).stop()
             deck(1).stop()
             activeDeck = 0
             mixTargetDeck = 1
+            crossfadeValue = 0f
             NativeAudio.nativeSetGain(0, 1f)
             NativeAudio.nativeSetGain(1, 0f)
             deck(activeDeck).start(track.uri)
             currentIndex = index
             positionMs = 0L
+            positionBaseMs = 0L
+            positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+            deckBPositionMs = 0L
             lastClock = SystemClock.elapsedRealtime()
             isPlaying = true
             NativeAudio.nativeSetPaused(false)
@@ -427,9 +485,12 @@ class MainActivity : ComponentActivity() {
         val next = nextTrackIndex() ?: return
         mixTargetDeck = 1 - activeDeck
         isMixing = true
+        crossfadeValue = 0f
         mixCompleted = false
         mixStartPosition = positionMs
-        mixDurationMs = 4_000L
+        mixDurationMs = transitionSeconds * 1_000L
+        mixTargetAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+        deckBPositionMs = 0L
         status = if (manual) "手动过渡 · 8 拍渐变（120 BPM 预设）" else "AutoMix · 8 拍渐变（120 BPM 预设）"
         NativeAudio.nativeSetGain(mixTargetDeck, 0f)
         NativeAudio.nativeSetPaused(false)
@@ -441,8 +502,16 @@ class MainActivity : ComponentActivity() {
         val oldTrackDuration = tracks[currentIndex].durationMs
         activeDeck = mixTargetDeck
         currentIndex = nextTrackIndex() ?: ((currentIndex + 1) % tracks.size)
-        positionMs = max(0L, positionMs - oldTrackDuration)
+        val outputFrames = NativeAudio.nativeGetOutputFrames()
+        val latencyFrames = NativeAudio.nativeGetOutputLatencyFrames()
+        val sampleRate = NativeAudio.nativeGetOutputSampleRate().coerceAtLeast(1)
+        positionAnchorFrames = mixTargetAnchorFrames
+        positionBaseMs = 0L
+        positionMs = ((outputFrames - mixTargetAnchorFrames - latencyFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
+        deckBPositionMs = 0L
         isMixing = false
+        manualOverrideForTrack = false
+        crossfadeValue = 0f
         mixCompleted = true
         deck(oldDeck).stop()
         NativeAudio.nativeSetGain(oldDeck, 0f)
@@ -457,6 +526,7 @@ class MainActivity : ComponentActivity() {
             if (tracks.isNotEmpty()) playIndex(0)
             return
         }
+        if (isPlaying) updatePlaybackPosition()
         val resume = !isPlaying
         if (resume && !requestAudioFocus()) {
             status = "无法获得音频焦点"
@@ -464,9 +534,78 @@ class MainActivity : ComponentActivity() {
         }
         if (resume) focusWasPlaying = false
         isPlaying = resume
+        if (resume) positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+        positionBaseMs = positionMs
         NativeAudio.nativeSetPaused(!isPlaying)
         lastClock = if (isPlaying) SystemClock.elapsedRealtime() else 0L
         status = if (isPlaying) "继续播放" else "已暂停"
+    }
+
+    private fun updatePlaybackPosition() {
+        if (currentIndex !in tracks.indices) return
+        val frames = NativeAudio.nativeGetOutputFrames()
+        val latency = NativeAudio.nativeGetOutputLatencyFrames()
+        val rate = NativeAudio.nativeGetOutputSampleRate().coerceAtLeast(1)
+        val elapsedFrames = (frames - positionAnchorFrames - latency).coerceAtLeast(0L)
+        positionMs = (positionBaseMs + elapsedFrames * 1_000L / rate).coerceIn(0L, tracks[currentIndex].durationMs)
+        deckBPositionMs = if (isMixing) ((frames - mixTargetAnchorFrames - latency).coerceAtLeast(0L) * 1_000L) / rate else 0L
+    }
+
+    private fun seekToPosition(targetMs: Long) {
+        if (currentIndex !in tracks.indices) return
+        val target = targetMs.coerceIn(0L, tracks[currentIndex].durationMs)
+        val requestId = ++seekRequestId
+        Log.i("SonicMixSeek", "request id=$requestId deck=$activeDeck targetMs=$target t=${SystemClock.elapsedRealtime()} playing=$isPlaying mixing=$isMixing")
+        activityScope.launch {
+            if (isMixing) {
+                isMixing = false
+                deck(mixTargetDeck).stop()
+            }
+            // A manual crossfade can also leave the active deck at zero gain.
+            // Every seek returns the output to the current deck before decoding.
+            crossfadeValue = 0f
+            NativeAudio.nativeSetGain(activeDeck, 1f)
+            NativeAudio.nativeSetGain(1 - activeDeck, 0f)
+            val success = runCatching { deck(activeDeck).seekTo(target, requestId.toLong()) }.getOrDefault(false)
+            if (requestId != seekRequestId) return@launch
+            if (success) {
+                positionBaseMs = target
+                positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+                positionMs = target
+                deckBPositionMs = 0L
+                lastClock = if (isPlaying) SystemClock.elapsedRealtime() else 0L
+                loadUpcoming()
+                status = "已跳转至 " + (target / 1000L) + " 秒"
+                Log.i("SonicMixSeek", "complete id=$requestId targetMs=$target t=${SystemClock.elapsedRealtime()} outputFrames=${NativeAudio.nativeGetOutputFrames()} playing=$isPlaying mixing=$isMixing crossfade=$crossfadeValue")
+            } else {
+                status = "跳转失败，请重试"
+                Log.w("SonicMixSeek", "failed id=$requestId targetMs=$target")
+            }
+        }
+    }
+
+    private fun setManualCrossfade(value: Float) {
+        val hasSecondDeck = tracks.size > 1 && nextTrackIndex() != null
+        if (!hasSecondDeck) {
+            crossfadeValue = 0f
+            NativeAudio.nativeSetGain(activeDeck, 1f)
+            NativeAudio.nativeSetGain(1 - activeDeck, 0f)
+            return
+        }
+        val x = value.coerceIn(0f, 1f)
+        if (isMixing) {
+            isMixing = false
+            manualOverrideForTrack = true
+            status = "自动过渡已取消 · 手动交叉淡化"
+        }
+        crossfadeValue = x
+        NativeAudio.nativeSetGain(activeDeck, cos(x * PI / 2.0).toFloat())
+        NativeAudio.nativeSetGain(1 - activeDeck, sin(x * PI / 2.0).toFloat())
+    }
+
+    private fun previousAction() {
+        if (currentIndex !in tracks.indices) return
+        if (positionMs > 3_000L) seekToPosition(0L) else previousTrackIndex()?.let(::playIndex)
     }
 
     private fun loadPalette(track: Track) {
@@ -518,8 +657,17 @@ class MainActivity : ComponentActivity() {
 
     private fun restartOutputAfterRouteChange() {
         if (!engineStarted) return
+        if (isPlaying) updatePlaybackPosition()
+        val heldPosition = positionMs
         activityScope.launch(Dispatchers.IO) {
-            if (!NativeAudio.nativeRestartOutput()) Log.w("SonicMix", "Oboe output restart failed after route change")
+            val restarted = NativeAudio.nativeRestartOutput()
+            withContext(Dispatchers.Main.immediate) {
+                if (!restarted) Log.w("SonicMix", "Oboe output restart failed after route change")
+                else {
+                    positionBaseMs = heldPosition
+                    positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+                }
+            }
         }
     }
 
@@ -590,13 +738,13 @@ private fun PlayerScreen(
             Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("SonicMix", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                    Text("YOUR MUSIC · AUTOMIX", color = Color.White.copy(alpha = .55f), fontSize = 10.sp, letterSpacing = 2.sp)
+                    Text("本地音乐 · 自动混音", color = Color.White.copy(alpha = .55f), fontSize = 10.sp, letterSpacing = 2.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(
                         selected = smartDJEnabled,
                         onClick = onToggleSmartDJ,
-                        label = { Text("Smart DJ", fontSize = 11.sp) }
+                        label = { Text("智能 DJ", fontSize = 11.sp) }
                     )
                     Spacer(Modifier.width(6.dp))
                     TextButton(onClick = onRefresh) { Text("刷新曲库") }
