@@ -81,6 +81,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private lateinit var audioFocusManager: AudioFocusManager
     private var lastUnderrunPoll = 0L
     private var lastAudioDiagPoll = 0L
+    private var lastMediaSyncAt = 0L
     private val lastUnderrunFrames = LongArray(2)
     private val noisyReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -187,7 +188,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             } else {
                 lastClock = 0L
             }
-            syncMedia()
+            if (diagnosticNow - lastMediaSyncAt >= 1_000L) {
+                lastMediaSyncAt = diagnosticNow
+                syncMedia()
+            }
             publishPlayerState()
             handler.postDelayed(this, 200L)
         }
@@ -356,6 +360,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (!enabled) {
             queueOrder.clear()
             queueOrder.addAll(tracks.indices)
+            refreshQueueSnapshots()
             status = "智能 DJ 已关闭 · 恢复曲库默认顺序"
         } else {
             if (currentIndex in tracks.indices) rebuildSmartQueue(currentIndex)
