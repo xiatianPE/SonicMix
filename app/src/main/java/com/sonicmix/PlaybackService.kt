@@ -23,6 +23,7 @@ class PlaybackService : Service() {
 
     private val binder = LocalBinder()
     private lateinit var controller: PlaybackController
+    private var foreground = false
 
     override fun onCreate() {
         super.onCreate()
@@ -70,7 +71,8 @@ class PlaybackService : Service() {
                     } else startForeground(NOTIFICATION_ID, notification)
                     foreground = true
                 } else {
-                    NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification)
+                    runCatching { NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification) }
+                .onFailure { Log.w("SonicMixService", "notification update blocked: ${it.message}") }
                 }
             } catch (t: Throwable) {
                 Log.w("SonicMixService", "foreground promotion failed: ${t.message}", t)
@@ -78,8 +80,12 @@ class PlaybackService : Service() {
         } else {
             NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification)
             if (foreground) {
-                if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_DETACH)
-                else @Suppress("DEPRECATION") stopForeground(false)
+                if (Build.VERSION.SDK_INT >= 24) {
+                    stopForeground(STOP_FOREGROUND_DETACH)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(false)
+                }
                 foreground = false
             }
         }
@@ -95,8 +101,12 @@ class PlaybackService : Service() {
     override fun onDestroy() {
         if (::controller.isInitialized) controller.release()
         if (foreground) {
-            if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE)
-            else @Suppress("DEPRECATION") stopForeground(true)
+            if (Build.VERSION.SDK_INT >= 24) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
         }
         foreground = false
         if (serviceInstance === this) serviceInstance = null
@@ -108,7 +118,6 @@ class PlaybackService : Service() {
         const val CHANNEL_ID = "sonicmix_playback"
         @Volatile var latestNotification: Notification? = null
         @Volatile private var serviceInstance: PlaybackService? = null
-        @Volatile private var foreground: Boolean = false
 
         fun updateNotification(notification: Notification, playing: Boolean) {
             serviceInstance?.applyNotification(notification, playing)
