@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
  */
 class PlaybackService : Service() {
     inner class LocalBinder : Binder() {
-        fun getController(): PlaybackController = controller
+        fun getActions(): PlaybackActions = controller
         fun getPlayerState(): StateFlow<PlayerState> = playerState
     }
 
