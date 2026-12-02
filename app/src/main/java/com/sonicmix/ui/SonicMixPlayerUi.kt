@@ -34,8 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Offset
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -237,7 +236,7 @@ fun SonicMixPlayerUi(
                                 Cover(current, 46.dp)
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                     Text(current.title, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                                    Text(current.artist, color = Muted, fontSize = 12.sp)
+                                    Text(current!!.artist, color = Muted, fontSize = 12.sp)
                                 }
                                 IconButton(onClick = onTogglePlayback) {
                                     AnimatedContent(isPlaying, label = "mini-play-pause") { playing ->
@@ -300,7 +299,7 @@ fun SonicMixPlayerUi(
                                 Text(if (isMixing) "混音中" else "Deck ${if (activeDeck == 0) "A" else "B"}", color = DeckA, fontSize = 11.sp)
                             }
                         }
-                        bpmById[current.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
+                        bpmById[current!!.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
                         Spacer(Modifier.height(18.dp))
                         val progress = if (currentDurationMs > 0) (positionMs.toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f
                         val seekInteraction = remember { MutableInteractionSource() }
@@ -347,7 +346,7 @@ fun SonicMixPlayerUi(
                                 Switch(checked = autoMixEnabled, onCheckedChange = onAutoMixChange)
                             }
                             Spacer(Modifier.height(12.dp))
-                            DeckLine("A", DeckA, current, active = activeDeck == 0, bpmById = bpmById, positionMs = positionMs)
+                            DeckLine("A", DeckA, current!!, active = activeDeck == 0, bpmById = bpmById, positionMs = positionMs)
                             Spacer(Modifier.height(12.dp))
                             DeckLine("B", DeckB, next, active = isMixing || activeDeck == 1, bpmById = bpmById, positionMs = deckBPositionMs)
                             Spacer(Modifier.height(14.dp))
