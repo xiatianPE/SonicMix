@@ -12,7 +12,8 @@ data class Track(
     val filePath: String = uri.toString(),
     val fileSizeBytes: Long = 0L,
     val bitrate: Long = 0L,
-    val modifiedTimeSec: Long = 0L
+    val modifiedTimeSec: Long = 0L,
+    val album: String = ""
 ) {
     fun bpmCacheKey(): String = "$filePath|$modifiedTimeSec"
 
