@@ -84,7 +84,6 @@ class MainActivity : ComponentActivity() {
     private var notificationPermissionRequested = false
     private val notificationChannelId = "sonicmix_playback"
     private val playbackNotificationId = 4101
-    private lateinit var playbackViewModel: PlaybackViewModel
     private val tracks = mutableStateListOf<Track>()
     private val queueOrder = mutableStateListOf<Int>()
     private val bpmById = mutableStateMapOf<Long, Int>()
