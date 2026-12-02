@@ -9,6 +9,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -26,6 +29,27 @@ class MainActivity : ComponentActivity() {
     private var controller: PlaybackActions? = null
     private var playerState: StateFlow<PlayerState>? = null
     private var bound = false
+    private val serviceStartHandler = Handler(Looper.getMainLooper())
+    private var serviceStartAttempts = 0
+    private val serviceStartRetry = Runnable { startPlaybackService() }
+
+    private fun startPlaybackService() {
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, PlaybackService::class.java))
+            serviceStartAttempts = 0
+            serviceStartHandler.removeCallbacks(serviceStartRetry)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Unable to request playback service start (attempt ${serviceStartAttempts + 1})", t)
+            if (serviceStartAttempts < MAX_SERVICE_START_RETRIES) {
+                val delay = SERVICE_START_RETRY_DELAYS_MS[serviceStartAttempts.coerceAtMost(SERVICE_START_RETRY_DELAYS_MS.lastIndex)]
+                serviceStartAttempts++
+                serviceStartHandler.removeCallbacks(serviceStartRetry)
+                serviceStartHandler.postDelayed(serviceStartRetry, delay)
+            } else {
+                Log.e(TAG, "Playback service start retries exhausted")
+            }
+        }
+    }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -50,8 +74,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        // Activity 位于前台时启动服务；Service 会在 onStartCommand 立即 startForeground。
-        ContextCompat.startForegroundService(this, Intent(this, PlaybackService::class.java))
+        // Activity 位于前台时启动服务；Service 会尽快调用 startForeground。
+        // startForegroundService 本身若被系统拒绝，则进行有限次数重试。
+        startPlaybackService()
         bound = bindService(Intent(this, PlaybackService::class.java), connection, Context.BIND_AUTO_CREATE)
     }
 
@@ -129,6 +154,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        serviceStartHandler.removeCallbacks(serviceStartRetry)
         if (bound) {
             unbindService(connection)
             bound = false
@@ -137,7 +163,10 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val TAG = "SonicMixActivity"
         private const val REQUEST_AUDIO = 100
         private const val REQUEST_NOTIFICATIONS = 101
+        private const val MAX_SERVICE_START_RETRIES = 3
+        private val SERVICE_START_RETRY_DELAYS_MS = longArrayOf(500L, 1_000L, 2_000L)
     }
 }
