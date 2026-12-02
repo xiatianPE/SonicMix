@@ -44,7 +44,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -81,6 +80,7 @@ class PlaybackController private constructor(context: Context) {
     }
     val tracks = mutableStateListOf<Track>()
     val queueOrder = mutableStateListOf<Int>()
+    private val queueManager = PlaybackQueueManager()
     val bpmById = mutableStateMapOf<Long, Int>()
     val bpmAnalyzing = mutableStateMapOf<Long, Boolean>()
     var smartDJEnabled by mutableStateOf(false)
@@ -347,48 +347,17 @@ class PlaybackController private constructor(context: Context) {
     }
 
     private fun rebuildSmartQueue(startIndex: Int) {
-        if (startIndex !in tracks.indices) return
-        val remaining = tracks.indices.filter { it != startIndex }.toMutableList()
-        val sorted = mutableListOf(startIndex)
-        var cursor = startIndex
-        while (remaining.isNotEmpty()) {
-            val currentBpm = bpmById[tracks[cursor].id]
-            val next = if (currentBpm == null) {
-                remaining.minOrNull()!!
-            } else {
-                remaining.minWithOrNull(
-                    compareBy<Int> { candidate ->
-                        val candidateBpm = bpmById[tracks[candidate].id]
-                        if (candidateBpm == null) Int.MAX_VALUE
-                        else minOf(
-                            abs(currentBpm - candidateBpm),
-                            abs(currentBpm * 2 - candidateBpm),
-                            abs(currentBpm - candidateBpm * 2)
-                        )
-                    }.thenBy { it }
-                )!!
-            }
-            sorted += next
-            remaining.remove(next)
-            cursor = next
-        }
+        val sorted = queueManager.buildSmartQueue(tracks, bpmById, startIndex)
+        if (sorted.isEmpty()) return
         queueOrder.clear()
         queueOrder.addAll(sorted)
     }
 
-    private fun nextTrackIndex(): Int? {
-        if (tracks.isEmpty()) return null
-        val order = if (queueOrder.isEmpty()) tracks.indices.toList() else queueOrder
-        val position = order.indexOf(currentIndex)
-        return if (position < 0) order.firstOrNull() else order[(position + 1) % order.size]
-    }
+    private fun nextTrackIndex(): Int? =
+        queueManager.nextTrackIndex(tracks.size, queueOrder, currentIndex)
 
-    private fun previousTrackIndex(): Int? {
-        if (tracks.isEmpty()) return null
-        val order = if (queueOrder.isEmpty()) tracks.indices.toList() else queueOrder
-        val position = order.indexOf(currentIndex)
-        return if (position < 0) order.firstOrNull() else order[(position - 1 + order.size) % order.size]
-    }
+    private fun previousTrackIndex(): Int? =
+        queueManager.previousTrackIndex(tracks.size, queueOrder, currentIndex)
 
     private fun playIndex(index: Int, source: String = "select/previous") {
         if (index !in tracks.indices) return
