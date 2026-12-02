@@ -1,0 +1,93 @@
+package com.sonicmix
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+
+/**
+ * Owns Android audio-focus requests and translates focus changes into callbacks.
+ * Playback state and Oboe control remain owned by PlaybackController.
+ */
+internal class AudioFocusManager(
+    context: Context,
+    private val handler: Handler,
+    private val isPlaying: () -> Boolean,
+    private val pausePlayback: (String) -> Unit,
+    private val resumePlayback: () -> Unit,
+    private val setMasterGain: (Float) -> Unit,
+    private val setStatus: (String) -> Unit
+) {
+    private val audioManager = context.applicationContext.getSystemService(AudioManager::class.java)
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var focusWasPlaying = false
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                focusWasPlaying = false
+                if (isPlaying()) pausePlayback("音频焦点已被其他应用占用")
+                setMasterGain(1f)
+                setStatus("音频焦点已被其他应用占用")
+            }
+
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                focusWasPlaying = isPlaying()
+                if (focusWasPlaying) pausePlayback("音频焦点暂时丢失 · 已暂停")
+                setStatus("音频焦点暂时丢失 · 已暂停")
+            }
+
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                setMasterGain(0.20f)
+                setStatus("其他应用播放 · 已自动降低音量")
+            }
+
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                setMasterGain(1f)
+                if (focusWasPlaying) {
+                    focusWasPlaying = false
+                    resumePlayback()
+                }
+            }
+        }
+    }
+
+    fun request(): Boolean {
+        val manager = audioManager ?: return false
+        return if (Build.VERSION.SDK_INT >= 26) {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(focusListener, handler)
+                .setAcceptsDelayedFocusGain(false)
+                .build()
+            audioFocusRequest = request
+            manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } else {
+            @Suppress("DEPRECATION")
+            manager.requestAudioFocus(
+                focusListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+    }
+
+    fun abandon() {
+        val manager = audioManager ?: return
+        if (Build.VERSION.SDK_INT >= 26) {
+            audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
+            audioFocusRequest = null
+        } else {
+            @Suppress("DEPRECATION")
+            manager.abandonAudioFocus(focusListener)
+        }
+        focusWasPlaying = false
+    }
+}
