@@ -184,7 +184,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 syncMedia()
             }
             publishPlayerState()
-            handler.postDelayed(this, 200L)
+            handler.postDelayed(this, if (isPlaying) 200L else 500L)
         }
     }
 
