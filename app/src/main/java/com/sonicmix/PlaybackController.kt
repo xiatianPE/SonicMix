@@ -633,6 +633,12 @@ class PlaybackController private constructor(context: Context) {
 
     fun setStatusText(text: String) { status = text }
 
+    fun hasTracks(): Boolean = tracks.isNotEmpty()
+
+    fun setTransitionSeconds(seconds: Int) {
+        transitionSeconds = seconds.coerceIn(2, 16).let { value -> (value / 2) * 2 }
+    }
+
     fun onNotificationPermissionGranted() {
         mediaSessionManager.refreshNotification()
     }
