@@ -613,7 +613,21 @@ class PlaybackController private constructor(context: Context) {
             positionMs = positionMs.coerceAtLeast(0L),
             durationMs = current?.durationMs ?: 0L,
             queue = queueOrder.mapNotNull { tracks.getOrNull(it) },
-            index = currentIndex
+            index = currentIndex,
+            tracks = tracks.toList(),
+            isMixing = isMixing,
+            deckBPositionMs = deckBPositionMs,
+            transitionSeconds = transitionSeconds,
+            crossfadeValue = crossfadeValue,
+            hasDeckB = hasNext(),
+            status = status,
+            bpmById = bpmById.toMap(),
+            bpmAnalyzing = bpmAnalyzing.toMap(),
+            smartDjEnabled = smartDJEnabled,
+            autoMixEnabled = autoMixEnabled,
+            activeDeck = activeDeck,
+            displayOrder = queueOrder.toList(),
+            progressOriginMs = playbackViewModel.progressOriginMs.value
         )
     }
 
