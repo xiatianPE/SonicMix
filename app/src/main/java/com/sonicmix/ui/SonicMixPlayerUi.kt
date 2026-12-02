@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -49,6 +50,9 @@ import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
 import coil.compose.AsyncImage
 import com.sonicmix.library.Track
+import com.sonicmix.library.LyricLine
+import com.sonicmix.library.LyricsRepository
+import com.sonicmix.library.LyricsResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -99,6 +103,10 @@ fun SonicMixPlayerUi(
     var query by rememberSaveable { mutableStateOf("") }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var lyricsReload by remember { mutableIntStateOf(0) }
+    var lyricsResult by remember { mutableStateOf(LyricsResult(emptyList(), false, "尚未加载")) }
+    var lyricsLoading by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
     val animatedPrimary by androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
@@ -129,8 +137,19 @@ fun SonicMixPlayerUi(
             it.title.contains(query, true) || it.artist.contains(query, true)
         }
     }
-    BackHandler(enabled = showNowPlaying || showSettings) {
-        if (showSettings) showSettings = false else showNowPlaying = false
+    LaunchedEffect(showLyrics, current?.id, lyricsReload) {
+        if (showLyrics && current != null) {
+            lyricsLoading = true
+            lyricsResult = withContext(Dispatchers.IO) { LyricsRepository.load(context, current) }
+            lyricsLoading = false
+        }
+    }
+    BackHandler(enabled = showLyrics || showNowPlaying || showSettings) {
+        when {
+            showLyrics -> showLyrics = false
+            showSettings -> showSettings = false
+            else -> showNowPlaying = false
+        }
     }
 
     fun savePreference(key: String, value: Boolean) {
@@ -310,6 +329,13 @@ fun SonicMixPlayerUi(
                             }
                         }
                         bpmById[current!!.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { showLyrics = true }) {
+                                Icon(Icons.Rounded.Lyrics, null, tint = TextMain, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("查看歌词", color = TextMain)
+                            }
+                        }
                         Spacer(Modifier.height(18.dp))
                         val progress = if (currentDurationMs > 0) (positionMs.toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f
                         val seekInteraction = remember { MutableInteractionSource() }
@@ -385,6 +411,80 @@ fun SonicMixPlayerUi(
                         }
                         Spacer(Modifier.height(12.dp))
                         if (status.isNotBlank() && status != "已暂停") Text(status, color = Muted, fontSize = 10.sp, maxLines = 2)
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showLyrics && current != null,
+                enter = androidx.compose.animation.fadeIn(tween(180)),
+                exit = androidx.compose.animation.fadeOut(tween(140)),
+            ) {
+                val lyricLines = lyricsResult.lines
+                val activeLyricIndex = if (lyricsResult.synced) lyricLines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0) else -1
+                val lyricListState = rememberLazyListState()
+                LaunchedEffect(activeLyricIndex, lyricsResult.synced) {
+                    if (activeLyricIndex >= 0 && lyricLines.isNotEmpty()) {
+                        lyricListState.animateScrollToItem((activeLyricIndex - 2).coerceAtLeast(0))
+                    }
+                }
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(animatedPrimary.copy(alpha = .42f), Ink, Color.Black)))) {
+                    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { showLyrics = false }) { Icon(Icons.Rounded.KeyboardArrowDown, "关闭歌词", tint = TextMain) }
+                            Column(Modifier.weight(1f)) {
+                                Text("歌词", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                Text(current!!.title + " · " + current!!.artist, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { lyricsReload++ }, enabled = !lyricsLoading) {
+                                Icon(Icons.Rounded.Refresh, "重新获取歌词", tint = TextMain)
+                            }
+                        }
+                        Text(when {
+                            lyricsLoading -> "正在获取歌词…"
+                            lyricsResult.isEmpty -> "没有找到歌词"
+                            else -> lyricsResult.source
+                        }, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                        if (lyricsLoading) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = TextMain)
+                            }
+                        } else if (lyricLines.isEmpty()) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(Icons.Rounded.MusicOff, null, tint = Muted, modifier = Modifier.size(42.dp))
+                                    Spacer(Modifier.height(12.dp))
+                                    Text("暂时没有匹配到歌词", color = TextMain, fontWeight = FontWeight.SemiBold)
+                                    Text("检查网络，或在歌曲同目录放置同名 .lrc 文件", color = Muted, fontSize = 11.sp)
+                                    TextButton(onClick = { lyricsReload++ }) { Text("重新获取") }
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                state = lyricListState,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                contentPadding = PaddingValues(top = 24.dp, bottom = 36.dp),
+                                verticalArrangement = Arrangement.spacedBy(18.dp)
+                            ) {
+                                itemsIndexed(lyricLines) { index, line ->
+                                    val active = index == activeLyricIndex
+                                    Text(
+                                        line.text,
+                                        modifier = Modifier.fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable(enabled = lyricsResult.synced) { onSeek(line.timeMs) }
+                                            .padding(vertical = 5.dp, horizontal = 4.dp),
+                                        color = if (active) TextMain else Muted.copy(alpha = .62f),
+                                        fontSize = if (active) 24.sp else 18.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        lineHeight = if (active) 32.sp else 26.sp
+                                    )
+                                }
+                            }
+                            if (!lyricsResult.synced) {
+                                Text("纯文本歌词 · 不支持逐句同步", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 10.dp))
+                            }
+                        }
                     }
                 }
             }
