@@ -1,12 +1,20 @@
 package com.sonicmix.ui
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -37,8 +46,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.palette.graphics.Palette
 import coil.compose.AsyncImage
 import com.sonicmix.library.Track
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val Ink = Color(0xFF100F18)
 private val SurfaceCard = Color(0xFF211D2B)
@@ -48,6 +60,9 @@ private val DeckB = Color(0xFF61E4DE)
 private val TextMain = Color(0xFFF7F4FA)
 private val Muted = Color(0xFFB5ACBF)
 private val PanelShape = RoundedCornerShape(22.dp)
+
+private data class ArtworkColors(val primary: Color, val secondary: Color, val tertiary: Color)
+private val DefaultArtworkColors = ArtworkColors(Color(0xFF245A70), Color(0xFF4B315F), Color(0xFF142C3A))
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -85,6 +100,13 @@ fun SonicMixPlayerUi(
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
+    var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
+    val animatedPrimary by androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
+    val animatedSecondary by androidx.compose.animation.animateColorAsState(artworkColors.secondary, tween(1300), label = "artwork-secondary")
+    val animatedTertiary by androidx.compose.animation.animateColorAsState(artworkColors.tertiary, tween(1500), label = "artwork-tertiary")
+    LaunchedEffect(currentSong?.id, currentSong?.albumArtUri) {
+        artworkColors = withContext(Dispatchers.IO) { extractArtworkColors(context, currentSong?.albumArtUri) }
+    }
     val preferences = remember(context) {
         context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
     }
@@ -247,8 +269,10 @@ fun SonicMixPlayerUi(
                 enter = androidx.compose.animation.fadeIn(tween(260)) + androidx.compose.animation.slideInVertically(tween(360)) { it / 5 },
                 exit = androidx.compose.animation.fadeOut(tween(180)) + androidx.compose.animation.slideOutVertically(tween(240)) { it / 6 },
             ) {
-                BoxWithConstraints(Modifier.fillMaxSize().background(Ink.copy(alpha = .97f))) {
-                    val coverSize = minOf(maxWidth * .78f, maxHeight * .34f)
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .20f), Color(0xFF08090D).copy(alpha = .70f), Color(0xFF08090D)))))
+                    val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
                     val coverScale by animateFloatAsState(
                         targetValue = if (isPlaying && coverMotion) 1f else .97f,
                         animationSpec = tween(900, easing = FastOutSlowInEasing),
@@ -268,21 +292,21 @@ fun SonicMixPlayerUi(
                             Text(if (isMixing) "AUTO MIX" else "NOW PLAYING",
                                 color = if (activeDeck == 0) DeckA else DeckB, fontSize = 9.sp, letterSpacing = 1.6.sp)
                         }
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Box(Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) {
                                 Cover(current!!, coverSize, Modifier.shadow(18.dp, RoundedCornerShape(26.dp)))
                             }
                         }
-                        Spacer(Modifier.height(24.dp))
+                        Spacer(Modifier.height(28.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(current!!.title, color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(current!!.artist, color = Muted, fontSize = 14.sp)
                             }
-                            Box(Modifier.clip(CircleShape).background(DeckA.copy(alpha = .14f)).padding(horizontal = 12.dp, vertical = 7.dp)) {
-                                Text(if (isMixing) "混音中" else "Deck ${if (activeDeck == 0) "A" else "B"}", color = DeckA, fontSize = 11.sp)
+                            Box(Modifier.clip(CircleShape).background(Color.White.copy(alpha = .13f)).padding(horizontal = 12.dp, vertical = 7.dp)) {
+                                Text(if (isMixing) "正在混音" else "Deck ${if (activeDeck == 0) "A" else "B"}", color = TextMain, fontSize = 11.sp)
                             }
                         }
                         bpmById[current!!.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
@@ -298,8 +322,8 @@ fun SonicMixPlayerUi(
                                 onSeek((seekProgress * currentDurationMs).toLong())
                                 seeking = false
                             },
-                            colors = SliderDefaults.colors(thumbColor = DeckA, activeTrackColor = DeckA, inactiveTrackColor = Color.White.copy(alpha = .15f)),
-                            thumb = { Box(Modifier.size(if (seekDragged) 20.dp else 15.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color.White, DeckA)))) },
+                            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .24f)),
+                            thumb = { Box(Modifier.size(if (seekDragged) 19.dp else 14.dp).clip(CircleShape).background(Color.White)) },
                             track = { sliderState -> SliderDefaults.Track(sliderState = sliderState, drawStopIndicator = null, thumbTrackGapSize = 0.dp) },
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -307,12 +331,11 @@ fun SonicMixPlayerUi(
                             Text(time(currentDurationMs), color = Muted, fontSize = 11.sp)
                         }
                         Spacer(Modifier.height(12.dp))
-                        SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 10.dp) {
-                            Row(Modifier.fillMaxWidth().height(68.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().height(76.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
                                 FilledIconButton(
-                                    onClick = onTogglePlayback, modifier = Modifier.size(62.dp),
-                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = DeckA, contentColor = Ink)
+                                    onClick = onTogglePlayback, modifier = Modifier.size(68.dp),
+                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color(0xFF101010))
                                 ) {
                                     AnimatedContent(isPlaying, label = "main-play-pause") { playing ->
                                         Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -321,7 +344,6 @@ fun SonicMixPlayerUi(
                                 }
                                 IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
                             }
-                        }
                         Spacer(Modifier.height(16.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -403,6 +425,63 @@ fun SonicMixPlayerUi(
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun ArtworkFlowBackground(primary: Color, secondary: Color, tertiary: Color) {
+    val motion = rememberInfiniteTransition(label = "artwork-flow")
+    val phase by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing), repeatMode = RepeatMode.Reverse),
+        label = "artwork-flow-phase"
+    )
+    Canvas(Modifier.fillMaxSize()) {
+        drawRect(Color(0xFF08090D))
+        val w = size.width
+        val h = size.height
+        val driftX = w * (0.18f + phase * 0.36f)
+        val driftY = h * (0.10f + (1f - phase) * 0.18f)
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(primary.copy(alpha = 0.52f), secondary.copy(alpha = 0.38f), tertiary.copy(alpha = 0.32f), Color(0xFF08090D)),
+                start = Offset(driftX, 0f),
+                end = Offset(w - driftX * 0.35f, h * 0.82f)
+            )
+        )
+        drawCircle(
+            brush = Brush.radialGradient(listOf(primary.copy(alpha = 0.34f), primary.copy(alpha = 0.10f), Color.Transparent), center = Offset(w * (0.18f + phase * 0.30f), h * 0.12f), radius = size.minDimension * 0.78f),
+            radius = size.minDimension * 0.78f,
+            center = Offset(w * (0.18f + phase * 0.30f), h * 0.12f)
+        )
+        drawCircle(
+            brush = Brush.radialGradient(listOf(secondary.copy(alpha = 0.28f), secondary.copy(alpha = 0.08f), Color.Transparent), center = Offset(w * (0.88f - phase * 0.28f), h * 0.48f), radius = size.minDimension * 0.72f),
+            radius = size.minDimension * 0.72f,
+            center = Offset(w * (0.88f - phase * 0.28f), h * 0.48f)
+        )
+    }
+}
+
+private fun extractArtworkColors(context: Context, uri: Uri?): ArtworkColors {
+    if (uri == null) return DefaultArtworkColors
+    return try {
+        val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream)
+        } ?: return DefaultArtworkColors
+        try {
+            val palette = Palette.from(bitmap).maximumColorCount(16).generate()
+            val dominant = palette.dominantSwatch?.rgb ?: 0xFF31566A.toInt()
+            val primary = palette.vibrantSwatch?.rgb ?: palette.lightVibrantSwatch?.rgb ?: dominant
+            val secondary = palette.mutedSwatch?.rgb ?: palette.darkVibrantSwatch?.rgb ?: dominant
+            val tertiary = palette.darkMutedSwatch?.rgb ?: palette.darkVibrantSwatch?.rgb ?: dominant
+            ArtworkColors(Color(primary), Color(secondary), Color(tertiary))
+        } finally {
+            bitmap.recycle()
+        }
+    } catch (_: Throwable) {
+        DefaultArtworkColors
     }
 }
 
