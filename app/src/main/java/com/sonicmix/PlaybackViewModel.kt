@@ -13,15 +13,18 @@ class PlaybackViewModel : ViewModel() {
     val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
     private val _progressMs = MutableStateFlow(0L)
     val progressMs: StateFlow<Long> = _progressMs.asStateFlow()
-    private var progressOriginMs = 0L
+    private val _progressOriginMs = MutableStateFlow(0L)
+    val progressOriginMs: StateFlow<Long> = _progressOriginMs.asStateFlow()
+    private var progressOrigin = 0L
     fun onTrackChanged(track: Track, index: Int, progressOriginMs: Long = 0L) {
         _currentTrack.value = track
         _currentIndex.value = index
         _durationMs.value = track.durationMs
-        this.progressOriginMs = progressOriginMs.coerceAtLeast(0L)
+        progressOrigin = progressOriginMs.coerceAtLeast(0L)
+        _progressOriginMs.value = progressOrigin
         _progressMs.value = 0L
     }
     fun updateProgress(actualPositionMs: Long) {
-        _progressMs.value = (actualPositionMs - progressOriginMs).coerceAtLeast(0L).coerceAtMost(_durationMs.value)
+        _progressMs.value = (actualPositionMs - progressOrigin).coerceAtLeast(0L).coerceAtMost(_durationMs.value)
     }
 }
