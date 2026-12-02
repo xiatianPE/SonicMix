@@ -397,7 +397,7 @@ fun SonicMixPlayerUi(
                             )
                         }
                         Spacer(Modifier.height(24.dp))
-                        Text("提示：关闭动态背景或封面动画可减少视觉动效；外观设置会自动保存。", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
+                        Text("提示：关闭封面动画可减少视觉动效；设置会自动保存。", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
                         Spacer(Modifier.height(28.dp))
                     }
                 }
