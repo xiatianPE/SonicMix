@@ -13,7 +13,21 @@ data class PlayerState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val queue: List<Track> = emptyList(),
-    val index: Int = -1
+    val index: Int = -1,
+    val tracks: List<Track> = emptyList(),
+    val isMixing: Boolean = false,
+    val deckBPositionMs: Long = 0L,
+    val transitionSeconds: Int = 4,
+    val crossfadeValue: Float = 0f,
+    val hasDeckB: Boolean = false,
+    val status: String = "",
+    val bpmById: Map<Long, Int> = emptyMap(),
+    val bpmAnalyzing: Map<Long, Boolean> = emptyMap(),
+    val smartDjEnabled: Boolean = false,
+    val autoMixEnabled: Boolean = true,
+    val activeDeck: Int = 0,
+    val displayOrder: List<Int> = emptyList(),
+    val progressOriginMs: Long = 0L
 )
 
 class PlaybackViewModel : ViewModel() {
