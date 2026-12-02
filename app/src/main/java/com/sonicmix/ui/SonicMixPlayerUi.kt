@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -303,7 +305,7 @@ fun SonicMixPlayerUi(
             AnimatedVisibility(
                 visible = showNowPlaying && current != null && !showLyrics,
                 enter = androidx.compose.animation.fadeIn(tween(260)) + androidx.compose.animation.slideInVertically(tween(360)) { it / 5 },
-                exit = androidx.compose.animation.fadeOut(tween(180)) + androidx.compose.animation.slideOutVertically(tween(240)) { it / 6 },
+                exit = if (showLyrics) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(tween(180)) + androidx.compose.animation.slideOutVertically(tween(240)) { it / 6 },
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary)
@@ -592,7 +594,14 @@ fun SonicMixPlayerUi(
                                 ) {
                                     itemsIndexed(lyricLines) { index, line ->
                                         val active = index == activeLyricIndex
-                                        val lineAlpha = if (active) 1f else .36f
+                                        val emphasis by animateFloatAsState(
+                                            targetValue = if (active) 1f else 0f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            ),
+                                            label = "lyric-focus-$index"
+                                        )
                                         Text(
                                             text = line.text,
                                             modifier = Modifier.fillMaxWidth()
@@ -611,7 +620,7 @@ fun SonicMixPlayerUi(
                                             color = Color.White,
                                             fontSize = if (active) 27.sp else 19.sp,
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                            lineHeight = if (active) 36.sp else 28.sp
+                                            lineHeight = (28f + 8f * emphasis).sp
                                         )
                                     }
                                 }
