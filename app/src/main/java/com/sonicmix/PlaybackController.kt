@@ -471,7 +471,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             status = "无法获得音频焦点"
             return
         }
-        if (resume) focusWasPlaying = false
         isPlaying = resume
         if (resume) positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
         positionBaseMs = positionMs
@@ -672,6 +671,3 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 }
 
-private const val ACTION_PREVIOUS = "com.sonicmix.action.PREVIOUS"
-private const val ACTION_TOGGLE = "com.sonicmix.action.TOGGLE"
-private const val ACTION_NEXT = "com.sonicmix.action.NEXT"
