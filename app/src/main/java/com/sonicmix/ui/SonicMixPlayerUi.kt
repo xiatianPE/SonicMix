@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -300,7 +301,7 @@ fun SonicMixPlayerUi(
             }
 
             AnimatedVisibility(
-                visible = showNowPlaying && current != null,
+                visible = showNowPlaying && current != null && !showLyrics,
                 enter = androidx.compose.animation.fadeIn(tween(260)) + androidx.compose.animation.slideInVertically(tween(360)) { it / 5 },
                 exit = androidx.compose.animation.fadeOut(tween(180)) + androidx.compose.animation.slideOutVertically(tween(240)) { it / 6 },
             ) {
@@ -433,72 +434,233 @@ fun SonicMixPlayerUi(
 
             AnimatedVisibility(
                 visible = showLyrics && current != null,
-                enter = androidx.compose.animation.fadeIn(tween(180)),
-                exit = androidx.compose.animation.fadeOut(tween(140)),
+                enter = androidx.compose.animation.fadeIn(tween(320)),
+                exit = androidx.compose.animation.fadeOut(tween(220)),
             ) {
-                val lyricLines = lyricsResult.lines
-                val activeLyricIndex = if (lyricsResult.synced) lyricLines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0) else -1
-                val lyricListState = rememberLazyListState()
-                LaunchedEffect(activeLyricIndex, lyricsResult.synced) {
-                    if (activeLyricIndex >= 0 && lyricLines.isNotEmpty()) {
-                        lyricListState.animateScrollToItem((activeLyricIndex - 2).coerceAtLeast(0))
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val lyricLines = lyricsResult.lines
+                    val activeLyricIndex = if (lyricsResult.synced) {
+                        lyricLines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
+                    } else -1
+                    val lyricListState = rememberLazyListState()
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    var userBrowsing by remember(current?.id) { mutableStateOf(false) }
+                    var autoScrolling by remember { mutableStateOf(false) }
+                    var lyricSeeking by remember(current?.id) { mutableStateOf(false) }
+                    var lyricSeekProgress by remember(current?.id) {
+                        mutableFloatStateOf(
+                            if (currentDurationMs > 0L) (positionMs.toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f
+                        )
                     }
-                }
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(animatedPrimary.copy(alpha = .42f), Ink, Color.Black)))) {
-                    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { showLyrics = false }) { Icon(Icons.Rounded.KeyboardArrowDown, "关闭歌词", tint = TextMain) }
-                            Column(Modifier.weight(1f)) {
-                                Text("歌词", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                Text(current!!.title + " · " + current!!.artist, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val playbackProgress = if (currentDurationMs > 0L) {
+                        (positionMs.toFloat() / currentDurationMs).coerceIn(0f, 1f)
+                    } else 0f
+
+                    LaunchedEffect(activeLyricIndex, lyricsResult.synced, userBrowsing) {
+                        if (activeLyricIndex >= 0 && lyricLines.isNotEmpty() && !userBrowsing) {
+                            autoScrolling = true
+                            lyricListState.animateScrollToItem(
+                                activeLyricIndex,
+                                scrollOffset = -with(density) { 112.dp.roundToPx() }
+                            )
+                            autoScrolling = false
+                        }
+                    }
+                    LaunchedEffect(lyricListState) {
+                        snapshotFlow { lyricListState.isScrollInProgress }.collect { scrolling ->
+                            if (scrolling && !autoScrolling) userBrowsing = true
+                        }
+                    }
+                    LaunchedEffect(positionMs, currentDurationMs, lyricSeeking) {
+                        if (!lyricSeeking) lyricSeekProgress = playbackProgress
+                    }
+
+                    LyricsFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary)
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = .12f),
+                                    Color(0xFF090A10).copy(alpha = .34f),
+                                    Color(0xFF07080D).copy(alpha = .78f)
+                                )
+                            )
+                        )
+                    )
+                    Column(
+                        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                            .padding(horizontal = 20.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().height(54.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { showLyrics = false }, modifier = Modifier.size(44.dp)) {
+                                Icon(Icons.Rounded.ArrowBack, "返回播放页", tint = TextMain)
                             }
-                            IconButton(onClick = { lyricsReload++ }, enabled = !lyricsLoading) {
-                                Icon(Icons.Rounded.Refresh, "重新获取歌词", tint = TextMain)
+                            Column(
+                                Modifier.weight(1f).padding(horizontal = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    current!!.title,
+                                    color = TextMain,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    current.artist,
+                                    color = Color.White.copy(alpha = .62f),
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { lyricsReload++ },
+                                enabled = !lyricsLoading,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, "刷新歌词", tint = TextMain)
                             }
                         }
-                        Text(when {
-                            lyricsLoading -> "正在获取歌词…"
-                            lyricsResult.isEmpty -> "没有找到歌词"
-                            else -> lyricsResult.source
-                        }, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
-                        if (lyricsLoading) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = TextMain)
-                            }
-                        } else if (lyricLines.isEmpty()) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Rounded.MusicOff, null, tint = Muted, modifier = Modifier.size(42.dp))
-                                    Spacer(Modifier.height(12.dp))
-                                    Text("暂时没有匹配到歌词", color = TextMain, fontWeight = FontWeight.SemiBold)
-                                    Text("检查网络，或在歌曲同目录放置同名 .lrc 文件", color = Muted, fontSize = 11.sp)
-                                    TextButton(onClick = { lyricsReload++ }) { Text("重新获取") }
+
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                when {
+                                    lyricsLoading -> "正在获取歌词…"
+                                    lyricsResult.isEmpty -> "暂时没有匹配到歌词"
+                                    else -> lyricsResult.source
+                                },
+                                color = Color.White.copy(alpha = .52f),
+                                fontSize = 10.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (userBrowsing && lyricsResult.synced) {
+                                TextButton(
+                                    onClick = {
+                                        userBrowsing = false
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(Icons.Rounded.MyLocation, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("回到当前", color = Color.White.copy(alpha = .82f), fontSize = 10.sp)
                                 }
                             }
-                        } else {
-                            LazyColumn(
-                                state = lyricListState,
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                contentPadding = PaddingValues(top = 24.dp, bottom = 36.dp),
-                                verticalArrangement = Arrangement.spacedBy(18.dp)
-                            ) {
-                                itemsIndexed(lyricLines) { index, line ->
-                                    val active = index == activeLyricIndex
-                                    Text(
-                                        line.text,
-                                        modifier = Modifier.fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable(enabled = lyricsResult.synced) { onSeek(line.timeMs) }
-                                            .padding(vertical = 5.dp, horizontal = 4.dp),
-                                        color = if (active) TextMain else Muted.copy(alpha = .62f),
-                                        fontSize = if (active) 24.sp else 18.sp,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        lineHeight = if (active) 32.sp else 26.sp
+                        }
+
+                        when {
+                            lyricsLoading -> {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = Color.White.copy(alpha = .9f))
+                                }
+                            }
+                            lyricLines.isEmpty() -> {
+                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(Icons.Rounded.MusicOff, null, tint = Color.White.copy(alpha = .62f), modifier = Modifier.size(42.dp))
+                                        Spacer(Modifier.height(12.dp))
+                                        Text("暂时没有匹配到歌词", color = TextMain, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "检查网络，或在歌曲同目录放置同名 .lrc 文件",
+                                            color = Color.White.copy(alpha = .58f),
+                                            fontSize = 11.sp
+                                        )
+                                        TextButton(onClick = { lyricsReload++ }) {
+                                            Text("重新获取", color = Color.White)
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                LazyColumn(
+                                    state = lyricListState,
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    contentPadding = PaddingValues(
+                                        top = 104.dp,
+                                        bottom = 112.dp,
+                                        start = 2.dp,
+                                        end = 2.dp
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                                ) {
+                                    itemsIndexed(lyricLines) { index, line ->
+                                        val active = index == activeLyricIndex
+                                        val lineAlpha = if (active) 1f else .36f
+                                        Text(
+                                            text = line.text,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable(enabled = lyricsResult.synced) {
+                                                    onSeek(line.timeMs)
+                                                    userBrowsing = false
+                                                }
+                                                .blur(if (active) 0.dp else 1.35.dp)
+                                                .graphicsLayer {
+                                                    alpha = lineAlpha
+                                                    scaleX = if (active) 1f else .985f
+                                                    scaleY = if (active) 1f else .985f
+                                                }
+                                                .padding(vertical = 5.dp, horizontal = 4.dp),
+                                            color = Color.White,
+                                            fontSize = if (active) 27.sp else 19.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            lineHeight = if (active) 36.sp else 28.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)
+                                .shadow(18.dp, RoundedCornerShape(24.dp)),
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color.White.copy(alpha = .105f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = .16f))
+                        ) {
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                Slider(
+                                    value = if (lyricSeeking) lyricSeekProgress else playbackProgress,
+                                    onValueChange = {
+                                        lyricSeekProgress = it
+                                        lyricSeeking = true
+                                    },
+                                    onValueChangeFinished = {
+                                        onSeek((lyricSeekProgress * currentDurationMs).toLong())
+                                        lyricSeeking = false
+                                    },
+                                    enabled = currentDurationMs > 0L,
+                                    modifier = Modifier.fillMaxWidth().height(26.dp),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color.White,
+                                        activeTrackColor = Color.White,
+                                        inactiveTrackColor = Color.White.copy(alpha = .24f)
                                     )
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(time(if (lyricSeeking) (lyricSeekProgress * currentDurationMs).toLong() else positionMs), color = Color.White.copy(alpha = .66f), fontSize = 10.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    IconButton(onClick = onTogglePlayback, modifier = Modifier.size(42.dp)) {
+                                        Icon(
+                                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            if (isPlaying) "暂停" else "播放",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    Text(time(currentDurationMs), color = Color.White.copy(alpha = .66f), fontSize = 10.sp)
                                 }
-                            }
-                            if (!lyricsResult.synced) {
-                                Text("纯文本歌词 · 不支持逐句同步", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 10.dp))
                             }
                         }
                     }
@@ -773,6 +935,64 @@ private fun extractArtworkColors(context: Context, uri: Uri?): ArtworkColors {
         }
     } catch (_: Throwable) {
         DefaultArtworkColors
+    }
+}
+
+@Composable
+private fun LyricsFlowBackground(
+    primary: Color,
+    secondary: Color,
+    tertiary: Color,
+) {
+    val flow = rememberInfiniteTransition(label = "lyrics-fluid-background")
+    val phaseA by flow.animateFloat(
+        initialValue = -.18f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(tween(22_000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "lyrics-orb-a"
+    )
+    val phaseB by flow.animateFloat(
+        initialValue = 1.12f,
+        targetValue = -.12f,
+        animationSpec = infiniteRepeatable(tween(27_000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "lyrics-orb-b"
+    )
+    val breathe by flow.animateFloat(
+        initialValue = .82f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(tween(7_000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "lyrics-breathe"
+    )
+    Canvas(Modifier.fillMaxSize()) {
+        drawRect(Color(0xFF080910))
+        val radius = size.maxDimension * .82f * breathe
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(primary.copy(alpha = .58f), primary.copy(alpha = .22f), Color.Transparent),
+                center = Offset(size.width * phaseA, size.height * .30f),
+                radius = radius
+            ),
+            radius = radius,
+            center = Offset(size.width * phaseA, size.height * .30f)
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(secondary.copy(alpha = .48f), secondary.copy(alpha = .18f), Color.Transparent),
+                center = Offset(size.width * phaseB, size.height * .72f),
+                radius = radius * .88f
+            ),
+            radius = radius * .88f,
+            center = Offset(size.width * phaseB, size.height * .72f)
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(tertiary.copy(alpha = .34f), Color.Transparent),
+                center = Offset(size.width * (1f - phaseB * .45f), size.height * .48f),
+                radius = radius * .72f
+            ),
+            radius = radius * .72f,
+            center = Offset(size.width * (1f - phaseB * .45f), size.height * .48f)
+        )
     }
 }
 
