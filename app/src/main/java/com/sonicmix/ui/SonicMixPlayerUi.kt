@@ -55,6 +55,7 @@ import com.sonicmix.library.Track
 import com.sonicmix.library.LyricLine
 import com.sonicmix.library.LyricsRepository
 import com.sonicmix.library.LyricsResult
+import com.sonicmix.library.activeIndexAt
 import com.sonicmix.library.PlaylistStore
 import com.sonicmix.library.UserPlaylist
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +69,7 @@ private val DeckB = Color(0xFF61E4DE)
 private val TextMain = Color(0xFFF7F4FA)
 private val Muted = Color(0xFFB5ACBF)
 private val PanelShape = RoundedCornerShape(22.dp)
+private const val LYRIC_LOOKAHEAD_MS = 120L
 
 private data class ArtworkColors(val primary: Color, val secondary: Color, val tertiary: Color)
 private val DefaultArtworkColors = ArtworkColors(Color(0xFF245A70), Color(0xFF4B315F), Color(0xFF142C3A))
@@ -81,8 +83,9 @@ fun SonicMixPlayerUi(
     currentDurationMs: Long,
     isPlaying: Boolean,
     isMixing: Boolean,
-    positionMs: Long,
-    deckBPositionMs: Long,
+    /** 以 lambda 传入：只有真正显示进度的小组件去读取，避免整个界面随播放进度每 200ms 重组。 */
+    positionMs: () -> Long,
+    deckBPositionMs: () -> Long,
     transitionSeconds: Int,
     crossfadeValue: Float,
     hasDeckB: Boolean,
@@ -123,9 +126,9 @@ fun SonicMixPlayerUi(
     var lyricsLoading by remember { mutableStateOf(false) }
     var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
     val artworkColorCache = remember(context) { mutableMapOf<String, ArtworkColors>() }
-    val animatedPrimary by androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
-    val animatedSecondary by androidx.compose.animation.animateColorAsState(artworkColors.secondary, tween(1300), label = "artwork-secondary")
-    val animatedTertiary by androidx.compose.animation.animateColorAsState(artworkColors.tertiary, tween(1500), label = "artwork-tertiary")
+    val animatedPrimary = androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
+    val animatedSecondary = androidx.compose.animation.animateColorAsState(artworkColors.secondary, tween(1300), label = "artwork-secondary")
+    val animatedTertiary = androidx.compose.animation.animateColorAsState(artworkColors.tertiary, tween(1500), label = "artwork-tertiary")
     LaunchedEffect(currentSong?.id, currentSong?.albumArtUri) {
         val key = currentSong?.albumArtUri?.toString().orEmpty()
         artworkColors = artworkColorCache[key] ?: withContext(Dispatchers.IO) {
@@ -136,38 +139,41 @@ fun SonicMixPlayerUi(
         context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
     }
     var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
+    var showTranslation by remember { mutableStateOf(preferences.getBoolean("lyrics_translation", true)) }
     var transitionSecondsUi by remember(transitionSeconds) { mutableFloatStateOf(transitionSeconds.toFloat()) }
-    var seeking by remember { mutableStateOf(false) }
-    var seekProgress by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(currentSong?.id) {
-        seeking = false
-        seekProgress = 0f
-    }
     val current = currentSong
     val queuePosition = displayOrder.indexOf(currentIndex)
     val nextIndex = if (displayOrder.size > 1 && queuePosition >= 0) {
         displayOrder[(queuePosition + 1) % displayOrder.size]
     } else tracks.indices.firstOrNull { it != currentIndex } ?: -1
     val next = tracks.getOrNull(nextIndex)
+    val indexById = remember(tracks) {
+        HashMap<Long, Int>(tracks.size * 2).also { map -> tracks.forEachIndexed { index, track -> map[track.id] = index } }
+    }
     val filtered = remember(tracks, query) {
         if (query.isBlank()) tracks else tracks.filter {
             it.title.contains(query, true) || it.artist.contains(query, true)
         }
     }
     LaunchedEffect(current?.id, lyricsReload) {
+        // 先清空，避免切歌后（或网络较慢时）还显示上一首的歌词
+        lyricsResult = LyricsResult(emptyList(), false, "尚未加载")
         if (current != null) {
             lyricsLoading = true
             lyricsResult = withContext(Dispatchers.IO) { LyricsRepository.load(context, current) }
             lyricsLoading = false
         } else {
-            lyricsResult = LyricsResult(emptyList(), false, "尚未加载")
+            lyricsLoading = false
         }
     }
-    val lyricPositionState = rememberUpdatedState(positionMs)
-    val currentLyricIndex by remember(lyricsResult.lines, lyricsResult.synced) {
+    val positionProvider by rememberUpdatedState(positionMs)
+    // derivedStateOf：进度每 200ms 变化，但只有“当前行”真的换了，读取它的地方才会更新
+    val lyricIndexState = remember(lyricsResult) {
         derivedStateOf {
-            if (lyricsResult.synced) lyricsResult.lines.indexOfLast { it.timeMs <= lyricPositionState.value }.coerceAtLeast(0)
-            else -1
+            if (lyricsResult.synced) {
+                // 进度 200ms 刷新一次，提前 120ms 取行，抵消平均延迟，让高亮更跟手
+                lyricsResult.lines.activeIndexAt(positionProvider() + LYRIC_LOOKAHEAD_MS).coerceAtLeast(0)
+            } else -1
         }
     }
     BackHandler(enabled = showLyrics || showSettings || showPlaylists || showNowPlaying) {
@@ -262,7 +268,7 @@ fun SonicMixPlayerUi(
                         }
                     }
                     itemsIndexed(filtered, key = { _, track -> track.id }) { _, track ->
-                        val realIndex = tracks.indexOfFirst { it.id == track.id }
+                        val realIndex = indexById[track.id] ?: -1
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                                 .background(if (track.id == current?.id) DeckA.copy(alpha = .13f) else Color.White.copy(alpha = .025f))
@@ -285,10 +291,9 @@ fun SonicMixPlayerUi(
                 }
                 if (current != null) {
                     SurfacePanel(Modifier.fillMaxWidth().clickable { showNowPlaying = true }, shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp), contentPadding = 12.dp) {
-                        val progress = if (currentDurationMs > 0) (positionMs.toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f
                         Column {
                             LinearProgressIndicator(
-                                progress = { progress },
+                                progress = { if (currentDurationMs > 0) (positionMs().toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f },
                                 modifier = Modifier.fillMaxWidth().height(3.dp),
                                 color = if (activeDeck == 0) DeckA else DeckB,
                                 trackColor = Color.White.copy(alpha = .10f),
@@ -364,7 +369,7 @@ fun SonicMixPlayerUi(
                             Modifier.fillMaxWidth().padding(top = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val previewLine = lyricsResult.lines.getOrNull(currentLyricIndex)
+                            val previewLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
                             Column(
                                 Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                                     .clickable { showLyrics = true }.padding(vertical = 6.dp, horizontal = 4.dp)
@@ -374,7 +379,7 @@ fun SonicMixPlayerUi(
                                     color = TextMain.copy(alpha = if (previewLine == null) .58f else 1f),
                                     fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
-                                if (!previewLine?.translatedText.isNullOrBlank()) {
+                                if (showTranslation && !previewLine?.translatedText.isNullOrBlank()) {
                                     Text(previewLine!!.translatedText, color = TextMain.copy(alpha = .72f),
                                         fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
@@ -386,25 +391,7 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(18.dp))
-                        val progress = if (currentDurationMs > 0) (positionMs.toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f
-                        val seekInteraction = remember { MutableInteractionSource() }
-                        val seekDragged by seekInteraction.collectIsDraggedAsState()
-                        Slider(
-                            value = if (seeking) seekProgress else progress,
-                            interactionSource = seekInteraction,
-                            onValueChange = { seekProgress = it; seeking = true },
-                            onValueChangeFinished = {
-                                onSeek((seekProgress * currentDurationMs).toLong())
-                                seeking = false
-                            },
-                            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .24f)),
-                            thumb = { Box(Modifier.size(if (seekDragged) 19.dp else 14.dp).clip(CircleShape).background(Color.White)) },
-                            track = { sliderState -> SliderDefaults.Track(sliderState = sliderState, drawStopIndicator = null, thumbTrackGapSize = 0.dp) },
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(time(positionMs), color = Muted, fontSize = 11.sp)
-                            Text(time(currentDurationMs), color = Muted, fontSize = 11.sp)
-                        }
+                        NowPlayingSeekBar(positionMs = positionMs, durationMs = currentDurationMs, trackId = current!!.id, onSeek = onSeek)
                         Spacer(Modifier.height(12.dp))
                         Row(Modifier.fillMaxWidth().height(76.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
@@ -429,7 +416,7 @@ fun SonicMixPlayerUi(
                                 Switch(checked = autoMixEnabled, onCheckedChange = onAutoMixChange)
                             }
                             Spacer(Modifier.height(12.dp))
-                            DeckLine("A", DeckA, current!!, active = activeDeck == 0, bpmById = bpmById, positionMs = positionMs)
+                            DeckLine("A", DeckA, current, active = activeDeck == 0, bpmById = bpmById, positionMs = positionMs)
                             Spacer(Modifier.height(12.dp))
                             DeckLine("B", DeckB, next, active = isMixing || activeDeck == 1, bpmById = bpmById, positionMs = deckBPositionMs)
                             Spacer(Modifier.height(14.dp))
@@ -469,199 +456,28 @@ fun SonicMixPlayerUi(
                 enter = androidx.compose.animation.fadeIn(tween(320)),
                 exit = androidx.compose.animation.fadeOut(tween(220)),
             ) {
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val lyricLines = lyricsResult.lines
-                    val activeLyricIndex = currentLyricIndex
-                    val lyricListState = rememberLazyListState()
-                    val density = androidx.compose.ui.platform.LocalDensity.current
-                    var userBrowsing by remember(current?.id) { mutableStateOf(false) }
-                    var autoScrolling by remember { mutableStateOf(false) }
-
-                    LaunchedEffect(activeLyricIndex, lyricsResult.synced, userBrowsing) {
-                        if (activeLyricIndex >= 0 && lyricLines.isNotEmpty() && !userBrowsing) {
-                            autoScrolling = true
-                            lyricListState.animateScrollToItem(
-                                activeLyricIndex,
-                                scrollOffset = -with(density) { 112.dp.roundToPx() }
-                            )
-                            autoScrolling = false
-                        }
-                    }
-                    LaunchedEffect(lyricListState) {
-                        snapshotFlow { lyricListState.isScrollInProgress }.collect { scrolling ->
-                            if (scrolling && !autoScrolling) userBrowsing = true
-                        }
-                    }
-                    LyricsFlowBackground(artworkColors.primary, artworkColors.secondary, artworkColors.tertiary)
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = .12f),
-                                    Color(0xFF090A10).copy(alpha = .34f),
-                                    Color(0xFF07080D).copy(alpha = .78f)
-                                )
-                            )
-                        )
-                    )
-                    Column(
-                        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                            .padding(horizontal = 20.dp)
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().height(54.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(onClick = { showLyrics = false }, modifier = Modifier.size(44.dp)) {
-                                Icon(Icons.Rounded.ArrowBack, "返回播放页", tint = TextMain)
-                            }
-                            Column(
-                                Modifier.weight(1f).padding(horizontal = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    current!!.title,
-                                    color = TextMain,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    current.artist,
-                                    color = Color.White.copy(alpha = .62f),
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(
-                                onClick = { lyricsReload++ },
-                                enabled = !lyricsLoading,
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Icon(Icons.Rounded.Refresh, "刷新歌词", tint = TextMain)
-                            }
-                        }
-
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                when {
-                                    lyricsLoading -> "正在获取歌词…"
-                                    lyricsResult.isEmpty -> "暂时没有匹配到歌词"
-                                    else -> lyricsResult.source
-                                },
-                                color = Color.White.copy(alpha = .52f),
-                                fontSize = 10.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (userBrowsing && lyricsResult.synced) {
-                                TextButton(
-                                    onClick = {
-                                        userBrowsing = false
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Icon(Icons.Rounded.MyLocation, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("回到当前", color = Color.White.copy(alpha = .82f), fontSize = 10.sp)
-                                }
-                            }
-                        }
-
-                        when {
-                            lyricsLoading -> {
-                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = Color.White.copy(alpha = .9f))
-                                }
-                            }
-                            lyricLines.isEmpty() -> {
-                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(Icons.Rounded.MusicOff, null, tint = Color.White.copy(alpha = .62f), modifier = Modifier.size(42.dp))
-                                        Spacer(Modifier.height(12.dp))
-                                        Text("暂时没有匹配到歌词", color = TextMain, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            "检查网络，或在歌曲同目录放置同名 .lrc 文件",
-                                            color = Color.White.copy(alpha = .58f),
-                                            fontSize = 11.sp
-                                        )
-                                        TextButton(onClick = { lyricsReload++ }) {
-                                            Text("重新获取", color = Color.White)
-                                        }
-                                    }
-                                }
-                            }
-                            else -> {
-                                LazyColumn(
-                                    state = lyricListState,
-                                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                                    contentPadding = PaddingValues(
-                                        top = 104.dp,
-                                        bottom = 112.dp,
-                                        start = 2.dp,
-                                        end = 2.dp
-                                    ),
-                                    verticalArrangement = Arrangement.spacedBy(22.dp)
-                                ) {
-                                    itemsIndexed(lyricLines) { index, line ->
-                                        val active = index == activeLyricIndex
-                                        val emphasis by animateFloatAsState(
-                                            targetValue = if (active) 1f else 0f,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            ),
-                                            label = "lyric-focus-$index"
-                                        )
-                                        Column(
-                                            Modifier.fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable(enabled = lyricsResult.synced) {
-                                                    onSeek(line.timeMs)
-                                                    userBrowsing = false
-                                                }
-                                                .graphicsLayer {
-                                                    alpha = .35f + .65f * emphasis
-                                                    scaleX = .985f + .015f * emphasis
-                                                    scaleY = .985f + .015f * emphasis
-                                                }
-                                                .padding(vertical = 5.dp, horizontal = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = line.originalText,
-                                                color = Color.White,
-                                                fontSize = (19f + 8f * emphasis).sp,
-                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                                lineHeight = (28f + 8f * emphasis).sp
-                                            )
-                                            if (line.translatedText.isNotBlank()) {
-                                                Text(
-                                                    text = line.translatedText,
-                                                    color = Color.White.copy(alpha = .75f),
-                                                    fontSize = (14f + 7f * emphasis).sp,
-                                                    fontWeight = FontWeight.Normal,
-                                                    lineHeight = (21f + 5f * emphasis).sp
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        LyricsTransportControls(
-                            positionMs = positionMs,
-                            durationMs = currentDurationMs,
-                            isPlaying = isPlaying,
-                            onSeek = onSeek,
-                            onTogglePlayback = onTogglePlayback
-                        )
-                    }
-                }
+                LyricsScreen(
+                    title = current?.title.orEmpty(),
+                    artist = current?.artist.orEmpty(),
+                    result = lyricsResult,
+                    loading = lyricsLoading,
+                    activeIndex = lyricIndexState,
+                    positionMs = positionMs,
+                    durationMs = currentDurationMs,
+                    isPlaying = isPlaying,
+                    primary = artworkColors.primary,
+                    secondary = artworkColors.secondary,
+                    tertiary = artworkColors.tertiary,
+                    showTranslation = showTranslation,
+                    onToggleTranslation = {
+                        showTranslation = !showTranslation
+                        savePreference("lyrics_translation", showTranslation)
+                    },
+                    onBack = { showLyrics = false },
+                    onReload = { lyricsReload++ },
+                    onSeek = onSeek,
+                    onTogglePlayback = onTogglePlayback,
+                )
             }
 
             AnimatedVisibility(
@@ -879,59 +695,39 @@ fun SonicMixPlayerUi(
 
 
 @Composable
-private fun LyricsTransportControls(
-    positionMs: Long,
+private fun NowPlayingSeekBar(
+    positionMs: () -> Long,
     durationMs: Long,
-    isPlaying: Boolean,
+    trackId: Long,
     onSeek: (Long) -> Unit,
-    onTogglePlayback: () -> Unit
 ) {
-    var seeking by remember { mutableStateOf(false) }
-    var seekProgress by remember { mutableFloatStateOf(0f) }
-    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    LaunchedEffect(positionMs, durationMs, seeking) {
-        if (!seeking) seekProgress = progress
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)
-            .shadow(18.dp, RoundedCornerShape(24.dp)),
-        shape = RoundedCornerShape(24.dp),
-        color = Color.White.copy(alpha = .105f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = .16f))
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Slider(
-                value = if (seeking) seekProgress else progress,
-                onValueChange = { seekProgress = it; seeking = true },
-                onValueChangeFinished = {
-                    onSeek((seekProgress * durationMs).toLong())
-                    seeking = false
-                },
-                enabled = durationMs > 0L,
-                modifier = Modifier.fillMaxWidth().height(26.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = .24f)
-                )
-            )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(time(if (seeking) (seekProgress * durationMs).toLong() else positionMs),
-                    color = Color.White.copy(alpha = .66f), fontSize = 10.sp)
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onTogglePlayback, modifier = Modifier.size(42.dp)) {
-                    Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        if (isPlaying) "暂停" else "播放", tint = Color.White, modifier = Modifier.size(28.dp))
-                }
-                Spacer(Modifier.weight(1f))
-                Text(time(durationMs), color = Color.White.copy(alpha = .66f), fontSize = 10.sp)
-            }
-        }
+    // 拖动状态收在这个小组件里，播放进度只会让它自己重组，而不是整个页面
+    var seeking by remember(trackId) { mutableStateOf(false) }
+    var seekProgress by remember(trackId) { mutableFloatStateOf(0f) }
+    val position = positionMs()
+    val progress = if (durationMs > 0) (position.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val seekInteraction = remember { MutableInteractionSource() }
+    val seekDragged by seekInteraction.collectIsDraggedAsState()
+    Slider(
+        value = if (seeking) seekProgress else progress,
+        interactionSource = seekInteraction,
+        onValueChange = { seekProgress = it; seeking = true },
+        onValueChangeFinished = {
+            onSeek((seekProgress * durationMs).toLong())
+            seeking = false
+        },
+        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .24f)),
+        thumb = { Box(Modifier.size(if (seekDragged) 19.dp else 14.dp).clip(CircleShape).background(Color.White)) },
+        track = { sliderState -> SliderDefaults.Track(sliderState = sliderState, drawStopIndicator = null, thumbTrackGapSize = 0.dp) },
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(time(if (seeking) (seekProgress * durationMs).toLong() else position), color = Muted, fontSize = 11.sp)
+        Text(time(durationMs), color = Muted, fontSize = 11.sp)
     }
 }
 
 @Composable
-private fun ArtworkFlowBackground(primary: Color, secondary: Color, tertiary: Color) {
+private fun ArtworkFlowBackground(primaryState: State<Color>, secondaryState: State<Color>, tertiaryState: State<Color>) {
     val motion = rememberInfiniteTransition(label = "artwork-flow")
     val phase by motion.animateFloat(
         initialValue = 0f,
@@ -940,6 +736,10 @@ private fun ArtworkFlowBackground(primary: Color, secondary: Color, tertiary: Co
         label = "artwork-flow-phase"
     )
     Canvas(Modifier.fillMaxSize()) {
+        // 颜色在绘制阶段读取：封面取色动画期间只重绘，不重组
+        val primary = primaryState.value
+        val secondary = secondaryState.value
+        val tertiary = tertiaryState.value
         drawRect(Color(0xFF08090D))
         val w = size.width
         val h = size.height
@@ -984,45 +784,6 @@ private fun extractArtworkColors(context: Context, uri: Uri?): ArtworkColors {
         }
     } catch (_: Throwable) {
         DefaultArtworkColors
-    }
-}
-
-@Composable
-private fun LyricsFlowBackground(
-    primary: Color,
-    secondary: Color,
-    tertiary: Color,
-) {
-    Canvas(Modifier.fillMaxSize()) {
-        drawRect(Color(0xFF080910))
-        val radius = size.maxDimension * .82f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(primary.copy(alpha = .58f), primary.copy(alpha = .22f), Color.Transparent),
-                center = Offset(size.width * .22f, size.height * .28f),
-                radius = radius
-            ),
-            radius = radius,
-            center = Offset(size.width * .22f, size.height * .28f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(secondary.copy(alpha = .48f), secondary.copy(alpha = .18f), Color.Transparent),
-                center = Offset(size.width * .82f, size.height * .72f),
-                radius = radius * .88f
-            ),
-            radius = radius * .88f,
-            center = Offset(size.width * .82f, size.height * .72f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(tertiary.copy(alpha = .34f), Color.Transparent),
-                center = Offset(size.width * .56f, size.height * .48f),
-                radius = radius * .72f
-            ),
-            radius = radius * .72f,
-            center = Offset(size.width * .56f, size.height * .48f)
-        )
     }
 }
 
@@ -1078,7 +839,7 @@ private fun Cover(track: Track, size: androidx.compose.ui.unit.Dp, modifier: Mod
 }
 
 @Composable
-private fun DeckLine(label: String, color: Color, track: Track?, active: Boolean, bpmById: Map<Long, Int>, positionMs: Long) {
+private fun DeckLine(label: String, color: Color, track: Track?, active: Boolean, bpmById: Map<Long, Int>, positionMs: () -> Long) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(30.dp).clip(CircleShape).background(color.copy(alpha = if (active) 1f else .28f)),
             contentAlignment = Alignment.Center) {
@@ -1087,7 +848,7 @@ private fun DeckLine(label: String, color: Color, track: Track?, active: Boolean
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
             Text(track?.title ?: "空闲", color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track?.artist ?: "等待下一首", color = Muted, fontSize = 11.sp)
-            Text(time(positionMs), color = color.copy(alpha = .8f), fontSize = 10.sp)
+            Text(time(positionMs()), color = color.copy(alpha = .8f), fontSize = 10.sp)
         }
         track?.let { bpmById[it.id]?.let { bpm -> Text("$bpm BPM", color = Muted, fontSize = 10.sp) } }
     }
