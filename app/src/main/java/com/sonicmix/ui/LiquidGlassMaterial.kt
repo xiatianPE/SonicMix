@@ -120,6 +120,6 @@ half4 main(float2 fragCoord) {
     color += float3(1.0, 1.0, 1.0) * (specular * 0.24 + movingSheen * 0.11);
     color += float3(0.20, 0.34, 0.48) * (0.035 * (1.0 - abs(p.x * p.y)));
 
-    return half4(clamp(color, 0.0, 1.0), 0.91);
+    return half4(clamp(color, 0.0, 1.0), 0.64);
 }
 """.trimIndent()
