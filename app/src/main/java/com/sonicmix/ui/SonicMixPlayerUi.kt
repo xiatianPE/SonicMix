@@ -610,15 +610,15 @@ fun SonicMixPlayerUi(
                                                     onSeek(line.timeMs)
                                                     userBrowsing = false
                                                 }
-                                                .blur(if (active) 0.dp else 1.35.dp)
+                                                .blur((1.35f * (1f - emphasis)).dp)
                                                 .graphicsLayer {
-                                                    alpha = lineAlpha
-                                                    scaleX = if (active) 1f else .985f
-                                                    scaleY = if (active) 1f else .985f
+                                                    alpha = .36f + .64f * emphasis
+                                                    scaleX = .985f + .015f * emphasis
+                                                    scaleY = .985f + .015f * emphasis
                                                 }
                                                 .padding(vertical = 5.dp, horizontal = 4.dp),
                                             color = Color.White,
-                                            fontSize = if (active) 27.sp else 19.sp,
+                                            fontSize = (19f + 8f * emphasis).sp,
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                             lineHeight = (28f + 8f * emphasis).sp
                                         )
