@@ -363,6 +363,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 queueOrder.clear()
                 queueOrder.addAll(tracks.indices)
             }
+            refreshQueueSnapshots()
             status = "智能 DJ 已开启 · BPM 最近邻排序"
         }
     }
@@ -372,6 +373,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (sorted.isEmpty()) return
         queueOrder.clear()
         queueOrder.addAll(sorted)
+        refreshQueueSnapshots()
     }
 
     private fun nextTrackIndex(): Int? =
@@ -655,21 +657,21 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             isPlaying = isPlaying,
             positionMs = positionMs.coerceAtLeast(0L),
             durationMs = current?.durationMs ?: 0L,
-            queue = queueOrder.mapNotNull { tracks.getOrNull(it) },
+            queue = queueTracksSnapshot,
             index = currentIndex,
-            tracks = tracks.toList(),
+            tracks = tracksSnapshot,
             isMixing = isMixing,
             deckBPositionMs = deckBPositionMs,
             transitionSeconds = transitionSeconds,
             crossfadeValue = crossfadeValue,
             hasDeckB = hasNext(),
             status = status,
-            bpmById = bpmById.toMap(),
-            bpmAnalyzing = bpmAnalyzing.toMap(),
+            bpmById = bpmByIdSnapshot,
+            bpmAnalyzing = bpmAnalyzingSnapshot,
             smartDjEnabled = smartDJEnabled,
             autoMixEnabled = autoMixEnabled,
             activeDeck = activeDeck,
-            displayOrder = queueOrder.toList(),
+            displayOrder = queueSnapshot,
             progressOriginMs = playbackViewModel.progressOriginMs.value
         )
     }
@@ -695,6 +697,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         audioFocusManager.abandon()
         mediaSessionManager.release()
         NotificationManagerCompat.from(ctx).cancel(PlaybackService.NOTIFICATION_ID)
+        bpmGeneration++
+        pendingBpmTracks.clear()
         activityScope.cancel()
         deckA.release()
         deckB.release()
