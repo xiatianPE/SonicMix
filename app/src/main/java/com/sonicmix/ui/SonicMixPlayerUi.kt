@@ -415,7 +415,7 @@ fun SonicMixPlayerUi(
                             SettingsSwitchRow(
                                 icon = Icons.Rounded.WaterDrop,
                                 title = "液态玻璃",
-                                description = "玻璃高光、渐变边缘与悬浮质感",
+                                description = "GPU 动态光学高光、色散边缘与流动反射",
                                 checked = liquidGlass,
                                 onCheckedChange = { liquidGlass = it; savePreference("liquid_glass", it) }
                             )
