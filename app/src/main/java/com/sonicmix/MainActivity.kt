@@ -1,6 +1,9 @@
 package com.sonicmix
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
@@ -18,6 +21,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -75,6 +80,10 @@ import kotlin.math.max
 import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
+    private lateinit var playbackViewModel: PlaybackViewModel
+    private var notificationPermissionRequested = false
+    private val notificationChannelId = "sonicmix_playback"
+    private val playbackNotificationId = 4101
     private lateinit var playbackViewModel: PlaybackViewModel
     private val tracks = mutableStateListOf<Track>()
     private val queueOrder = mutableStateListOf<Int>()
@@ -219,7 +228,10 @@ class MainActivity : ComponentActivity() {
                 } else if (autoMixEnabled && !manualOverrideForTrack && remaining <= transitionSeconds * 1_000L && tracks.size > 1) {
                     beginMix(false)
                 } else if (remaining <= 0L) {
-                    if (tracks.size > 1) nextTrackIndex()?.let(::playIndex)
+                    if (tracks.size > 1) nextTrackIndex()?.let { next ->
+                        Log.i("SonicMixTrack", "auto-end -> playIndex($next)")
+                        playIndex(next, "auto-end")
+                    }
                     else {
                         isPlaying = false
                         status = "播放列表已结束"
@@ -246,15 +258,20 @@ class MainActivity : ComponentActivity() {
             if (error != null) runOnUiThread { status = "解码错误：$error" }
         }
         playbackViewModel = ViewModelProvider(this)[PlaybackViewModel::class.java]
+        createPlaybackNotificationChannel()
         setContent {
-            val currentSong by playbackViewModel.currentSong.collectAsState()
+            val currentTrack by playbackViewModel.currentTrack.collectAsState()
+            val stateCurrentIndex by playbackViewModel.currentIndex.collectAsState()
+            val currentDurationMs by playbackViewModel.durationMs.collectAsState()
+            val currentProgressMs by playbackViewModel.progressMs.collectAsState()
             com.sonicmix.ui.SonicMixPlayerUi(
                 tracks = tracks.toList(),
-                currentIndex = currentIndex,
-                currentSong = currentSong,
+                currentIndex = stateCurrentIndex,
+                currentSong = currentTrack,
+                currentDurationMs = currentDurationMs,
                 isPlaying = isPlaying,
                 isMixing = isMixing,
-                positionMs = positionMs,
+                positionMs = currentProgressMs,
                 deckBPositionMs = deckBPositionMs,
                 transitionSeconds = transitionSeconds,
                 crossfadeValue = crossfadeValue,
@@ -272,7 +289,10 @@ class MainActivity : ComponentActivity() {
                 onSeek = ::seekToPosition,
                 onCrossfadeChange = ::setManualCrossfade,
                 onTransitionSecondsChange = { transitionSeconds = it.coerceIn(2, 16).let { value -> (value / 2) * 2 } },
-                onNext = { nextTrackIndex()?.let(::playIndex) },
+                onNext = { nextTrackIndex()?.let { next ->
+                    Log.i("SonicMixTrack", "manual-next -> playIndex($next)")
+                    playIndex(next, "manual-next")
+                } },
                 onTogglePlayback = ::togglePlayback,
                 onAutoMixChange = {
                     autoMixEnabled = it
@@ -307,8 +327,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 100 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) scanMusic()
-        else status = "没有音乐读取权限"
+        if (requestCode == 100 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            scanMusic()
+        } else if (requestCode == 101) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) refreshPlaybackNotification(playbackViewModel.currentTrack.value)
+        } else if (requestCode == 100) {
+            status = "没有音乐读取权限"
+        }
     }
 
     private fun scanMusic() {
@@ -422,7 +447,7 @@ class MainActivity : ComponentActivity() {
         return if (position < 0) order.firstOrNull() else order[(position - 1 + order.size) % order.size]
     }
 
-    private fun playIndex(index: Int) {
+    private fun playIndex(index: Int, source: String = "select/previous") {
         if (index !in tracks.indices) return
         val track = tracks[index]
         if (!requestAudioFocus()) {
@@ -459,19 +484,68 @@ class MainActivity : ComponentActivity() {
             NativeAudio.nativeSetGain(0, 1f)
             NativeAudio.nativeSetGain(1, 0f)
             deck(activeDeck).start(track.uri)
-            currentIndex = index
-            playbackViewModel.setCurrentSong(track)
             positionMs = 0L
             positionBaseMs = 0L
             positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
             deckBPositionMs = 0L
             lastClock = SystemClock.elapsedRealtime()
             isPlaying = true
+            onTrackChanged(track, index, source, progressOriginMs = 0L)
             NativeAudio.nativeSetPaused(false)
             status = "正在播放 · 下一首已加入自动队列"
             loadUpcoming()
             loadPalette(track)
         }
+    }
+
+    private fun onTrackChanged(track: Track, index: Int, source: String, progressOriginMs: Long) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { onTrackChanged(track, index, source, progressOriginMs) }
+            return
+        }
+        if (index !in tracks.indices || tracks[index].id != track.id) return
+        currentIndex = index
+        playbackViewModel.onTrackChanged(track, index, progressOriginMs)
+        Log.i("SonicMixTrack", "onTrackChanged reached source=$source index=$index id=${track.id} durationMs=${track.durationMs} progressReset=true")
+        loadPalette(track)
+        refreshPlaybackNotification(track)
+    }
+
+    private fun createPlaybackNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(notificationChannelId, "SonicMix 正在播放", NotificationManager.IMPORTANCE_LOW)
+            channel.description = "显示当前播放曲目"
+            channel.setShowBadge(false)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    private fun refreshPlaybackNotification(track: Track?) {
+        if (track == null) return
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            if (!notificationPermissionRequested) {
+                notificationPermissionRequested = true
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+            return
+        }
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) return
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentIntent = PendingIntent.getActivity(this, 0, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification = NotificationCompat.Builder(this, notificationChannelId)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(track.title)
+            .setContentText(track.artist)
+            .setContentIntent(contentIntent)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setOnlyAlertOnce(true)
+            .setOngoing(isPlaying)
+            .setShowWhen(false)
+            .build()
+        runCatching { NotificationManagerCompat.from(this).notify(playbackNotificationId, notification) }
+            .onFailure { Log.w("SonicMixTrack", "notification refresh failed: ${it.message}") }
     }
 
     private fun loadUpcoming() {
@@ -507,8 +581,7 @@ class MainActivity : ComponentActivity() {
         val oldDeck = activeDeck
         val oldTrackDuration = tracks[currentIndex].durationMs
         activeDeck = mixTargetDeck
-        currentIndex = nextTrackIndex() ?: ((currentIndex + 1) % tracks.size)
-        playbackViewModel.setCurrentSong(tracks[currentIndex])
+        val nextIndex = nextTrackIndex() ?: ((currentIndex + 1) % tracks.size)
         val outputFrames = NativeAudio.nativeGetOutputFrames()
         val latencyFrames = NativeAudio.nativeGetOutputLatencyFrames()
         val sampleRate = NativeAudio.nativeGetOutputSampleRate().coerceAtLeast(1)
@@ -516,6 +589,7 @@ class MainActivity : ComponentActivity() {
         positionBaseMs = 0L
         positionMs = ((outputFrames - mixTargetAnchorFrames - latencyFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
         deckBPositionMs = 0L
+        onTrackChanged(tracks[nextIndex], nextIndex, "auto-mix", progressOriginMs = positionMs)
         isMixing = false
         manualOverrideForTrack = false
         crossfadeValue = 0f
@@ -525,7 +599,6 @@ class MainActivity : ComponentActivity() {
         NativeAudio.nativeSetGain(activeDeck, 1f)
         status = "无感过渡完成 · 已切换至下一首"
         loadUpcoming()
-        loadPalette(tracks[currentIndex])
     }
 
     private fun togglePlayback() {
@@ -555,6 +628,7 @@ class MainActivity : ComponentActivity() {
         val rate = NativeAudio.nativeGetOutputSampleRate().coerceAtLeast(1)
         val elapsedFrames = (frames - positionAnchorFrames - latency).coerceAtLeast(0L)
         positionMs = (positionBaseMs + elapsedFrames * 1_000L / rate).coerceIn(0L, tracks[currentIndex].durationMs)
+        playbackViewModel.updateProgress(positionMs)
         deckBPositionMs = if (isMixing) ((frames - mixTargetAnchorFrames - latency).coerceAtLeast(0L) * 1_000L) / rate else 0L
     }
 
@@ -579,6 +653,7 @@ class MainActivity : ComponentActivity() {
                 positionBaseMs = target
                 positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
                 positionMs = target
+                playbackViewModel.updateProgress(positionMs)
                 deckBPositionMs = 0L
                 lastClock = if (isPlaying) SystemClock.elapsedRealtime() else 0L
                 loadUpcoming()
