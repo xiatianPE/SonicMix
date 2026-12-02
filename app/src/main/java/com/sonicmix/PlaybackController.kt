@@ -31,7 +31,6 @@ import androidx.core.content.ContextCompat
 import com.sonicmix.audio.NativeAudio
 import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.Track
-import com.sonicmix.library.Track
 import com.sonicmix.playback.MediaCodecDeck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
