@@ -43,6 +43,7 @@ fun SonicMixPlayerUi(
     tracks: List<Track>,
     currentIndex: Int,
     currentSong: Track?,
+    currentDurationMs: Long,
     isPlaying: Boolean,
     isMixing: Boolean,
     positionMs: Long,
@@ -173,7 +174,7 @@ fun SonicMixPlayerUi(
                         Modifier.fillMaxWidth().background(SurfaceCard)
                             .clickable { showNowPlaying = true }.padding(12.dp)
                     ) {
-                        val progress = if (current.durationMs > 0) (positionMs.toFloat() / current.durationMs).coerceIn(0f, 1f) else 0f
+                        val progress = if (currentDurationMs > 0) (positionMs.toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f
                         LinearProgressIndicator(
                             progress = { progress },
                             modifier = Modifier.fillMaxWidth().height(2.dp),
@@ -238,7 +239,7 @@ fun SonicMixPlayerUi(
                             interactionSource = seekInteraction,
                             onValueChange = { seekProgress = it; seeking = true },
                             onValueChangeFinished = {
-                                onSeek((seekProgress * current.durationMs).toLong())
+                                onSeek((seekProgress * currentDurationMs).toLong())
                                 seeking = false
                             },
                             colors = SliderDefaults.colors(thumbColor = DeckA, activeTrackColor = DeckA),
@@ -255,7 +256,7 @@ fun SonicMixPlayerUi(
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(time(positionMs), color = Muted, fontSize = 11.sp)
-                            Text(time(current.durationMs), color = Muted, fontSize = 11.sp)
+                            Text(time(currentDurationMs), color = Muted, fontSize = 11.sp)
                         }
                         Spacer(Modifier.height(4.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
