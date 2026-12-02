@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
                 displayOrder = state.displayOrder,
                 onToggleSmartDJ = c::setSmartDJ,
                 onSelect = c::selectTrack,
+                onPlayPlaylist = c::playPlaylist,
                 onPrevious = c::previousAction,
                 onSeek = { targetMs -> c.seekToPosition(targetMs + state.progressOriginMs) },
                 onCrossfadeChange = c::setManualCrossfade,
