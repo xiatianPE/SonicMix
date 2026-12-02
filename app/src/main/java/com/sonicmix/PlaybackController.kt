@@ -7,12 +7,8 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
-import android.media.AudioFocusRequest
-import android.media.AudioManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -73,10 +69,8 @@ class PlaybackController private constructor(context: Context) {
         private set
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val bpmSemaphore = Semaphore(2)
-    private var audioManager: AudioManager? = null
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var focusWasPlaying = false
     private var noisyReceiverRegistered = false
+    private lateinit var audioFocusManager: AudioFocusManager
     private var lastUnderrunPoll = 0L
     private var lastAudioDiagPoll = 0L
     private val lastDiagUnderrunFrames = LongArray(2)
@@ -96,48 +90,6 @@ class PlaybackController private constructor(context: Context) {
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = restartOutputAfterRouteChange()
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = restartOutputAfterRouteChange()
-    }
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        when (change) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                focusWasPlaying = false
-                if (isPlaying) {
-                    updatePlaybackPosition()
-                    positionBaseMs = positionMs
-                    isPlaying = false
-                    lastClock = 0L
-                    NativeAudio.nativeSetPaused(true)
-                }
-                NativeAudio.nativeSetMasterGain(1f)
-                status = "音频焦点已被其他应用占用"
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                focusWasPlaying = isPlaying
-                if (isPlaying) {
-                    updatePlaybackPosition()
-                    positionBaseMs = positionMs
-                    isPlaying = false
-                    lastClock = 0L
-                    NativeAudio.nativeSetPaused(true)
-                }
-                status = "音频焦点暂时丢失 · 已暂停"
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                NativeAudio.nativeSetMasterGain(0.20f)
-                status = "其他应用播放 · 已自动降低音量"
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                NativeAudio.nativeSetMasterGain(1f)
-                if (focusWasPlaying) {
-                    focusWasPlaying = false
-                    isPlaying = true
-                    positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
-                    lastClock = SystemClock.elapsedRealtime()
-                    NativeAudio.nativeSetPaused(false)
-                    status = "已恢复播放"
-                }
-            }
-        }
     }
     private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", Context.MODE_PRIVATE) }
     var currentIndex by mutableIntStateOf(-1)
@@ -258,6 +210,31 @@ class PlaybackController private constructor(context: Context) {
             onPrevious = ::previousAction,
             onSeek = ::seekToPosition
         )
+        audioFocusManager = AudioFocusManager(
+            context = ctx,
+            handler = handler,
+            isPlaying = { isPlaying },
+            pausePlayback = { message ->
+                updatePlaybackPosition()
+                positionBaseMs = positionMs
+                isPlaying = false
+                lastClock = 0L
+                NativeAudio.nativeSetPaused(true)
+                status = message
+            },
+            resumePlayback = {
+                isPlaying = true
+                positionAnchorFrames = (
+                    NativeAudio.nativeGetOutputFrames() -
+                        NativeAudio.nativeGetOutputLatencyFrames()
+                    ).coerceAtLeast(0L)
+                lastClock = SystemClock.elapsedRealtime()
+                NativeAudio.nativeSetPaused(false)
+                status = "已恢复播放"
+            },
+            setMasterGain = NativeAudio::nativeSetMasterGain,
+            setStatus = { status = it }
+        )
         val controlFilter = IntentFilter().apply {
             addAction(ACTION_PREVIOUS)
             addAction(ACTION_TOGGLE)
@@ -360,7 +337,7 @@ class PlaybackController private constructor(context: Context) {
     private fun playIndex(index: Int, source: String = "select/previous") {
         if (index !in tracks.indices) return
         val track = tracks[index]
-        if (!requestAudioFocus()) {
+        if (!audioFocusManager.request()) {
             status = "无法获得音频焦点"
             return
         }
@@ -488,7 +465,7 @@ class PlaybackController private constructor(context: Context) {
         }
         if (isPlaying) updatePlaybackPosition()
         val resume = !isPlaying
-        if (resume && !requestAudioFocus()) {
+        if (resume && !audioFocusManager.request()) {
             status = "无法获得音频焦点"
             return
         }
@@ -602,39 +579,6 @@ class PlaybackController private constructor(context: Context) {
         }.start()
     }
 
-    private fun requestAudioFocus(): Boolean {
-        val manager = audioManager ?: return false
-        return if (Build.VERSION.SDK_INT >= 26) {
-            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setOnAudioFocusChangeListener(focusListener, handler)
-                .setAcceptsDelayedFocusGain(false)
-                .build()
-            audioFocusRequest = request
-            manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        } else {
-            @Suppress("DEPRECATION")
-            manager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) ==
-                AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        }
-    }
-
-    private fun abandonAudioFocus() {
-        val manager = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= 26) {
-            audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
-            audioFocusRequest = null
-        } else {
-            @Suppress("DEPRECATION")
-            manager.abandonAudioFocus(focusListener)
-        }
-    }
-
     private fun restartOutputAfterRouteChange() {
         if (!engineStarted) return
         if (isPlaying) updatePlaybackPosition()
@@ -683,7 +627,7 @@ class PlaybackController private constructor(context: Context) {
         if (controlReceiverRegistered) { ctx.unregisterReceiver(controlReceiver); controlReceiverRegistered = false }
         if (noisyReceiverRegistered) { ctx.unregisterReceiver(noisyReceiver); noisyReceiverRegistered = false }
         audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
-        abandonAudioFocus()
+        audioFocusManager.abandon()
         mediaSessionManager.release()
         NotificationManagerCompat.from(ctx).cancel(PlaybackService.NOTIFICATION_ID)
         activityScope.cancel()
