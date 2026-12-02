@@ -31,11 +31,15 @@ import androidx.core.content.ContextCompat
 import com.sonicmix.audio.NativeAudio
 import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.Track
+import com.sonicmix.library.Track
 import com.sonicmix.playback.MediaCodecDeck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
@@ -57,7 +61,8 @@ class PlaybackController private constructor(context: Context) {
     private val notificationChannelId = "sonicmix_playback"
     private val playbackNotificationId = PlaybackService.NOTIFICATION_ID
     private var mediaSession: MediaSession? = null
-    private var playbackServiceStarted = false
+    private val _playerState = MutableStateFlow(PlayerState())
+    val playerState: StateFlow<PlayerState> = _playerState.asStateFlow()
     private var controlReceiverRegistered = false
     private var artworkBitmap: Bitmap? = null
     private var artworkTrackId = Long.MIN_VALUE
@@ -241,6 +246,7 @@ class PlaybackController private constructor(context: Context) {
                 lastClock = 0L
             }
             syncMedia()
+            publishPlayerState()
             handler.postDelayed(this, 200L)
         }
     }
@@ -287,6 +293,7 @@ class PlaybackController private constructor(context: Context) {
                 scheduleBpmAnalysis(found)
                 status = "找到 ${found.size} 首歌曲（已去重，BPM 后台分析中）"
                 if (found.isEmpty()) status = "没有找到时长达到 45 秒的音乐"
+                publishPlayerState()
             } catch (t: Throwable) {
                 status = "扫描失败：${t.message}"
             }
@@ -574,18 +581,7 @@ class PlaybackController private constructor(context: Context) {
     private fun refreshPlaybackNotification(track: Track?) {
         if (track == null) return
         val notification = buildPlaybackNotification(track)
-        PlaybackService.latestNotification = notification
-        val alreadyStarted = playbackServiceStarted
-        if (!alreadyStarted) {
-            // 前台服务：保证切到后台/锁屏后进程不被回收，通知才是真正的媒体通知
-            playbackServiceStarted = runCatching {
-                ContextCompat.startForegroundService(ctx, Intent(ctx, PlaybackService::class.java))
-            }.onFailure { Log.w("SonicMixTrack", "start PlaybackService failed: ${it.message}") }.isSuccess
-        }
-        if (alreadyStarted || !playbackServiceStarted) {
-            runCatching { NotificationManagerCompat.from(ctx).notify(playbackNotificationId, notification) }
-                .onFailure { Log.w("SonicMixTrack", "notification refresh failed: ${it.message}") }
-        }
+        PlaybackService.updateNotification(notification, isPlaying)
     }
 
     private fun loadUpcoming() {
@@ -822,6 +818,18 @@ class PlaybackController private constructor(context: Context) {
                  else "AutoMix 已关闭"
     }
 
+    private fun publishPlayerState() {
+        val current = tracks.getOrNull(currentIndex)
+        _playerState.value = PlayerState(
+            currentTrack = current,
+            isPlaying = isPlaying,
+            positionMs = positionMs.coerceAtLeast(0L),
+            durationMs = current?.durationMs ?: 0L,
+            queue = queueOrder.mapNotNull { tracks.getOrNull(it) },
+            index = currentIndex
+        )
+    }
+
     fun setStatusText(text: String) { status = text }
 
     fun onNotificationPermissionGranted() {
@@ -839,7 +847,6 @@ class PlaybackController private constructor(context: Context) {
         mediaSession = null
         PlaybackService.latestNotification = null
         NotificationManagerCompat.from(ctx).cancel(playbackNotificationId)
-        playbackServiceStarted = false
         activityScope.cancel()
         deckA.release()
         deckB.release()
