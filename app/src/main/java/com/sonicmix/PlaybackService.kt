@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * PlaybackService 是播放引擎的生命周期所有者。
@@ -17,10 +18,13 @@ import androidx.core.app.NotificationManagerCompat
 class PlaybackService : Service() {
     inner class LocalBinder : Binder() {
         fun getController(): PlaybackController = controller
+        fun getPlayerState(): StateFlow<PlayerState> = playerState
     }
 
     private val binder = LocalBinder()
     private lateinit var controller: PlaybackController
+    val playerState: StateFlow<PlayerState>
+        get() = controller.playerState
     private var foreground = false
 
     override fun onCreate() {
