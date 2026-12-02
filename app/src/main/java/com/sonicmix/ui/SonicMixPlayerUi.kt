@@ -42,6 +42,7 @@ private val Muted = Color(0xFFA396B5)
 fun SonicMixPlayerUi(
     tracks: List<Track>,
     currentIndex: Int,
+    currentSong: Track?,
     isPlaying: Boolean,
     isMixing: Boolean,
     positionMs: Long,
@@ -73,7 +74,11 @@ fun SonicMixPlayerUi(
     var transitionSecondsUi by remember(transitionSeconds) { mutableFloatStateOf(transitionSeconds.toFloat()) }
     var seeking by remember { mutableStateOf(false) }
     var seekProgress by remember { mutableFloatStateOf(0f) }
-    val current = tracks.getOrNull(currentIndex)
+    LaunchedEffect(currentSong?.id) {
+        seeking = false
+        seekProgress = 0f
+    }
+    val current = currentSong
     val queuePosition = displayOrder.indexOf(currentIndex)
     val nextIndex = if (displayOrder.size > 1 && queuePosition >= 0) {
         displayOrder[(queuePosition + 1) % displayOrder.size]
