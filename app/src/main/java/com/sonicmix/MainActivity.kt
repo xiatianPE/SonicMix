@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
                 onPrevious = c::previousAction,
                 onSeek = { targetMs -> c.seekToPosition(targetMs + state.progressOriginMs) },
                 onCrossfadeChange = c::setManualCrossfade,
-                onTransitionSecondsChange = { c.transitionSeconds = it.coerceIn(2, 16).let { value -> (value / 2) * 2 } },
+                onTransitionSecondsChange = c::setTransitionSeconds,
                 onNext = c::nextAction,
                 onTogglePlayback = c::togglePlayback,
                 onAutoMixChange = c::setAutoMix,
@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
 
         if (checkSelfPermission(audioPermission) == PackageManager.PERMISSION_GRANTED) {
-            if (c.tracks.isEmpty()) c.scanMusic()
+            if (!c.hasTracks()) c.scanMusic()
             if (needsNotifications) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
         } else {
             val requested = if (needsNotifications) arrayOf(audioPermission, Manifest.permission.POST_NOTIFICATIONS)
