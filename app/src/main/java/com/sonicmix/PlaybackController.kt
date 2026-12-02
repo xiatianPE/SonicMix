@@ -137,8 +137,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
+            val now = SystemClock.elapsedRealtime()
             if (isPlaying && currentIndex in tracks.indices) {
-                val now = SystemClock.elapsedRealtime()
                 if (now - lastUnderrunPoll >= 5_000L) {
                     lastUnderrunPoll = now
                     for (deckIndex in 0..1) {
