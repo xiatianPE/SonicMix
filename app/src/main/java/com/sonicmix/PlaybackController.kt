@@ -346,6 +346,19 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         playIndex(index)
     }
 
+    override fun playPlaylist(indices: List<Int>) {
+        val valid = indices.distinct().filter { it in tracks.indices }
+        if (valid.isEmpty()) {
+            status = "这个播放列表还没有可播放的歌曲"
+            return
+        }
+        smartDJEnabled = false
+        queueOrder.clear()
+        queueOrder.addAll(valid)
+        refreshQueueSnapshots()
+        playIndex(valid.first(), "playlist")
+    }
+
     override fun setSmartDJ(enabled: Boolean) {
         smartDJEnabled = enabled
         if (!enabled) {
