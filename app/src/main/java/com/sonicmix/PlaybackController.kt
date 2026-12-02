@@ -42,7 +42,7 @@ import kotlin.math.sin
  * 生命周期跟进程 / PlaybackService 走，而不是跟 Activity：
  * Activity 被销毁（甚至从最近任务划掉前）音乐都不会中断，Activity 只是它的一个界面。
  */
-class PlaybackController private constructor(context: Context) {
+class PlaybackController private constructor(context: Context) : PlaybackActions {
     private val ctx: Context = context.applicationContext
     val playbackViewModel = PlaybackViewModel()
     private val _playerState = MutableStateFlow(PlayerState())
@@ -255,7 +255,7 @@ class PlaybackController private constructor(context: Context) {
 
     private fun deck(index: Int) = if (index == 0) deckA else deckB
 
-    fun scanMusic() {
+    override fun scanMusic() {
         status = "正在扫描曲库…"
         activityScope.launch {
             try {
@@ -302,12 +302,12 @@ class PlaybackController private constructor(context: Context) {
         }
     }
 
-    fun selectTrack(index: Int) {
+    override fun selectTrack(index: Int) {
         if (smartDJEnabled) rebuildSmartQueue(index)
         playIndex(index)
     }
 
-    fun setSmartDJ(enabled: Boolean) {
+    override fun setSmartDJ(enabled: Boolean) {
         smartDJEnabled = enabled
         if (!enabled) {
             queueOrder.clear()
@@ -460,7 +460,7 @@ class PlaybackController private constructor(context: Context) {
         loadUpcoming()
     }
 
-    fun togglePlayback() {
+    override fun togglePlayback() {
         if (currentIndex !in tracks.indices) {
             if (tracks.isNotEmpty()) playIndex(0)
             return
@@ -492,7 +492,7 @@ class PlaybackController private constructor(context: Context) {
         deckBPositionMs = if (isMixing) ((frames - mixTargetAnchorFrames - latency).coerceAtLeast(0L) * 1_000L) / rate else 0L
     }
 
-    fun seekToPosition(targetMs: Long) {
+    override fun seekToPosition(targetMs: Long) {
         if (currentIndex !in tracks.indices) return
         val target = targetMs.coerceIn(0L, tracks[currentIndex].durationMs)
         val requestId = ++seekRequestId
@@ -527,7 +527,7 @@ class PlaybackController private constructor(context: Context) {
         }
     }
 
-    fun setManualCrossfade(value: Float) {
+    override fun setManualCrossfade(value: Float) {
         val hasSecondDeck = tracks.size > 1 && nextTrackIndex() != null
         if (!hasSecondDeck) {
             crossfadeValue = 0f
@@ -546,14 +546,14 @@ class PlaybackController private constructor(context: Context) {
         NativeAudio.nativeSetGain(1 - activeDeck, sin(x * PI / 2.0).toFloat())
     }
 
-    fun nextAction() {
+    override fun nextAction() {
         nextTrackIndex()?.let { next ->
             Log.i("SonicMixTrack", "manual-next -> playIndex($next)")
             playIndex(next, "manual-next")
         }
     }
 
-    fun previousAction() {
+    override fun previousAction() {
         if (currentIndex !in tracks.indices) return
         if (positionMs > 3_000L) seekToPosition(0L) else previousTrackIndex()?.let(::playIndex)
     }
@@ -599,7 +599,7 @@ class PlaybackController private constructor(context: Context) {
 
     fun hasNext(): Boolean = tracks.size > 1 && nextTrackIndex() != null
 
-    fun setAutoMix(enabled: Boolean) {
+    override fun setAutoMix(enabled: Boolean) {
         autoMixEnabled = enabled
         status = if (enabled) "AutoMix 已开启 · 将在曲目剩余 " + transitionSeconds + " 秒时自动衔接"
                  else "AutoMix 已关闭"
@@ -631,15 +631,15 @@ class PlaybackController private constructor(context: Context) {
         )
     }
 
-    fun setStatusText(text: String) { status = text }
+    override fun setStatusText(text: String) { status = text }
 
-    fun hasTracks(): Boolean = tracks.isNotEmpty()
+    override fun hasTracks(): Boolean = tracks.isNotEmpty()
 
-    fun setTransitionSeconds(seconds: Int) {
+    override fun setTransitionSeconds(seconds: Int) {
         transitionSeconds = seconds.coerceIn(2, 16).let { value -> (value / 2) * 2 }
     }
 
-    fun onNotificationPermissionGranted() {
+    override fun onNotificationPermissionGranted() {
         mediaSessionManager.refreshNotification()
     }
 
