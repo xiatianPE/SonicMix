@@ -179,8 +179,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             } else {
                 lastClock = 0L
             }
-            if (diagnosticNow - lastMediaSyncAt >= 1_000L) {
-                lastMediaSyncAt = diagnosticNow
+            if (now - lastMediaSyncAt >= 1_000L) {
+                lastMediaSyncAt = now
                 syncMedia()
             }
             publishPlayerState()
