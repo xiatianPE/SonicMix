@@ -7,7 +7,6 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.util.Locale
 
 data class LyricLine(val timeMs: Long, val text: String)
 
@@ -63,15 +62,17 @@ object LyricsRepository {
         val searchQuery = encode("${track.title} ${track.artist}")
         val search = requestArray("https://lrclib.net/api/search?q=$searchQuery")
         val best = (0 until search.length()).mapNotNull { search.optJSONObject(it) }
-            .maxByOrNull { candidate ->
+            .mapNotNull { candidate ->
                 var score = 0
                 if (candidate.optString("trackName").equals(track.title, true)) score += 4
                 if (candidate.optString("artistName").equals(track.artist, true)) score += 4
-                if (candidate.optString("albumName").equals(track.album, true)) score += 1
+                if (track.album.isNotBlank() && candidate.optString("albumName").equals(track.album, true)) score += 1
                 val seconds = candidate.optDouble("duration", -1.0)
                 if (seconds >= 0 && kotlin.math.abs(seconds - track.durationMs / 1000.0) <= 3.0) score += 2
-                score
+                if (score >= 4) candidate to score else null
             }
+            .maxByOrNull { it.second }
+            ?.first
         return best?.let { extractLyrics(it, "LRCLIB 搜索") }
             ?: LyricsResult(emptyList(), false, "未找到匹配歌词")
     }
