@@ -23,14 +23,14 @@ import kotlinx.coroutines.flow.StateFlow
  * Activity 销毁/旋转时解绑，不会释放 Service 持有的播放引擎。
  */
 class MainActivity : ComponentActivity() {
-    private var controller: PlaybackController? = null
+    private var controller: PlaybackActions? = null
     private var playerState: StateFlow<PlayerState>? = null
     private var bound = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val localBinder = service as? PlaybackService.LocalBinder ?: return
-            controller = localBinder.getController()
+            controller = localBinder.getActions()
             playerState = localBinder.getPlayerState()
             bound = true
             renderPlayer()
