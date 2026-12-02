@@ -75,7 +75,8 @@ object MusicScanner {
                 }
             }
         }
-        return byFingerprint.values.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+        // MediaStore already returns rows ordered by title; LinkedHashMap preserves that order.
+        return byFingerprint.values.toList()
     }
 
     private fun betterQuality(candidate: Track, existing: Track): Boolean {
