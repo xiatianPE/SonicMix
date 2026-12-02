@@ -1,9 +1,21 @@
 package com.sonicmix
+
 import androidx.lifecycle.ViewModel
 import com.sonicmix.library.Track
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+/** Service 对 Activity 暴露的唯一播放快照。 */
+data class PlayerState(
+    val currentTrack: Track? = null,
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val queue: List<Track> = emptyList(),
+    val index: Int = -1
+)
+
 class PlaybackViewModel : ViewModel() {
     private val _currentTrack = MutableStateFlow<Track?>(null)
     val currentTrack: StateFlow<Track?> = _currentTrack.asStateFlow()
@@ -16,6 +28,7 @@ class PlaybackViewModel : ViewModel() {
     private val _progressOriginMs = MutableStateFlow(0L)
     val progressOriginMs: StateFlow<Long> = _progressOriginMs.asStateFlow()
     private var progressOrigin = 0L
+
     fun onTrackChanged(track: Track, index: Int, progressOriginMs: Long = 0L) {
         _currentTrack.value = track
         _currentIndex.value = index
@@ -24,6 +37,7 @@ class PlaybackViewModel : ViewModel() {
         _progressOriginMs.value = progressOrigin
         _progressMs.value = 0L
     }
+
     fun updateProgress(actualPositionMs: Long) {
         _progressMs.value = (actualPositionMs - progressOrigin).coerceAtLeast(0L).coerceAtMost(_durationMs.value)
     }
