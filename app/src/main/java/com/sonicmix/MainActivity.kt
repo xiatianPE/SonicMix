@@ -16,6 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Activity 只绑定 PlaybackService，显示状态并发送播放命令。
@@ -23,12 +24,14 @@ import androidx.core.content.ContextCompat
  */
 class MainActivity : ComponentActivity() {
     private var controller: PlaybackController? = null
+    private var playerState: StateFlow<PlayerState>? = null
     private var bound = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val localBinder = service as? PlaybackService.LocalBinder ?: return
             controller = localBinder.getController()
+            playerState = localBinder.getPlayerState()
             bound = true
             renderPlayer()
             requestPermissionsIfNeeded()
@@ -36,6 +39,7 @@ class MainActivity : ComponentActivity() {
 
         override fun onServiceDisconnected(name: ComponentName?) {
             controller = null
+            playerState = null
             bound = false
         }
     }
@@ -53,8 +57,9 @@ class MainActivity : ComponentActivity() {
 
     private fun renderPlayer() {
         val c = controller ?: return
+        val serviceState = playerState ?: return
         setContent {
-            val state by c.playerState.collectAsState()
+            val state by serviceState.collectAsState()
             val currentProgressOriginMs by c.playbackViewModel.progressOriginMs.collectAsState()
             com.sonicmix.ui.SonicMixPlayerUi(
                 tracks = c.tracks.toList(),
