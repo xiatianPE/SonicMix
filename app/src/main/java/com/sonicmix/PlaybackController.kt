@@ -283,6 +283,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     private fun scheduleBpmAnalysis(items: List<Track>) {
+        bpmGeneration++
+        pendingBpmTracks.clear()
         items.forEach { track ->
             val cacheKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
             if (bpmPrefs.contains(cacheKey)) {
@@ -290,22 +292,58 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 if (cached > 0) bpmById[track.id] = cached
             } else {
                 bpmAnalyzing[track.id] = true
-                activityScope.launch {
-                    val bpm = bpmSemaphore.withPermit {
+                pendingBpmTracks.addLast(track)
+            }
+        }
+        refreshBpmSnapshots()
+        pumpBpmWorkers()
+    }
+
+    /** Starts at most two BPM decoders; queued tracks do not each create a waiting coroutine. */
+    private fun pumpBpmWorkers() {
+        while (bpmWorkers < 2 && pendingBpmTracks.isNotEmpty()) {
+            val track = pendingBpmTracks.removeFirst()
+            val generation = bpmGeneration
+            bpmWorkers++
+            activityScope.launch {
+                try {
+                    val bpm = try {
                         withContext(Dispatchers.IO) {
                             com.sonicmix.library.BpmAnalyzer.analyze(ctx, track.uri)
                         }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.w("SonicMixBpm", "BPM analysis failed for ${track.title}", error)
+                        null
                     }
-                    bpmPrefs.edit().putInt(cacheKey, bpm ?: -1).apply()
-                    bpmAnalyzing[track.id] = false
-                    if (bpm != null) bpmById[track.id] = bpm
-                    if (smartDJEnabled && currentIndex in tracks.indices && !isMixing) {
-                        rebuildSmartQueue(currentIndex)
-                        if (isPlaying) loadUpcoming()
+                    if (generation == bpmGeneration) {
+                        val cacheKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
+                        bpmPrefs.edit().putInt(cacheKey, bpm ?: -1).apply()
+                        bpmAnalyzing[track.id] = false
+                        if (bpm != null) bpmById[track.id] = bpm
+                        refreshBpmSnapshots()
+                        if (smartDJEnabled && currentIndex in tracks.indices && !isMixing) {
+                            rebuildSmartQueue(currentIndex)
+                            if (isPlaying) loadUpcoming()
+                        }
                     }
+                } finally {
+                    bpmWorkers = (bpmWorkers - 1).coerceAtLeast(0)
+                    pumpBpmWorkers()
                 }
             }
         }
+    }
+
+    private fun refreshQueueSnapshots() {
+        queueSnapshot = queueOrder.toList()
+        queueTracksSnapshot = queueSnapshot.mapNotNull { tracksSnapshot.getOrNull(it) }
+    }
+
+    private fun refreshBpmSnapshots() {
+        bpmByIdSnapshot = bpmById.toMap()
+        bpmAnalyzingSnapshot = bpmAnalyzing.toMap()
     }
 
     override fun selectTrack(index: Int) {
