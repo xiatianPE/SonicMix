@@ -257,6 +257,10 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     auto* out = static_cast<float*>(audioData);
     if (numFrames <= 0) return oboe::DataCallbackResult::Continue;
     outputFrames_.fetch_add(static_cast<int64_t>(numFrames), std::memory_order_relaxed);
+    // Seek / track-change clears must be serviced even while paused, otherwise the
+    // producer's write() is refused until playback resumes.
+    decks_[0].serviceClear();
+    decks_[1].serviceClear();
     if (paused_.load(std::memory_order_relaxed)) {
         std::fill(out, out + numFrames * 2, 0.0f);
         return oboe::DataCallbackResult::Continue;
