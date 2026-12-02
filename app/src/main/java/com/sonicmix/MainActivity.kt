@@ -264,6 +264,7 @@ class MainActivity : ComponentActivity() {
             val stateCurrentIndex by playbackViewModel.currentIndex.collectAsState()
             val currentDurationMs by playbackViewModel.durationMs.collectAsState()
             val currentProgressMs by playbackViewModel.progressMs.collectAsState()
+            val currentProgressOriginMs by playbackViewModel.progressOriginMs.collectAsState()
             com.sonicmix.ui.SonicMixPlayerUi(
                 tracks = tracks.toList(),
                 currentIndex = stateCurrentIndex,
@@ -286,7 +287,7 @@ class MainActivity : ComponentActivity() {
                 onToggleSmartDJ = ::setSmartDJ,
                 onSelect = ::selectTrack,
                 onPrevious = ::previousAction,
-                onSeek = ::seekToPosition,
+                onSeek = { targetMs -> seekToPosition(targetMs + currentProgressOriginMs) },
                 onCrossfadeChange = ::setManualCrossfade,
                 onTransitionSecondsChange = { transitionSeconds = it.coerceIn(2, 16).let { value -> (value / 2) * 2 } },
                 onNext = { nextTrackIndex()?.let { next ->
@@ -494,7 +495,6 @@ class MainActivity : ComponentActivity() {
             NativeAudio.nativeSetPaused(false)
             status = "正在播放 · 下一首已加入自动队列"
             loadUpcoming()
-            loadPalette(track)
         }
     }
 
