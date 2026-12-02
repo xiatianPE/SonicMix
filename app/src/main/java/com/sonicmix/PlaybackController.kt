@@ -452,6 +452,7 @@ class PlaybackController private constructor(context: Context) {
         Log.i("SonicMixTrack", "onTrackChanged reached source=$source index=$index id=${track.id} durationMs=${track.durationMs} progressReset=true")
         loadArtwork(track)
         syncMedia(forceState = true)
+        publishPlayerState()
     }
 
     private fun createPlaybackNotificationChannel() {
@@ -845,7 +846,6 @@ class PlaybackController private constructor(context: Context) {
         abandonAudioFocus()
         mediaSession?.let { it.isActive = false; it.release() }
         mediaSession = null
-        PlaybackService.latestNotification = null
         NotificationManagerCompat.from(ctx).cancel(playbackNotificationId)
         activityScope.cancel()
         deckA.release()
