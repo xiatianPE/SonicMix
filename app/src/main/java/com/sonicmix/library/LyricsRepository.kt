@@ -1,0 +1,107 @@
+package com.sonicmix.library
+
+import android.content.Context
+import android.net.Uri
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.Locale
+
+data class LyricLine(val timeMs: Long, val text: String)
+
+data class LyricsResult(
+    val lines: List<LyricLine>,
+    val synced: Boolean,
+    val source: String
+) {
+    val isEmpty: Boolean get() = lines.isEmpty()
+}
+
+/**
+ * Loads sidecar LRC files first, then queries LRCLIB.
+ * Network work is intended to run on Dispatchers.IO.
+ */
+object LyricsRepository {
+    fun load(context: Context, track: Track): LyricsResult {
+        loadLocalLrc(track)?.let { return it }
+        return runCatching { loadFromLrclib(track) }
+            .getOrNull()
+            ?: LyricsResult(emptyList(), false, "未找到歌词")
+    }
+
+    private fun loadLocalLrc(track: Track): LyricsResult? {
+        val path = track.filePath
+        if (path.startsWith("content://") || path.startsWith("file://")) return null
+        val audio = File(path)
+        val candidates = listOf(
+            File(audio.parentFile, audio.nameWithoutExtension + ".lrc"),
+            File(audio.parentFile, audio.nameWithoutExtension + ".LRC")
+        )
+        val file = candidates.firstOrNull { it.isFile && it.canRead() } ?: return null
+        val lines = parseLrc(file.readText(Charsets.UTF_8))
+        return lines.takeIf { it.isNotEmpty() }?.let { LyricsResult(it, true, "本地 LRC") }
+    }
+
+    private fun loadFromLrclib(track: Track): LyricsResult {
+        val query = listOf(
+            "track_name" to track.title,
+            "artist_name" to track.artist,
+            "album_name" to track.album,
+            "duration" to (track.durationMs / 1000L).toString()
+        ).filter { it.second.isNotBlank() }
+            .joinToString("&") { (key, value) -> "$key=${encode(value)}" }
+        val connection = (URL("https://lrclib.net/api/get?$query").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8_000
+            readTimeout = 8_000
+            setRequestProperty("User-Agent", "SonicMix/0.2 (Android music player)")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            if (connection.responseCode !in 200..299) return LyricsResult(emptyList(), false, "LRCLIB")
+            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val json = JSONObject(body)
+            val synced = json.optString("syncedLyrics").trim()
+            if (synced.isNotEmpty()) {
+                val parsed = parseLrc(synced)
+                if (parsed.isNotEmpty()) return LyricsResult(parsed, true, "LRCLIB")
+            }
+            val plain = json.optString("plainLyrics").trim()
+            if (plain.isNotEmpty()) {
+                return LyricsResult(
+                    plain.lines().filter { it.isNotBlank() }.map { LyricLine(-1L, it.trim()) },
+                    false,
+                    "LRCLIB · 纯文本"
+                )
+            }
+            return LyricsResult(emptyList(), false, "LRCLIB")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun parseLrc(raw: String): List<LyricLine> {
+        val timeTag = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]")
+        return raw.lineSequence().flatMap { line ->
+            val matches = timeTag.findAll(line).toList()
+            val text = line.replace(timeTag, "").trim()
+            if (matches.isEmpty() || text.isEmpty()) emptySequence()
+            else matches.asSequence().map { match ->
+                val minutes = match.groupValues[1].toLongOrNull() ?: 0L
+                val seconds = match.groupValues[2].toLongOrNull() ?: 0L
+                val fractionRaw = match.groupValues[3]
+                val fraction = when (fractionRaw.length) {
+                    1 -> (fractionRaw.toLongOrNull() ?: 0L) * 100L
+                    2 -> (fractionRaw.toLongOrNull() ?: 0L) * 10L
+                    else -> fractionRaw.toLongOrNull() ?: 0L
+                }
+                LyricLine((minutes * 60L + seconds) * 1_000L + fraction, text)
+            }
+        }.sortedBy { it.timeMs }.toList()
+    }
+
+    private fun encode(value: String): String =
+        URLEncoder.encode(value.trim(), Charsets.UTF_8.name())
+}
