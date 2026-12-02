@@ -498,6 +498,7 @@ class PlaybackController private constructor(context: Context) {
         val builder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, track.title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, track.artist)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, track.album)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, track.durationMs)
         currentArtwork(track)?.let {
             builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it)
