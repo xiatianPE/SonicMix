@@ -13,6 +13,7 @@ object MusicScanner {
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.MIME_TYPE,
@@ -30,6 +31,7 @@ object MusicScanner {
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
             val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
             val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             fun longColumn(name: String): Int = cursor.getColumnIndex(name)
@@ -43,6 +45,7 @@ object MusicScanner {
                 val albumId = cursor.getLong(albumIdCol)
                 val title = cursor.getString(titleCol)?.trim()?.ifEmpty { "Unknown" } ?: "Unknown"
                 val artist = cursor.getString(artistCol)?.trim()?.ifEmpty { "Unknown artist" } ?: "Unknown artist"
+                val album = cursor.getString(albumCol)?.trim().orEmpty()
                 val uri = ContentUris.withAppendedId(collection, id)
                 val path = if (pathCol >= 0) cursor.getString(pathCol)?.takeIf { it.isNotBlank() } ?: uri.toString() else uri.toString()
                 val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
@@ -62,7 +65,8 @@ object MusicScanner {
                     filePath = path,
                     fileSizeBytes = size,
                     bitrate = bitrate,
-                    modifiedTimeSec = modified
+                    modifiedTimeSec = modified,
+                    album = album
                 )
                 val fingerprint = "${title.trim().lowercase(Locale.ROOT)}_${artist.trim().lowercase(Locale.ROOT)}_${duration / 2000L}"
                 val existing = byFingerprint[fingerprint]
