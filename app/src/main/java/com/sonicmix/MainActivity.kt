@@ -75,6 +75,7 @@ import kotlin.math.max
 import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
+    private lateinit var playbackViewModel: PlaybackViewModel
     private val tracks = mutableStateListOf<Track>()
     private val queueOrder = mutableStateListOf<Int>()
     private val bpmById = mutableStateMapOf<Long, Int>()
@@ -244,7 +245,7 @@ class MainActivity : ComponentActivity() {
         deckB = MediaCodecDeck(this, 1) { error ->
             if (error != null) runOnUiThread { status = "解码错误：$error" }
         }
-        val playbackViewModel = ViewModelProvider(this)[PlaybackViewModel::class.java]
+        playbackViewModel = ViewModelProvider(this)[PlaybackViewModel::class.java]
         setContent {
             val currentSong by playbackViewModel.currentSong.collectAsState()
             com.sonicmix.ui.SonicMixPlayerUi(
