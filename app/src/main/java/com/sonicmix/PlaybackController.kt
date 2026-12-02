@@ -80,7 +80,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var noisyReceiverRegistered = false
     private lateinit var audioFocusManager: AudioFocusManager
     private var lastUnderrunPoll = 0L
-    private var lastAudioDiagPoll = 0L
     private var lastMediaSyncAt = 0L
     private val lastUnderrunFrames = LongArray(2)
     private val noisyReceiver = object : android.content.BroadcastReceiver() {
@@ -138,14 +137,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
-            val diagnosticNow = SystemClock.elapsedRealtime()
-            if (BuildConfig.DEBUG && isPlaying && diagnosticNow - lastAudioDiagPoll >= 5_000L) {
-                lastAudioDiagPoll = diagnosticNow
-                for (deckIndex in 0..1) {
-                    val stats = NativeAudio.nativeGetDeckStats(deckIndex)
-                    Log.d("SonicMixOboe", "deck=$deckIndex readableFrames=${stats.getOrElse(2) { -1L }} underrunFrames=${NativeAudio.nativeGetUnderrunFrames(deckIndex)} gain=${NativeAudio.nativeGetGain(deckIndex)}")
-                }
-            }
             if (isPlaying && currentIndex in tracks.indices) {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastUnderrunPoll >= 5_000L) {
