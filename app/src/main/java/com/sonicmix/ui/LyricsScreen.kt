@@ -309,10 +309,27 @@ private fun LyricsTransportControls(
     onSeek: (Long) -> Unit,
     onTogglePlayback: () -> Unit
 ) {
-    var seeking by remember { mutableStateOf(false) }
-    var seekProgress by remember { mutableFloatStateOf(0f) }
+    var seeking by remember(title, artist, durationMs) { mutableStateOf(false) }
+    var seekProgress by remember(title, artist, durationMs) { mutableFloatStateOf(0f) }
+    var pendingSeekMs by remember(title, artist, durationMs) { mutableStateOf<Long?>(null) }
     val position = positionMs()
-    val progress = if (durationMs > 0L) (position.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val displayedPosition = pendingSeekMs ?: position
+    val progress = if (durationMs > 0L) (displayedPosition.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+
+    // 松手后继续显示目标位置，直到播放位置真正追上，避免旧 position 短暂覆盖滑块。
+    LaunchedEffect(pendingSeekMs, position) {
+        val target = pendingSeekMs ?: return@LaunchedEffect
+        if (kotlin.math.abs(position - target) <= 1_500L) {
+            pendingSeekMs = null
+        }
+    }
+    LaunchedEffect(pendingSeekMs) {
+        if (pendingSeekMs != null) {
+            kotlinx.coroutines.delay(3_000L)
+            pendingSeekMs = null
+        }
+    }
+
     Box(
         Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)
             .glass(RoundedCornerShape(26.dp), elevation = 16.dp)
@@ -320,9 +337,15 @@ private fun LyricsTransportControls(
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Slider(
                 value = if (seeking) seekProgress else progress,
-                onValueChange = { seekProgress = it; seeking = true },
+                onValueChange = {
+                    pendingSeekMs = null
+                    seekProgress = it
+                    seeking = true
+                },
                 onValueChangeFinished = {
-                    onSeek((seekProgress * durationMs).toLong())
+                    val target = (seekProgress * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+                    pendingSeekMs = target
+                    onSeek(target)
                     seeking = false
                 },
                 enabled = durationMs > 0L,
@@ -334,7 +357,7 @@ private fun LyricsTransportControls(
                 )
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(lyricTime(if (seeking) (seekProgress * durationMs).toLong() else position),
+                Text(lyricTime(if (seeking) (seekProgress * durationMs).toLong() else displayedPosition),
                     color = Muted, fontSize = 10.sp)
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onTogglePlayback, modifier = Modifier.size(42.dp)) {
