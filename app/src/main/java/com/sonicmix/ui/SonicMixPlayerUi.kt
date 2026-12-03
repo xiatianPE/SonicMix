@@ -354,6 +354,7 @@ fun SonicMixPlayerUi(
                         label = "mini-capsule-press",
                     )
                     val haptics = LocalHapticFeedback.current
+                    val capsuleOffsetX = remember { Animatable(0f) }
 
                     Box(
                         modifier = Modifier
@@ -379,6 +380,7 @@ fun SonicMixPlayerUi(
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
                                         dragDistance += dragAmount
+                                        capsuleOffsetX.snapTo(dragDistance * 0.72f)
                                         val reached = kotlin.math.abs(dragDistance) >= threshold
                                         if (reached && !thresholdReached) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -391,11 +393,21 @@ fun SonicMixPlayerUi(
                                         thresholdReached = false
                                         if (distance <= -threshold) {
                                             uiScope.launch {
+                                                capsuleOffsetX.animateTo(-size.width * 0.35f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
                                                 onNext()
+                                                capsuleOffsetX.snapTo(size.width * 0.25f)
+                                                capsuleOffsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
                                             }
                                         } else if (distance >= threshold) {
                                             uiScope.launch {
+                                                capsuleOffsetX.animateTo(size.width * 0.35f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
                                                 onPrevious()
+                                                capsuleOffsetX.snapTo(-size.width * 0.25f)
+                                                capsuleOffsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+                                            }
+                                        } else {
+                                            uiScope.launch {
+                                                capsuleOffsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
                                             }
                                         }
                                     },
@@ -425,13 +437,16 @@ fun SonicMixPlayerUi(
                                 targetState = current,
                                 contentKey = { it?.id },
                                 transitionSpec = {
-                                    (fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 4 }) togetherWith
-                                        (fadeOut(tween(160)) + slideOutVertically(tween(200)) { -it / 5 })
+                                    (fadeIn(tween(240)) + slideInHorizontally(tween(300)) { it / 3 }) togetherWith
+                                        (fadeOut(tween(170)) + slideOutHorizontally(tween(220)) { -it / 3 })
                                 },
                                 label = "mini-track-content",
                             ) { track ->
                                 Row(
-                                    Modifier.fillMaxWidth(),
+                                    Modifier.fillMaxWidth().graphicsLayer {
+                                        translationX = capsuleOffsetX.value
+                                        alpha = (1f - kotlin.math.abs(capsuleOffsetX.value) / 360f).coerceIn(0.55f, 1f)
+                                    },
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                                 ) {
@@ -729,12 +744,13 @@ fun SonicMixPlayerUi(
                             }
                         }
                         bpmById[current!!.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
+                        val playerHaptics = LocalHapticFeedback.current
                         val previewLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
                         Column(
                             Modifier.fillMaxWidth().padding(top = 10.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    LocalHapticFeedback.current.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    playerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     showLyrics = true
                                 }
                                 .padding(vertical = 8.dp, horizontal = 4.dp),
