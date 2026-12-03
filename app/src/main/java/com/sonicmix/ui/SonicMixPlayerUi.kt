@@ -62,6 +62,7 @@ import com.sonicmix.library.LyricsResult
 import com.sonicmix.library.activeIndexAt
 import com.sonicmix.library.PlaylistStore
 import com.sonicmix.library.UserPlaylist
+import com.sonicmix.playback.DecoderCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -152,6 +153,12 @@ fun SonicMixPlayerUi(
     }
     var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
     var showTranslation by remember { mutableStateOf(preferences.getBoolean("lyrics_translation", true)) }
+    val audioPreferences = remember(context) {
+        context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
+    }
+    var decoderMode by remember(context) { mutableStateOf(DecoderCatalog.readMode(context)) }
+    val availableAudioDecoders = remember { DecoderCatalog.listAudioDecoders() }
+    var showDecoderList by rememberSaveable { mutableStateOf(false) }
     var transitionSecondsUi by remember(transitionSeconds) { mutableFloatStateOf(transitionSeconds.toFloat()) }
     val current = currentSong
     val queuePosition = displayOrder.indexOf(currentIndex)
@@ -819,6 +826,67 @@ fun SonicMixPlayerUi(
                                 Text("0 dB", color = Muted, fontSize = 10.sp)
                                 Text("默认 +3 dB", color = Muted, fontSize = 10.sp)
                                 Text("+6 dB", color = Muted, fontSize = 10.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Text("解码器选择", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("切换后对下一首新启动的解码任务生效；当前正在播放的歌曲不会被中断。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                            Spacer(Modifier.height(10.dp))
+                            DecoderCatalog.Mode.values().forEach { mode ->
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            decoderMode = mode
+                                            audioPreferences.edit().putString(DecoderCatalog.PREF_KEY, mode.name).apply()
+                                        }
+                                        .padding(vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = decoderMode == mode,
+                                        onClick = {
+                                            decoderMode = mode
+                                            audioPreferences.edit().putString(DecoderCatalog.PREF_KEY, mode.name).apply()
+                                        }
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(mode.title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                        Text(mode.description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+                                    }
+                                }
+                            }
+                            Divider(color = Muted.copy(alpha = .18f), modifier = Modifier.padding(vertical = 8.dp))
+                            Row(
+                                Modifier.fillMaxWidth().clickable { showDecoderList = !showDecoderList },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("本机支持的音频解码器", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                    Text("检测到 \${availableAudioDecoders.size} 个解码器", color = Muted, fontSize = 10.sp)
+                                }
+                                Text(if (showDecoderList) "收起" else "查看", color = DeckB, fontSize = 12.sp)
+                            }
+                            if (showDecoderList) {
+                                Spacer(Modifier.height(8.dp))
+                                if (availableAudioDecoders.isEmpty()) {
+                                    Text("未能读取系统解码器列表", color = Muted, fontSize = 11.sp)
+                                } else {
+                                    availableAudioDecoders.forEach { decoder ->
+                                        Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
+                                            Text(decoder.name, color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                            val kind = when {
+                                                decoder.hardwareAccelerated -> "硬件加速"
+                                                decoder.softwareOnly -> "软件解码"
+                                                else -> "类型未标记"
+                                            }
+                                            Text(
+                                                "\$kind · \${if (decoder.vendor) "厂商" else "Android/第三方"} · \${decoder.mimeTypes.joinToString()}",
+                                                color = Muted, fontSize = 9.sp, lineHeight = 13.sp
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         Spacer(Modifier.height(24.dp))
