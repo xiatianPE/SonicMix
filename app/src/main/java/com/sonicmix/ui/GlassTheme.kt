@@ -392,3 +392,45 @@ internal fun GlassIconButton(
         )
     }
 }
+
+
+/**
+ * 液态玻璃：高通透、带专辑色的凸面玻璃，用于底部悬浮播放胶囊。
+ * 与明/暗主题无关（颜色统一取自专辑色），材质自上而下叠出：
+ *  1. 专辑色横向渐变（低不透明度，下方内容仍然能透出来）；
+ *  2. 纵向“凸面”光泽：顶部提亮、底部压暗；
+ *  3. 顶部一条镜面高光；
+ *  4. 斜向高光描边 + 柔和彩色投影。
+ */
+internal fun Modifier.liquidGlass(
+    shape: Shape,
+    tintA: Color,
+    tintB: Color,
+    elevation: Dp = 18.dp,
+): Modifier = this
+    .shadow(elevation, shape, clip = false, ambientColor = tintA.copy(alpha = .55f), spotColor = tintA.copy(alpha = .55f))
+    .clip(shape)
+    .background(Brush.horizontalGradient(listOf(tintA.copy(alpha = .58f), tintB.copy(alpha = .50f))), shape)
+    .background(
+        Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = .30f), Color.White.copy(alpha = .04f), Color.Black.copy(alpha = .16f)),
+        ),
+        shape,
+    )
+    .drawBehind {
+        val h = size.height
+        val inset = h * .30f
+        drawRoundRect(
+            brush = Brush.horizontalGradient(
+                listOf(Color.Transparent, Color.White.copy(alpha = .55f), Color.White.copy(alpha = .20f), Color.Transparent),
+            ),
+            topLeft = Offset(inset, 2.5.dp.toPx()),
+            size = androidx.compose.ui.geometry.Size(size.width - inset * 2, 2.dp.toPx()),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.dp.toPx()),
+        )
+    }
+    .border(
+        1.dp,
+        Brush.linearGradient(listOf(Color.White.copy(alpha = .75f), Color.White.copy(alpha = .08f), Color.White.copy(alpha = .38f))),
+        shape,
+    )

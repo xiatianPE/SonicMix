@@ -210,19 +210,24 @@ fun SonicMixPlayerUi(
                 animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
             )
         ) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    // 底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
+                    contentPadding = PaddingValues(
+                        start = 12.dp, end = 12.dp,
+                        bottom = navBottom + if (current != null) 92.dp else 12.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     item(key = "library-title") {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("SonicMix", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TextMain, letterSpacing = (-0.5).sp)
+                                Text("SonicMix", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextMain, letterSpacing = (-0.5).sp)
                                 Text("YOUR MUSIC, YOUR FLOW", fontSize = 9.sp, letterSpacing = 2.sp, color = Muted)
                             }
                             IconButton(onClick = { showPlaylists = true; selectedPlaylistId = null }) {
@@ -237,27 +242,27 @@ fun SonicMixPlayerUi(
                         }
                     }
                     item(key = "smart-dj") {
-                        Column(Modifier.fillMaxWidth().clip(PanelShape).background(ChipFill)) {
+                        Column(Modifier.fillMaxWidth().padding(bottom = 4.dp).clip(RoundedCornerShape(18.dp)).background(ChipFill)) {
                             Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(Modifier.size(38.dp).clip(CircleShape).background(DeckA.copy(alpha = .18f)), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.AutoAwesome, null, tint = DeckA)
+                                Box(Modifier.size(30.dp).clip(CircleShape).background(DeckA.copy(alpha = .18f)), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.AutoAwesome, null, tint = DeckA, modifier = Modifier.size(18.dp))
                                 }
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text("智能 DJ", fontWeight = FontWeight.SemiBold, color = TextMain, fontSize = 14.sp)
-                                    Text("根据 BPM 自动排列下一首", fontSize = 11.sp, color = Muted)
+                                    Text("智能 DJ", fontWeight = FontWeight.SemiBold, color = TextMain, fontSize = 13.sp)
+                                    Text("根据 BPM 自动排列下一首", fontSize = 10.sp, color = Muted)
                                 }
                                 Switch(checked = smartDjEnabled, onCheckedChange = onToggleSmartDJ)
                             }
                         }
                     }
                     item(key = "library-count") {
-                        Text("曲库 · ${filtered.size} 首", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                        Text("曲库 · ${filtered.size} 首", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                     }
                     stickyHeader(key = "library-search") {
-                        Box(Modifier.fillMaxWidth().background(Color.Transparent).padding(vertical = 4.dp)) {
+                        Box(Modifier.fillMaxWidth().background(Color.Transparent).padding(vertical = 2.dp)) {
                             OutlinedTextField(
                                 value = query, onValueChange = { query = it },
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
@@ -284,57 +289,67 @@ fun SonicMixPlayerUi(
                         val isCurrentTrack = track.id == current?.id
                         Row(
                             Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (isCurrentTrack) DeckA.copy(alpha = .14f) else Color.Transparent)
                                 .clickable { if (realIndex >= 0) onSelect(realIndex) }
-                                .padding(10.dp),
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Cover(track, 54.dp)
-                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Cover(track, 40.dp, corner = 10.dp)
+                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                 Text(track.title, color = if (track.id == current?.id) DeckA else TextMain,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                                Text(track.artist, color = Muted, fontSize = 12.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                Text(track.artist, color = Muted, fontSize = 11.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             val bpm = bpmById[track.id]
                             Text(bpm?.let { "$it BPM" } ?: if (bpmAnalyzing[track.id] == true) "分析中" else time(track.durationMs),
-                                color = Muted, fontSize = 11.sp)
+                                color = Muted, fontSize = 10.sp)
                         }
                     }
                 }
                 if (current != null) {
-                    SurfacePanel(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        shape = RoundedCornerShape(28.dp),
-                        contentPadding = 12.dp,
-                        elevation = 16.dp,
-                        onClick = { showNowPlaying = true },
+                    // 液态玻璃胶囊：半透明、取专辑色，列表会从它下面透出来；深/浅色主题下外观一致
+                    val capsuleShape = RoundedCornerShape(50)
+                    val capA = androidx.compose.ui.graphics.lerp(animatedPrimary.value, Color.Black, .30f)
+                    val capB = androidx.compose.ui.graphics.lerp(animatedSecondary.value, Color.Black, .30f)
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = navBottom + 8.dp)
+                            .padding(horizontal = 14.dp)
+                            .fillMaxWidth()
+                            .liquidGlass(capsuleShape, capA, capB)
+                            .clickable { showNowPlaying = true }
                     ) {
-                        Column {
-                            LinearProgressIndicator(
-                                progress = { if (currentDurationMs > 0) (positionMs().toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f },
-                                modifier = Modifier.fillMaxWidth().height(3.dp),
-                                color = if (activeDeck == 0) DeckA else DeckB,
-                                trackColor = Hairline,
-                                gapSize = 0.dp,
-                                drawStopIndicator = {},
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
-                                Cover(current, 46.dp)
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text(current.title, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                                    Text(current!!.artist, color = Muted, fontSize = 12.sp)
-                                }
-                                IconButton(onClick = onTogglePlayback) {
-                                    AnimatedContent(isPlaying, label = "mini-play-pause") { playing ->
-                                        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (playing) "暂停" else "播放", tint = DeckA)
-                                    }
-                                }
-                                IconButton(onClick = onNext) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain) }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 8.dp),
+                        ) {
+                            Cover(current, 46.dp, corner = 23.dp)
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text(current.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text(current.artist, color = Color.White.copy(alpha = .72f), fontSize = 11.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                            IconButton(onClick = onTogglePlayback) {
+                                AnimatedContent(isPlaying, label = "mini-play-pause") { playing ->
+                                    Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (playing) "暂停" else "播放", tint = Color.White,
+                                        modifier = Modifier.size(28.dp))
+                                }
+                            }
+                            IconButton(onClick = onNext) { Icon(Icons.Rounded.SkipNext, "下一首", tint = Color.White) }
                         }
+                        LinearProgressIndicator(
+                            progress = { if (currentDurationMs > 0) (positionMs().toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f },
+                            modifier = Modifier.fillMaxWidth().padding(start = 26.dp, end = 26.dp, top = 5.dp, bottom = 9.dp).height(3.dp).clip(CircleShape),
+                            color = Color.White.copy(alpha = .95f),
+                            trackColor = Color.White.copy(alpha = .22f),
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                        )
                     }
                 }
             }
