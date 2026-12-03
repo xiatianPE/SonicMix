@@ -694,6 +694,7 @@ fun SonicMixPlayerUi(
 }
 
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NowPlayingSeekBar(
     positionMs: () -> Long,
