@@ -58,6 +58,7 @@ public:
     bool start();
     void stop();
     bool restart();
+    bool setOutputDeviceId(int32_t deviceId);
     bool push(int deck, const float* pcm, uint32_t frames);
     void setGain(int deck, float gain);
     void setMasterGain(float gain) noexcept {
@@ -94,6 +95,7 @@ private:
     std::atomic<bool> paused_{false};
     std::atomic<bool> engineEnabled_{false};
     std::atomic<int64_t> outputFrames_{0};
+    std::atomic<int32_t> outputDeviceId_{-1};
 
     // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
     std::array<float, (kLookaheadFrames + 1) * 2> limiterDelay_{};

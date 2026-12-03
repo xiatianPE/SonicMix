@@ -88,6 +88,9 @@ bool AudioEngine::openStreamLocked() {
         ->setDataCallback(this)
         ->setErrorCallback(this);
 
+    const int32_t deviceId = outputDeviceId_.load(std::memory_order_acquire);
+    if (deviceId >= 0) builder.setDeviceId(deviceId);
+
     const auto result = builder.openStream(stream_);
     if (result != oboe::Result::OK || !stream_) {
         SM_LOGE("openStream failed: %s", oboe::convertToText(result));
@@ -139,6 +142,30 @@ bool AudioEngine::restart() {
     const bool ok = openStreamLocked();
     if (!ok) engineEnabled_.store(false, std::memory_order_release);
     return ok;
+}
+
+bool AudioEngine::setOutputDeviceId(int32_t deviceId) {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    const int32_t previousDeviceId = outputDeviceId_.load(std::memory_order_acquire);
+    if (previousDeviceId == deviceId) return true;
+
+    outputDeviceId_.store(deviceId, std::memory_order_release);
+    if (!engineEnabled_.load(std::memory_order_acquire)) return true;
+
+    if (stream_) {
+        stream_->requestStop();
+        stream_->close();
+        stream_.reset();
+    }
+    if (openStreamLocked()) return true;
+
+    // Keep playback usable if the selected route disappeared during switching.
+    outputDeviceId_.store(previousDeviceId, std::memory_order_release);
+    if (openStreamLocked()) {
+        SM_LOGW("Requested output device %d unavailable; restored device %d",
+                deviceId, previousDeviceId);
+    }
+    return false;
 }
 
 bool AudioEngine::push(int deck, const float* pcm, uint32_t frames) {

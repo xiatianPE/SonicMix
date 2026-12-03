@@ -15,6 +15,10 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeRestartOutput(JNIEnv*, jobject) {
     return gEngine.restart() ? JNI_TRUE : JNI_FALSE;
 }
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetOutputDeviceId(JNIEnv*, jobject, jint deviceId) {
+    return gEngine.setOutputDeviceId(static_cast<int32_t>(deviceId)) ? JNI_TRUE : JNI_FALSE;
+}
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeSetGain(JNIEnv*, jobject, jint deck, jfloat gain) {
     gEngine.setGain(deck, gain);

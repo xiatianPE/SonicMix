@@ -8,6 +8,7 @@ object NativeAudio {
     external fun nativeStart(): Boolean
     external fun nativeStop()
     external fun nativeRestartOutput(): Boolean
+    external fun nativeSetOutputDeviceId(deviceId: Int): Boolean
     external fun nativeSetGain(deck: Int, gain: Float)
     external fun nativeSetMasterGain(gain: Float)
     external fun nativeSetPaused(paused: Boolean)
