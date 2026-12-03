@@ -24,9 +24,14 @@ internal const val LiquidGlassAgsl = """
         float2 halfSize = resolution * 0.5;
         float distanceToEdge = roundedRectDistance(fragCoord - center, halfSize, cornerRadius);
 
-        float2 gradient = float2(dFdx(distanceToEdge), dFdy(distanceToEdge));
-        float gradientLength = max(length(gradient), 0.0001);
-        float2 normal = gradient / gradientLength;
+        // Finite-difference gradient keeps the edge normal stable across device GPUs.
+        float2 localPoint = fragCoord - center;
+        float dx = roundedRectDistance(localPoint + float2(1.0, 0.0), halfSize, cornerRadius) -
+                   roundedRectDistance(localPoint - float2(1.0, 0.0), halfSize, cornerRadius);
+        float dy = roundedRectDistance(localPoint + float2(0.0, 1.0), halfSize, cornerRadius) -
+                   roundedRectDistance(localPoint - float2(0.0, 1.0), halfSize, cornerRadius);
+        float2 gradient = float2(dx, dy);
+        float2 normal = gradient / max(length(gradient), 0.0001);
 
         float edgeMask = 1.0 - smoothstep(-edgeWidth, 0.0, distanceToEdge);
         float2 samplePoint = clamp(
