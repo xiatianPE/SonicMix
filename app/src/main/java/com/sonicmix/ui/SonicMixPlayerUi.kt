@@ -831,7 +831,7 @@ fun SonicMixPlayerUi(
                         Spacer(Modifier.height(18.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Text("解码器选择", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text("切换后对下一首新启动的解码任务生效；当前正在播放的歌曲不会被中断。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                            Text("切换后对之后新启动的解码任务生效；已开始预解码的下一首不会中途切换。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
                             Spacer(Modifier.height(10.dp))
                             DecoderCatalog.Mode.values().forEach { mode ->
                                 Row(
