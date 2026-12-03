@@ -331,13 +331,6 @@ fun SonicMixPlayerUi(
                         pressScale = 0.92f,
                     )
 
-                    val activeMiniLyric = lyricsResult.lines.getOrNull(lyricIndexState.value)
-                        ?: lyricsResult.lines.firstOrNull()
-                    val miniLyricText = when {
-                        activeMiniLyric == null -> if (lyricsLoading) "正在获取歌词…" else "暂无歌词"
-                        showTranslation -> activeMiniLyric.translatedText.ifBlank { activeMiniLyric.originalText }
-                        else -> activeMiniLyric.originalText
-                    }
                     val capsuleShape = RoundedCornerShape(50)
                     val capsuleInteraction = remember { MutableInteractionSource() }
                     val capsulePressed by capsuleInteraction.collectIsPressedAsState()
@@ -407,6 +400,7 @@ fun SonicMixPlayerUi(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             AnimatedContent(
+                                modifier = Modifier.weight(1f),
                                 targetState = current,
                                 contentKey = { it?.id },
                                 transitionSpec = {
@@ -416,11 +410,20 @@ fun SonicMixPlayerUi(
                                 label = "mini-track-content",
                             ) { track ->
                                 Row(
-                                    Modifier.weight(1f),
+                                    Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                                 ) {
-                                    Cover(track, 42.dp, corner = 10.dp)
+                                    if (track != null) {
+                                        Cover(track, 42.dp, corner = 10.dp)
+                                    } else {
+                                        Box(
+                                            Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(SurfaceHigh),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.MusicNote, null, tint = Muted, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
                                     Column(
                                         Modifier.weight(1f),
                                         verticalArrangement = Arrangement.Center,
