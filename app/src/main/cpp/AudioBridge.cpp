@@ -24,6 +24,10 @@ Java_com_sonicmix_audio_NativeAudio_nativeSetGain(JNIEnv*, jobject, jint deck, j
     gEngine.setGain(deck, gain);
 }
 extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetNormalizationGain(JNIEnv*, jobject, jint deck, jfloat gain) {
+    gEngine.setNormalizationGain(deck, gain);
+}
+extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeSetMasterGain(JNIEnv*, jobject, jfloat gain) {
     gEngine.setMasterGain(gain);
 }
