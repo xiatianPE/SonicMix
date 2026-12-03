@@ -72,7 +72,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
 
-private val LyricTextColor = Color(0xFFF7F4FA)
+private val LyricTextColor: Color @Composable get() = TextMain
 
 /** 当前行在可视区域内的“焦点”位置（0 = 顶，1 = 底）。 */
 private const val FOCUS_ANCHOR = 0.36f
@@ -147,9 +147,9 @@ internal fun LyricsScreen(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     listOf(
-                        Color.Black.copy(alpha = .12f),
-                        Color(0xFF090A10).copy(alpha = .34f),
-                        Color(0xFF07080D).copy(alpha = .78f)
+                        Ink.copy(alpha = .06f),
+                        Ink.copy(alpha = .30f),
+                        Ink.copy(alpha = .80f)
                     )
                 )
             )
@@ -158,30 +158,27 @@ internal fun LyricsScreen(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)
         ) {
             Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.ArrowBack, "返回播放页", tint = LyricTextColor)
-                }
+                GlassIconButton(Icons.Rounded.ArrowBack, "返回播放页", onBack, size = 40.dp)
                 Column(
                     Modifier.weight(1f).padding(horizontal = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(title, color = LyricTextColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(artist, color = Color.White.copy(alpha = .62f), fontSize = 10.sp,
+                    Text(artist, color = Muted, fontSize = 10.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (result.hasTranslation) {
-                    IconButton(onClick = onToggleTranslation, modifier = Modifier.size(44.dp)) {
-                        Icon(
-                            Icons.Rounded.Translate,
-                            if (showTranslation) "隐藏译文" else "显示译文",
-                            tint = LyricTextColor.copy(alpha = if (showTranslation) 1f else .45f)
-                        )
-                    }
+                    GlassIconButton(
+                        Icons.Rounded.Translate,
+                        if (showTranslation) "隐藏译文" else "显示译文",
+                        onToggleTranslation,
+                        size = 40.dp,
+                        tint = LyricTextColor.copy(alpha = if (showTranslation) 1f else .45f),
+                    )
+                    Spacer(Modifier.width(8.dp))
                 }
-                IconButton(onClick = onReload, enabled = !loading, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.Refresh, "刷新歌词", tint = LyricTextColor)
-                }
+                GlassIconButton(Icons.Rounded.Refresh, "刷新歌词", onReload, size = 40.dp, enabled = !loading)
             }
 
             Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -191,7 +188,7 @@ internal fun LyricsScreen(
                         result.isEmpty -> result.source.takeIf { it.isNotBlank() && it != "尚未加载" } ?: "暂时没有匹配到歌词"
                         else -> result.source
                     },
-                    color = Color.White.copy(alpha = .52f),
+                    color = Muted,
                     fontSize = 10.sp,
                     modifier = Modifier.weight(1f)
                 )
@@ -200,24 +197,24 @@ internal fun LyricsScreen(
                         onClick = { userBrowsing = false },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Icon(Icons.Rounded.MyLocation, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(14.dp))
+                        Icon(Icons.Rounded.MyLocation, null, tint = TextMain.copy(alpha = .8f), modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("回到当前", color = Color.White.copy(alpha = .82f), fontSize = 10.sp)
+                        Text("回到当前", color = TextMain.copy(alpha = .82f), fontSize = 10.sp)
                     }
                 }
             }
 
             when {
                 loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color.White.copy(alpha = .9f))
+                    CircularProgressIndicator(color = DeckA)
                 }
                 lines.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.MusicOff, null, tint = Color.White.copy(alpha = .62f), modifier = Modifier.size(42.dp))
+                        Icon(Icons.Rounded.MusicOff, null, tint = Muted, modifier = Modifier.size(42.dp))
                         Spacer(Modifier.height(12.dp))
                         Text("暂时没有匹配到歌词", color = LyricTextColor, fontWeight = FontWeight.SemiBold)
-                        Text("检查网络，或在歌曲同目录放置同名 .lrc 文件", color = Color.White.copy(alpha = .58f), fontSize = 11.sp)
-                        TextButton(onClick = onReload) { Text("重新获取", color = Color.White) }
+                        Text("检查网络，或在歌曲同目录放置同名 .lrc 文件", color = Muted, fontSize = 11.sp)
+                        TextButton(onClick = onReload) { Text("重新获取", color = DeckA) }
                     }
                 }
                 else -> LazyColumn(
@@ -253,7 +250,7 @@ internal fun LyricsScreen(
                         ) {
                             Text(
                                 text = line.originalText,
-                                color = Color.White,
+                                color = TextMain,
                                 fontSize = 25.sp,
                                 lineHeight = 33.sp,
                                 fontWeight = FontWeight.Bold
@@ -261,7 +258,7 @@ internal fun LyricsScreen(
                             if (showTranslation && line.translatedText.isNotBlank()) {
                                 Text(
                                     text = line.translatedText,
-                                    color = Color.White.copy(alpha = .78f),
+                                    color = TextMain.copy(alpha = .72f),
                                     fontSize = 16.sp,
                                     lineHeight = 22.sp,
                                     fontWeight = FontWeight.Medium,
@@ -314,12 +311,9 @@ private fun LyricsTransportControls(
     var seekProgress by remember { mutableFloatStateOf(0f) }
     val position = positionMs()
     val progress = if (durationMs > 0L) (position.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)
-            .shadow(18.dp, RoundedCornerShape(24.dp)),
-        shape = RoundedCornerShape(24.dp),
-        color = Color.White.copy(alpha = .105f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = .16f))
+    Box(
+        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)
+            .glass(RoundedCornerShape(26.dp), elevation = 16.dp)
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Slider(
@@ -332,21 +326,21 @@ private fun LyricsTransportControls(
                 enabled = durationMs > 0L,
                 modifier = Modifier.fillMaxWidth().height(26.dp),
                 colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = .24f)
+                    thumbColor = TextMain,
+                    activeTrackColor = TextMain,
+                    inactiveTrackColor = TextMain.copy(alpha = .16f)
                 )
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(lyricTime(if (seeking) (seekProgress * durationMs).toLong() else position),
-                    color = Color.White.copy(alpha = .66f), fontSize = 10.sp)
+                    color = Muted, fontSize = 10.sp)
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onTogglePlayback, modifier = Modifier.size(42.dp)) {
                     Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        if (isPlaying) "暂停" else "播放", tint = Color.White, modifier = Modifier.size(28.dp))
+                        if (isPlaying) "暂停" else "播放", tint = TextMain, modifier = Modifier.size(28.dp))
                 }
                 Spacer(Modifier.weight(1f))
-                Text(lyricTime(durationMs), color = Color.White.copy(alpha = .66f), fontSize = 10.sp)
+                Text(lyricTime(durationMs), color = Muted, fontSize = 10.sp)
             }
         }
     }
@@ -354,8 +348,9 @@ private fun LyricsTransportControls(
 
 @Composable
 private fun LyricsFlowBackground(primary: Color, secondary: Color, tertiary: Color) {
+    val base = Ink
     Canvas(Modifier.fillMaxSize()) {
-        drawRect(Color(0xFF080910))
+        drawRect(base)
         val radius = size.maxDimension * .82f
         drawCircle(
             brush = Brush.radialGradient(

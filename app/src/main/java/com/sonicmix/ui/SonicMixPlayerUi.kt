@@ -68,14 +68,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Ink = Color(0xFF100F18)
-private val SurfaceCard = Color(0xFF211D2B)
-private val SurfaceHigh = Color(0xFF302A3D)
-private val DeckA = Color(0xFFFF668C)
-private val DeckB = Color(0xFF61E4DE)
-private val TextMain = Color(0xFFF7F4FA)
-private val Muted = Color(0xFFB5ACBF)
-private val PanelShape = RoundedCornerShape(22.dp)
+private val PanelShape = RoundedCornerShape(24.dp)
 private const val LYRIC_LOOKAHEAD_MS = 120L
 
 private data class ArtworkColors(val primary: Color, val secondary: Color, val tertiary: Color)
@@ -153,6 +146,7 @@ fun SonicMixPlayerUi(
     }
     var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
     var showTranslation by remember { mutableStateOf(preferences.getBoolean("lyrics_translation", true)) }
+    var themeMode by remember { mutableStateOf(ThemeMode.fromName(preferences.getString("theme_mode", null))) }
     val audioPreferences = remember(context) {
         context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
     }
@@ -209,15 +203,8 @@ fun SonicMixPlayerUi(
         preferences.edit().putBoolean(key, value).apply()
     }
 
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = DeckA, secondary = DeckB, background = Ink,
-            surface = SurfaceCard, onSurface = TextMain,
-            onBackground = TextMain, surfaceVariant = SurfaceHigh,
-            onSurfaceVariant = Muted,
-        )
-    ) {
-        Box(Modifier.fillMaxSize().background(Ink)) {
+    SonicTheme(themeMode) {
+        Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary)) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
@@ -230,18 +217,14 @@ fun SonicMixPlayerUi(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("SonicMix", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TextMain)
+                                Text("SonicMix", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TextMain, letterSpacing = (-0.5).sp)
                                 Text("YOUR MUSIC, YOUR FLOW", fontSize = 9.sp, letterSpacing = 2.sp, color = Muted)
                             }
-                            IconButton(onClick = { showPlaylists = true; selectedPlaylistId = null }) {
-                                Icon(Icons.Rounded.PlaylistPlay, contentDescription = "播放列表", tint = TextMain)
-                            }
-                            IconButton(onClick = onRefresh) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "重新扫描曲库", tint = TextMain)
-                            }
-                            IconButton(onClick = { showSettings = true }) {
-                                Icon(Icons.Rounded.Tune, contentDescription = "设置", tint = TextMain)
-                            }
+                            GlassIconButton(Icons.Rounded.PlaylistPlay, "播放列表", { showPlaylists = true; selectedPlaylistId = null })
+                            Spacer(Modifier.width(8.dp))
+                            GlassIconButton(Icons.Rounded.Refresh, "重新扫描曲库", onRefresh)
+                            Spacer(Modifier.width(8.dp))
+                            GlassIconButton(Icons.Rounded.Tune, "设置", { showSettings = true })
                         }
                     }
                     item(key = "smart-dj") {
@@ -272,11 +255,12 @@ fun SonicMixPlayerUi(
                                 singleLine = true, placeholder = { Text("搜索歌名或歌手") },
                                 leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = CircleShape,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = DeckA, unfocusedBorderColor = Color.White.copy(alpha = .14f),
+                                    focusedBorderColor = DeckA.copy(alpha = .75f), unfocusedBorderColor = Hairline,
                                     focusedTextColor = TextMain, unfocusedTextColor = TextMain,
                                     focusedPlaceholderColor = Muted, unfocusedPlaceholderColor = Muted,
-                                    focusedContainerColor = SurfaceCard.copy(alpha = .72f),
-                                    unfocusedContainerColor = SurfaceCard.copy(alpha = .62f),
+                                    focusedLeadingIconColor = DeckA, unfocusedLeadingIconColor = Muted,
+                                    focusedContainerColor = GlassSolid,
+                                    unfocusedContainerColor = GlassSolid,
                                 ),
                             )
                         }
@@ -288,9 +272,10 @@ fun SonicMixPlayerUi(
                     }
                     itemsIndexed(filtered, key = { _, track -> track.id }) { _, track ->
                         val realIndex = indexById[track.id] ?: -1
+                        val isCurrentTrack = track.id == current?.id
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                                .background(if (track.id == current?.id) DeckA.copy(alpha = .13f) else Color.White.copy(alpha = .025f))
+                            Modifier.fillMaxWidth()
+                                .glass(RoundedCornerShape(20.dp), lite = true, tint = if (isCurrentTrack) DeckA.copy(alpha = .12f) else Color.Unspecified)
                                 .clickable { if (realIndex >= 0) onSelect(realIndex) }
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -309,13 +294,19 @@ fun SonicMixPlayerUi(
                     }
                 }
                 if (current != null) {
-                    SurfacePanel(Modifier.fillMaxWidth().clickable { showNowPlaying = true }, shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp), contentPadding = 12.dp) {
+                    SurfacePanel(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(28.dp),
+                        contentPadding = 12.dp,
+                        elevation = 16.dp,
+                        onClick = { showNowPlaying = true },
+                    ) {
                         Column {
                             LinearProgressIndicator(
                                 progress = { if (currentDurationMs > 0) (positionMs().toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f },
                                 modifier = Modifier.fillMaxWidth().height(3.dp),
                                 color = if (activeDeck == 0) DeckA else DeckB,
-                                trackColor = Color.White.copy(alpha = .10f),
+                                trackColor = Hairline,
                                 gapSize = 0.dp,
                                 drawStopIndicator = {},
                             )
@@ -345,7 +336,7 @@ fun SonicMixPlayerUi(
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary)
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .20f), Color(0xFF08090D).copy(alpha = .70f), Color(0xFF08090D)))))
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .10f), Ink.copy(alpha = .62f), Ink))))
                     val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
                     val coverScale by animateFloatAsState(
                         targetValue = if (isPlaying && coverMotion) 1f else .97f,
@@ -358,19 +349,10 @@ fun SonicMixPlayerUi(
                             .padding(horizontal = 22.dp).padding(bottom = 18.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { showNowPlaying = false }) {
-                                Icon(Icons.Rounded.KeyboardArrowDown, "收起", tint = TextMain)
-                            }
+                            GlassIconButton(Icons.Rounded.KeyboardArrowDown, "收起", { showNowPlaying = false })
                             Spacer(Modifier.weight(1f))
                             Box {
-                                IconButton(
-                                    onClick = { showOutputDeviceMenu = true },
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                ) {
-                                    Icon(Icons.Rounded.Speaker, "切换播放设备", tint = TextMain)
-                                }
+                                GlassIconButton(Icons.Rounded.Speaker, "切换播放设备", { showOutputDeviceMenu = true })
                                 val audioManager = remember(context) {
                                     context.getSystemService(AudioManager::class.java)
                                 }
@@ -383,7 +365,8 @@ fun SonicMixPlayerUi(
                                     onDismissRequest = { showOutputDeviceMenu = false },
                                     modifier = Modifier
                                         .width(304.dp)
-                                        .background(SurfaceCard, RoundedCornerShape(22.dp)),
+                                        .background(MenuSurface, RoundedCornerShape(22.dp))
+                                        .border(1.dp, Hairline, RoundedCornerShape(22.dp)),
                                 ) {
                                     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -401,7 +384,7 @@ fun SonicMixPlayerUi(
                                             Text(if (switchingOutputDevice) "…" else "${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
                                         }
                                         Spacer(Modifier.height(10.dp))
-                                        HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+                                        HorizontalDivider(color = Hairline)
                                         Spacer(Modifier.height(7.dp))
                                         Text("推荐输出", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 5.dp, bottom = 4.dp))
                                         OutputDeviceMenuRow(
@@ -430,7 +413,7 @@ fun SonicMixPlayerUi(
                                             },
                                         )
                                         Spacer(Modifier.height(7.dp))
-                                        HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+                                        HorizontalDivider(color = Hairline)
                                         Spacer(Modifier.height(7.dp))
                                         Text("可用设备", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 5.dp, bottom = 4.dp))
                                         if (outputDevices.isEmpty()) {
@@ -477,7 +460,11 @@ fun SonicMixPlayerUi(
                         Spacer(Modifier.height(12.dp))
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Box(Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) {
-                                Cover(current!!, coverSize, Modifier.shadow(18.dp, RoundedCornerShape(26.dp)))
+                                Cover(
+                                    current!!, coverSize,
+                                    Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow),
+                                    corner = 28.dp,
+                                )
                             }
                         }
                         Spacer(Modifier.height(28.dp))
@@ -487,7 +474,7 @@ fun SonicMixPlayerUi(
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(current!!.artist, color = Muted, fontSize = 14.sp)
                             }
-                            Box(Modifier.clip(CircleShape).background(Color.White.copy(alpha = .13f)).padding(horizontal = 12.dp, vertical = 7.dp)) {
+                            Box(Modifier.glass(CircleShape, lite = true).padding(horizontal = 12.dp, vertical = 7.dp)) {
                                 Text(if (isMixing) "正在混音" else "Deck ${if (activeDeck == 0) "A" else "B"}", color = TextMain, fontSize = 11.sp)
                             }
                         }
@@ -523,8 +510,9 @@ fun SonicMixPlayerUi(
                         Row(Modifier.fillMaxWidth().height(76.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
                                 FilledIconButton(
-                                    onClick = onTogglePlayback, modifier = Modifier.size(68.dp),
-                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Color(0xFF101010))
+                                    onClick = onTogglePlayback,
+                                    modifier = Modifier.size(68.dp).shadow(16.dp, CircleShape, ambientColor = GlassShadow, spotColor = GlassShadow),
+                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = PlayButton, contentColor = OnPlayButton)
                                 ) {
                                     AnimatedContent(isPlaying, label = "main-play-pause") { playing ->
                                         Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -617,12 +605,13 @@ fun SonicMixPlayerUi(
                     playlists = updated
                     PlaylistStore.save(context, updated)
                 }
-                Box(Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding()) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary).statusBarsPadding().navigationBarsPadding()) {
                     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = {
+                            GlassIconButton(Icons.Rounded.ArrowBack, "返回", {
                                 if (selectedPlaylistId != null) selectedPlaylistId = null else showPlaylists = false
-                            }) { Icon(Icons.Rounded.ArrowBack, "返回", tint = TextMain) }
+                            })
+                            Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(if (selectedPlaylist == null) "你的播放列表" else selectedPlaylist.name,
                                     color = TextMain, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -630,19 +619,18 @@ fun SonicMixPlayerUi(
                                     color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
                             }
                             if (selectedPlaylist == null) {
-                                IconButton(onClick = { playlistName = ""; renamingPlaylistId = null; showCreatePlaylist = true }) {
-                                    Icon(Icons.Rounded.Add, "新建播放列表", tint = TextMain)
-                                }
+                                GlassIconButton(Icons.Rounded.Add, "新建播放列表", { playlistName = ""; renamingPlaylistId = null; showCreatePlaylist = true })
                             } else {
-                                IconButton(onClick = {
+                                GlassIconButton(Icons.Rounded.Edit, "重命名", {
                                     playlistName = selectedPlaylist.name
                                     renamingPlaylistId = selectedPlaylist.id
                                     showCreatePlaylist = true
-                                }) { Icon(Icons.Rounded.Edit, "重命名", tint = TextMain) }
-                                IconButton(onClick = {
+                                })
+                                Spacer(Modifier.width(8.dp))
+                                GlassIconButton(Icons.Rounded.DeleteOutline, "删除播放列表", {
                                     persistPlaylists(playlists.filterNot { it.id == selectedPlaylist.id })
                                     selectedPlaylistId = null
-                                }) { Icon(Icons.Rounded.DeleteOutline, "删除播放列表", tint = Color(0xFFFF7B86)) }
+                                }, tint = Danger)
                             }
                         }
                         if (selectedPlaylist == null) {
@@ -662,8 +650,9 @@ fun SonicMixPlayerUi(
                                 LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     itemsIndexed(playlists, key = { _, item -> item.id }) { _, playlist ->
                                         Row(
-                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                                                .background(SurfaceCard).clickable { selectedPlaylistId = playlist.id }
+                                            Modifier.fillMaxWidth()
+                                                .glass(RoundedCornerShape(22.dp), lite = true)
+                                                .clickable { selectedPlaylistId = playlist.id }
                                                 .padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -688,7 +677,7 @@ fun SonicMixPlayerUi(
                                         FilledIconButton(
                                             onClick = { onPlayPlaylist(playlistTracks.mapNotNull { track -> tracks.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } }); showPlaylists = false; selectedPlaylistId = null },
                                             enabled = playlistTracks.isNotEmpty(),
-                                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.White, contentColor = Ink)
+                                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = PlayButton, contentColor = OnPlayButton)
                                         ) { Icon(Icons.Rounded.PlayArrow, "播放列表") }
                                         Spacer(Modifier.width(10.dp))
                                         OutlinedButton(onClick = { selectedTrackIds = emptySet(); showAddTracks = true }) {
@@ -725,6 +714,7 @@ fun SonicMixPlayerUi(
                 }
                 if (showCreatePlaylist) {
                     AlertDialog(
+                        containerColor = MenuSurface, shape = RoundedCornerShape(28.dp),
                         onDismissRequest = { showCreatePlaylist = false },
                         title = { Text(if (renamingPlaylistId == null) "新建播放列表" else "重命名播放列表") },
                         text = {
@@ -747,6 +737,7 @@ fun SonicMixPlayerUi(
                 }
                 if (showAddTracks && selectedPlaylist != null) {
                     AlertDialog(
+                        containerColor = MenuSurface, shape = RoundedCornerShape(28.dp),
                         onDismissRequest = { showAddTracks = false },
                         title = { Text("添加歌曲") },
                         text = {
@@ -786,19 +777,29 @@ fun SonicMixPlayerUi(
                 enter = androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(tween(300)) { it / 7 },
                 exit = androidx.compose.animation.fadeOut(tween(160)) + androidx.compose.animation.slideOutVertically(tween(220)) { it / 7 },
             ) {
-                Box(Modifier.fillMaxSize().background(Ink.copy(alpha = .98f))) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary)) {
                     Column(
                         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                             .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { showSettings = false }) { Icon(Icons.Rounded.ArrowBack, "返回", tint = TextMain) }
+                            GlassIconButton(Icons.Rounded.ArrowBack, "返回", { showSettings = false })
+                            Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("外观与效果", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                                 Text("PERSONALIZE YOUR SONICMIX", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
                             }
                         }
                         Spacer(Modifier.height(10.dp))
+                        Text("主题", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Spacer(Modifier.height(10.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            ThemeModeSelector(themeMode) {
+                                themeMode = it
+                                preferences.edit().putString("theme_mode", it.name).apply()
+                            }
+                        }
+                        Spacer(Modifier.height(24.dp))
                         Text("播放动效", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
@@ -856,7 +857,7 @@ fun SonicMixPlayerUi(
                                     }
                                 }
                             }
-                            Divider(color = Muted.copy(alpha = .18f), modifier = Modifier.padding(vertical = 8.dp))
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
                             Row(
                                 Modifier.fillMaxWidth().clickable { showDecoderList = !showDecoderList },
                                 verticalAlignment = Alignment.CenterVertically
@@ -946,8 +947,8 @@ private fun NowPlayingSeekBar(
             seeking = false
         },
         colors = SliderDefaults.colors(
-            activeTrackColor = Color.White,
-            inactiveTrackColor = Color.White.copy(alpha = 0.20f),
+            activeTrackColor = TextMain,
+            inactiveTrackColor = TextMain.copy(alpha = 0.16f),
         ),
         // 空 thumb：保留 Slider 的拖动命中区域，但不绘制滑块圆点。
         thumb = {},
@@ -968,6 +969,7 @@ private fun NowPlayingSeekBar(
 
 @Composable
 private fun ArtworkFlowBackground(primaryState: State<Color>, secondaryState: State<Color>, tertiaryState: State<Color>) {
+    val base = Ink
     val motion = rememberInfiniteTransition(label = "artwork-flow")
     val phase by motion.animateFloat(
         initialValue = 0f,
@@ -980,14 +982,14 @@ private fun ArtworkFlowBackground(primaryState: State<Color>, secondaryState: St
         val primary = primaryState.value
         val secondary = secondaryState.value
         val tertiary = tertiaryState.value
-        drawRect(Color(0xFF08090D))
+        drawRect(base)
         val w = size.width
         val h = size.height
         val driftX = w * (0.18f + phase * 0.36f)
         val driftY = h * (0.10f + (1f - phase) * 0.18f)
         drawRect(
             brush = Brush.linearGradient(
-                colors = listOf(primary.copy(alpha = 0.52f), secondary.copy(alpha = 0.38f), tertiary.copy(alpha = 0.32f), Color(0xFF08090D)),
+                colors = listOf(primary.copy(alpha = 0.52f), secondary.copy(alpha = 0.38f), tertiary.copy(alpha = 0.32f), base),
                 start = Offset(driftX, 0f),
                 end = Offset(w - driftX * 0.35f, h * 0.82f)
             )
@@ -1032,15 +1034,50 @@ private fun SurfacePanel(
     modifier: Modifier = Modifier,
     shape: androidx.compose.ui.graphics.Shape = PanelShape,
     contentPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    elevation: androidx.compose.ui.unit.Dp = 0.dp,
+    onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
-        modifier.clip(shape)
-            .background(SurfaceCard)
-            .border(1.dp, Color.White.copy(alpha = .07f), shape)
+        modifier
+            .glass(shape, elevation = elevation)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(contentPadding),
         content = content,
     )
+}
+
+@Composable
+private fun ThemeModeSelector(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    val options = listOf(
+        Triple(ThemeMode.SYSTEM, "跟随系统", Icons.Rounded.Smartphone),
+        Triple(ThemeMode.LIGHT, "浅色", Icons.Rounded.LightMode),
+        Triple(ThemeMode.DARK, "深色", Icons.Rounded.DarkMode),
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (mode, label, icon) ->
+            val isSelected = mode == selected
+            val chipShape = RoundedCornerShape(16.dp)
+            Column(
+                Modifier.weight(1f)
+                    .clip(chipShape)
+                    .background(if (isSelected) DeckA.copy(alpha = .14f) else ChipFill)
+                    .border(1.dp, if (isSelected) DeckA.copy(alpha = .55f) else Hairline, chipShape)
+                    .clickable { onSelect(mode) }
+                    .padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(icon, null, tint = if (isSelected) DeckA else Muted, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    label,
+                    color = if (isSelected) DeckA else TextMain,
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1064,9 +1101,14 @@ private fun SettingsSwitchRow(
 }
 
 @Composable
-private fun Cover(track: Track, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+private fun Cover(
+    track: Track,
+    size: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    corner: androidx.compose.ui.unit.Dp = 15.dp,
+) {
     Box(
-        modifier.size(size).clip(RoundedCornerShape(15.dp)).background(SurfaceHigh),
+        modifier.size(size).clip(RoundedCornerShape(corner)).background(SurfaceHigh),
         contentAlignment = Alignment.Center
     ) {
         if (track.albumArtUri != null) {
