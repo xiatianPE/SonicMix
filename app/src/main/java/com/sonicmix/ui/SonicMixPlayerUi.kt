@@ -111,6 +111,7 @@ fun SonicMixPlayerUi(
     onRefresh: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPlaylists by rememberSaveable { mutableStateOf(false) }
@@ -315,7 +316,7 @@ fun SonicMixPlayerUi(
                     .padding(end = 18.dp, bottom = navBottom + if (current != null) 102.dp else 18.dp),
                 horizontalAlignment = Alignment.End,
             ) {
-                AnimatedVisibility(visible = query.isNotEmpty()) {
+                AnimatedVisibility(visible = showSearch) {
                     SurfacePanel(
                         Modifier.width(240.dp).padding(bottom = 8.dp),
                         shape = RoundedCornerShape(22.dp),
@@ -326,7 +327,7 @@ fun SonicMixPlayerUi(
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true, placeholder = { Text("搜索歌名或歌手") },
                             leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                            trailingIcon = { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "清除") } },
+                            trailingIcon = { IconButton(onClick = { showSearch = false; query = "" }) { Icon(Icons.Rounded.Close, "关闭搜索") } },
                             shape = CircleShape,
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = DeckA.copy(alpha = .7f), unfocusedBorderColor = Color.Transparent,
@@ -338,7 +339,7 @@ fun SonicMixPlayerUi(
                 }
                 GlassIconButton(
                     Icons.Rounded.Search, "搜索",
-                    onClick = { if (query.isNotEmpty()) query = "" else query = " " },
+                    onClick = { showSearch = !showSearch },
                     size = 52.dp,
                 )
             }
@@ -801,8 +802,8 @@ fun SonicMixPlayerUi(
                             GlassIconButton(Icons.Rounded.ArrowBack, "返回", { showSettings = false })
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("外观与效果", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                                Text("PERSONALIZE YOUR SONICMIX", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
+                                Text("设置", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                Text("SONICMIX PREFERENCES", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
                             }
                         }
                         Spacer(Modifier.height(10.dp))
