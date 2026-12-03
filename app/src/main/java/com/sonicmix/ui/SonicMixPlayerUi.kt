@@ -3,6 +3,7 @@ package com.sonicmix.ui
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.activity.compose.BackHandler
@@ -63,6 +64,12 @@ import com.sonicmix.library.activeIndexAt
 import com.sonicmix.library.PlaylistStore
 import com.sonicmix.library.UserPlaylist
 import com.sonicmix.playback.DecoderCatalog
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
+import dev.chrisbanes.haze.materials.HazeMaterials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -74,7 +81,7 @@ private const val LYRIC_LOOKAHEAD_MS = 120L
 private data class ArtworkColors(val primary: Color, val secondary: Color, val tertiary: Color)
 private val DefaultArtworkColors = ArtworkColors(Color(0xFF245A70), Color(0xFF4B315F), Color(0xFF142C3A))
 
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalHazeMaterialsApi::class)
 @Composable
 fun SonicMixPlayerUi(
     tracks: List<Track>,
@@ -121,6 +128,8 @@ fun SonicMixPlayerUi(
     var renamingPlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
     var playlistName by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
+    // Haze 状态只服务于主页曲库列表与底部悬浮胶囊。
+    val hazeState = remember { HazeState() }
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
@@ -206,6 +215,38 @@ fun SonicMixPlayerUi(
     }
 
     SonicTheme(themeMode) {
+        val isDark = LocalSonicPalette.current.dark
+        val neutralTint = if (isDark) Color.White.copy(alpha = 0.035f) else Color.Black.copy(alpha = 0.025f)
+        // 保留 ultraThin 材质基底，但覆盖默认的高不透明度染色。
+        val capsuleHazeStyle = HazeMaterials.ultraThin().copy(
+            backgroundColor = Color.Transparent,
+            tints = listOf(HazeTint(neutralTint)),
+            blurRadius = 24.dp,
+            noiseFactor = 0f,
+            fallbackTint = HazeTint(neutralTint),
+        )
+        val capsuleFallback = Brush.verticalGradient(
+            if (isDark) listOf(
+                Color.White.copy(alpha = 0.13f),
+                Color.White.copy(alpha = 0.075f),
+                Color.Black.copy(alpha = 0.20f),
+            ) else listOf(
+                Color.White.copy(alpha = 0.82f),
+                Color.White.copy(alpha = 0.68f),
+                Color.Black.copy(alpha = 0.055f),
+            )
+        )
+        val capsuleHighlight = Brush.verticalGradient(
+            if (isDark) listOf(
+                Color.White.copy(alpha = 0.46f),
+                Color.White.copy(alpha = 0.13f),
+                Color.White.copy(alpha = 0.19f),
+            ) else listOf(
+                Color.White.copy(alpha = 0.88f),
+                Color.White.copy(alpha = 0.34f),
+                Color.Black.copy(alpha = 0.10f),
+            )
+        )
         Box(
             Modifier.fillMaxSize().ambientBackground(
                 animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
@@ -214,7 +255,7 @@ fun SonicMixPlayerUi(
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Box(Modifier.fillMaxSize().statusBarsPadding()) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().hazeSource(state = hazeState),
                     // 底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
                     contentPadding = PaddingValues(
                         start = 12.dp, end = 12.dp,
@@ -275,7 +316,34 @@ fun SonicMixPlayerUi(
                             .padding(bottom = navBottom + 8.dp)
                             .padding(horizontal = 14.dp)
                             .fillMaxWidth()
-                            .glass(capsuleShape, elevation = 14.dp, solid = true)
+                            .shadow(
+                                elevation = 18.dp,
+                                shape = capsuleShape,
+                                clip = false,
+                                ambientColor = Color.Black.copy(alpha = 0.16f),
+                                spotColor = Color.Black.copy(alpha = 0.20f),
+                            )
+                            // Android 12+ 使用实时模糊，低版本使用中性磨砂渐变。
+                            .then(
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    Modifier.hazeEffect(state = hazeState, style = capsuleHazeStyle) {
+                                        blurEnabled = true
+                                    }
+                                } else {
+                                    Modifier.background(capsuleFallback)
+                                }
+                            )
+                            .clip(capsuleShape)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = if (isDark) 0.055f else 0.075f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = if (isDark) 0.045f else 0.025f),
+                                    )
+                                )
+                            )
+                            .border(1.dp, capsuleHighlight, capsuleShape)
                             .clickable { showNowPlaying = true }
                     ) {
                         Row(
@@ -301,8 +369,8 @@ fun SonicMixPlayerUi(
                         LinearProgressIndicator(
                             progress = { if (currentDurationMs > 0) (positionMs().toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f },
                             modifier = Modifier.fillMaxWidth().padding(start = 26.dp, end = 26.dp, top = 5.dp, bottom = 9.dp).height(3.dp).clip(CircleShape),
-                            color = DeckA,
-                            trackColor = Muted.copy(alpha = .22f),
+                            color = if (isDark) Color.White.copy(alpha = .82f) else Color.Black.copy(alpha = .72f),
+                            trackColor = if (isDark) Color.White.copy(alpha = .20f) else Color.Black.copy(alpha = .16f),
                             gapSize = 0.dp,
                             drawStopIndicator = {},
                         )
