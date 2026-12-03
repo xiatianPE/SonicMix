@@ -28,18 +28,35 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
 
-      - name: Install Android SDK, NDK and CMake
+      - name: Install missing Android SDK, NDK and CMake components
+        shell: bash
         run: |
-          sdkmanager --install \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "cmake;3.22.1" \
+          packages=(
+            "platforms;android-35"
+            "build-tools;35.0.0"
+            "cmake;3.22.1"
             "ndk;27.2.12479018"
+          )
+          installed="$(sdkmanager --list_installed)"
+          missing=()
+          for package in "${packages[@]}"; do
+            if ! grep -Fq "$package" <<< "$installed"; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            sdkmanager --install "${missing[@]}"
+          else
+            echo "All required Android SDK components are already installed."
+          fi
 
       - name: Prepare release signing key
         env:
