@@ -175,9 +175,12 @@ object LoudnessAnalyzer {
     }
 
     private fun makeFilters(channels: Int, sampleRate: Int): Array<ChannelFilter> {
-        val highPass = Biquad.highPass(sampleRate.toDouble(), 38.0, 0.5)
-        val shelf = Biquad.highShelf(sampleRate.toDouble(), 1681.0, 4.0, 0.707)
-        return Array(channels) { ChannelFilter(highPass, shelf) }
+        return Array(channels) {
+            ChannelFilter(
+                Biquad.highPass(sampleRate.toDouble(), 38.0, 0.5),
+                Biquad.highShelf(sampleRate.toDouble(), 1681.0, 4.0, 0.707)
+            )
+        }
     }
 
     private class ChannelFilter(private val hp: Biquad, private val shelf: Biquad) {
