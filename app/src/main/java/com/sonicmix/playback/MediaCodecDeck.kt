@@ -28,6 +28,8 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private val mutex = Mutex()
     private var worker: Job? = null
     private val direct = ByteBuffer.allocateDirect(MAX_FRAMES * 2 * 4).order(ByteOrder.nativeOrder())
+    // Decoder-thread-only scratch storage; reused for every MediaCodec output buffer.
+    private val channelScratch = FloatArray(8)
     private val commands = Channel<DeckCommand>(
         capacity = Channel.CONFLATED,
         onUndeliveredElement = { command ->
@@ -187,19 +189,23 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                             val out = codec.getOutputBuffer(index)
                             if (out != null && info.size > 0) {
                                 out.position(info.offset); out.limit(info.offset + info.size)
-                                var decoded = toStereoFloat(out.slice().order(ByteOrder.LITTLE_ENDIAN),
+                                val decoded = toStereoFloat(out.slice().order(ByteOrder.LITTLE_ENDIAN),
                                     info.size, channels, encoding)
-                                if (targetUs > 0L && info.presentationTimeUs < targetUs) {
-                                    val skip = ((targetUs - info.presentationTimeUs) * rate / 1_000_000L).toInt()
-                                    val frames = decoded.size / 2
-                                    decoded = if (skip >= frames) FloatArray(0)
-                                              else decoded.copyOfRange(skip * 2, decoded.size)
-                                }
-                                seekAfterRelease = pushAll(resampler.process(decoded, false))
+                                val decodedFrames = decoded.size / 2
+                                val skipFrames = if (targetUs > 0L && info.presentationTimeUs < targetUs) {
+                                    ((targetUs - info.presentationTimeUs) * rate / 1_000_000L).toInt()
+                                        .coerceAtLeast(0)
+                                } else 0
+                                val inputOffset = min(skipFrames, decodedFrames) * 2
+                                val chunk = resampler.process(decoded, false, inputOffset)
+                                seekAfterRelease = pushAll(chunk.samples, chunk.sampleCount)
                             }
                             if (seekAfterRelease == null) {
                                 outputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                                if (outputEos) seekAfterRelease = pushAll(resampler.process(FloatArray(0), true))
+                                if (outputEos) {
+                                    val chunk = resampler.process(EMPTY_PCM, true)
+                                    seekAfterRelease = pushAll(chunk.samples, chunk.sampleCount)
+                                }
                             }
                         } finally {
                             // Flush only after the dequeued output buffer has been released.
@@ -240,7 +246,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
         val frames = bytes / (channels * sampleBytes)
         val result = FloatArray(frames * 2)
         buffer.order(ByteOrder.LITTLE_ENDIAN)
-        val channelSamples = FloatArray(channels)
+        val channelSamples = channelScratch
         for (frame in 0 until frames) {
             for (ch in 0 until channels) {
                 channelSamples[ch] = when (encoding) {
@@ -301,9 +307,9 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
         out[offset + 1] = right / 2.5f
     }
 
-    private suspend fun pushAll(pcm: FloatArray): DeckCommand.Seek? {
+    private suspend fun pushAll(pcm: FloatArray, sampleCount: Int): DeckCommand.Seek? {
         var offset = 0
-        val total = pcm.size / 2
+        val total = sampleCount / 2
         while (offset < total) {
             currentCoroutineContext().ensureActive()
             val frames = min(MAX_FRAMES, total - offset)
@@ -327,7 +333,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private fun intValue(f: MediaFormat, key: String, fallback: Int) =
         if (f.containsKey(key)) f.getInteger(key) else fallback
 
-    /** Stateful 32-tap windowed-sinc FIR; phase/history span codec output buffers. */
+    /** Stateful 32-tap windowed-sinc FIR with reusable input/output scratch buffers. */
     private class SincResampler(sourceRate: Int) {
         private val ratio = sourceRate.toDouble() / 48000.0
         private val cutoff = min(1.0, 48000.0 / sourceRate) * 0.94
@@ -335,15 +341,27 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
         private var carry = FloatArray(half * 2)
         private var carryFrames = half
         private var phase = half.toDouble()
+        private var dataScratch = FloatArray(0)
+        private var outputScratch = FloatArray(0)
+        private val chunk = PcmChunk()
 
-        fun process(input: FloatArray, eos: Boolean): FloatArray {
-            val inFrames = input.size / 2
-            val data = FloatArray((carryFrames + inFrames) * 2)
-            carry.copyInto(data, 0, 0, carryFrames * 2)
-            input.copyInto(data, carryFrames * 2)
+        fun process(input: FloatArray, eos: Boolean, inputOffset: Int = 0): PcmChunk {
+            require(inputOffset in 0..input.size && inputOffset % 2 == 0)
+            val inFrames = (input.size - inputOffset) / 2
             val total = carryFrames + inFrames
+            val requiredDataSamples = total * 2
+            if (dataScratch.size < requiredDataSamples) {
+                dataScratch = FloatArray(max(requiredDataSamples, max(64, dataScratch.size * 2)))
+            }
+            carry.copyInto(dataScratch, 0, 0, carryFrames * 2)
+            input.copyInto(dataScratch, carryFrames * 2, inputOffset, input.size)
+
             val maxOutputFrames = ceil((total + half).toDouble() / ratio).toInt() + 2
-            val output = FloatArray(maxOutputFrames * 2)
+            val requiredOutputSamples = maxOutputFrames * 2
+            if (outputScratch.size < requiredOutputSamples) {
+                outputScratch = FloatArray(max(requiredOutputSamples, max(64, outputScratch.size * 2)))
+            }
+
             var outputFrames = 0
             while (if (eos) phase < total else phase + half < total) {
                 val center = floor(phase).toInt()
@@ -357,23 +375,35 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                     val sinc = if (abs(z) < 1e-9) 1.0 else sin(PI * z) / (PI * z)
                     val w = cutoff * sinc * window
                     if (tap in 0 until total) {
-                        l += data[tap * 2] * w
-                        r += data[tap * 2 + 1] * w
+                        l += dataScratch[tap * 2] * w
+                        r += dataScratch[tap * 2 + 1] * w
                     }
                     norm += w
                 }
-                output[outputFrames * 2] = if (norm != 0.0) (l / norm).toFloat() else 0f
-                output[outputFrames * 2 + 1] = if (norm != 0.0) (r / norm).toFloat() else 0f
+                outputScratch[outputFrames * 2] = if (norm != 0.0) (l / norm).toFloat() else 0f
+                outputScratch[outputFrames * 2 + 1] = if (norm != 0.0) (r / norm).toFloat() else 0f
                 outputFrames++
                 phase += ratio
             }
+
             val keepFrom = (floor(phase).toInt() - half - 1).coerceIn(0, total)
             carryFrames = total - keepFrom
-            carry = data.copyOfRange(keepFrom * 2, total * 2)
+            val carrySamples = carryFrames * 2
+            if (carry.size < carrySamples) carry = FloatArray(max(carrySamples, carry.size * 2))
+            dataScratch.copyInto(carry, 0, keepFrom * 2, total * 2)
             phase -= keepFrom
-            return output.copyOf(outputFrames * 2)
+
+            chunk.samples = outputScratch
+            chunk.sampleCount = outputFrames * 2
+            return chunk
         }
     }
 
-    companion object { private const val TAG = "SonicMixDecoder"; private const val MAX_FRAMES = 2048 }
+    private class PcmChunk(var samples: FloatArray = FloatArray(0), var sampleCount: Int = 0)
+
+    companion object {
+        private const val TAG = "SonicMixDecoder"
+        private const val MAX_FRAMES = 2048
+        private val EMPTY_PCM = FloatArray(0)
+    }
 }

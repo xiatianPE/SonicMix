@@ -4,6 +4,7 @@
 #include <cmath>
 #include <chrono>
 #include <thread>
+#include <cstring>
 
 #define SM_TAG "SonicMixAudio"
 #define SM_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, SM_TAG, __VA_ARGS__)
@@ -21,8 +22,13 @@ bool RingBuffer::write(const float* src, uint32_t frames) noexcept {
     if (frames > kCapacityFrames - used) return false;
 
     const uint32_t sampleIndex = (write & kRingMask) * 2u;
-    for (uint32_t i = 0; i < frames * 2u; ++i)
-        samples_[(sampleIndex + i) & (kCapacityFrames * 2u - 1u)] = src[i];
+    const uint32_t sampleCount = frames * 2u;
+    const uint32_t firstCount = std::min(sampleCount, kCapacityFrames * 2u - sampleIndex);
+    std::memcpy(samples_.data() + sampleIndex, src, firstCount * sizeof(float));
+    if (firstCount < sampleCount) {
+        std::memcpy(samples_.data(), src + firstCount,
+                    (sampleCount - firstCount) * sizeof(float));
+    }
 
     // A clear can race the copy. Never publish a block from an old generation.
     if (clearGeneration_.load(std::memory_order_acquire) != generation) return false;
@@ -54,8 +60,13 @@ uint32_t RingBuffer::read(float* dst, uint32_t frames) noexcept {
     const uint32_t count = std::min(frames, available);
 
     const uint32_t sampleIndex = (read & kRingMask) * 2u;
-    for (uint32_t i = 0; i < count * 2u; ++i)
-        dst[i] = samples_[(sampleIndex + i) & (kCapacityFrames * 2u - 1u)];
+    const uint32_t sampleCount = count * 2u;
+    const uint32_t firstCount = std::min(sampleCount, kCapacityFrames * 2u - sampleIndex);
+    std::memcpy(dst, samples_.data() + sampleIndex, firstCount * sizeof(float));
+    if (firstCount < sampleCount) {
+        std::memcpy(dst + firstCount, samples_.data(),
+                    (sampleCount - firstCount) * sizeof(float));
+    }
     if (count < frames) {
         std::fill(dst + count * 2u, dst + frames * 2u, 0.0f);
         underrunFrames_.fetch_add(frames - count, std::memory_order_relaxed);
