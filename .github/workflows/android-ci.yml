@@ -11,7 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-ci-${{ github.ref }}
+  # Push and pull_request events for the same branch share one runner slot.
+  group: android-ci-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
