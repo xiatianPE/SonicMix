@@ -350,7 +350,12 @@ fun SonicMixPlayerUi(
                             }
                             Spacer(Modifier.weight(1f))
                             Box {
-                                IconButton(onClick = { showOutputDeviceMenu = true }) {
+                                IconButton(
+                                    onClick = { showOutputDeviceMenu = true },
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                ) {
                                     Icon(Icons.Rounded.Speaker, "切换播放设备", tint = TextMain)
                                 }
                                 val audioManager = remember(context) {
@@ -363,32 +368,69 @@ fun SonicMixPlayerUi(
                                 DropdownMenu(
                                     expanded = showOutputDeviceMenu,
                                     onDismissRequest = { showOutputDeviceMenu = false },
+                                    modifier = Modifier
+                                        .width(304.dp)
+                                        .background(SurfaceCard, RoundedCornerShape(22.dp)),
                                 ) {
-                                    DropdownMenuItem(
-                                        text = { Text("系统默认扬声器") },
-                                        trailingIcon = {
-                                            if (selectedOutputDeviceId == -1) Icon(Icons.Rounded.Check, null)
-                                        },
-                                        onClick = {
-                                            val changed = NativeAudio.nativeSetOutputDeviceId(-1)
-                                            if (changed) selectedOutputDeviceId = -1
-                                            else android.widget.Toast.makeText(context, "切换播放设备失败，已尝试恢复原设备", android.widget.Toast.LENGTH_SHORT).show()
-                                            showOutputDeviceMenu = false
-                                        },
-                                    )
-                                    outputDevices.forEach { device ->
-                                        DropdownMenuItem(
-                                            text = { Text(outputDeviceLabel(device)) },
-                                            trailingIcon = {
-                                                if (selectedOutputDeviceId == device.id) Icon(Icons.Rounded.Check, null)
-                                            },
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                Modifier.size(38.dp).clip(RoundedCornerShape(12.dp))
+                                                    .background(DeckB.copy(alpha = 0.14f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(Icons.Rounded.GraphicEq, null, tint = DeckB, modifier = Modifier.size(21.dp))
+                                            }
+                                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                                Text("播放输出", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                                Text("选择声音播放到的设备", color = Muted, fontSize = 10.sp)
+                                            }
+                                            Text("${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+                                        Spacer(Modifier.height(7.dp))
+                                        Text("推荐输出", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 5.dp, bottom = 4.dp))
+                                        OutputDeviceMenuRow(
+                                            icon = Icons.Rounded.VolumeUp,
+                                            title = "系统默认",
+                                            subtitle = "由 Android 自动选择当前输出",
+                                            selected = selectedOutputDeviceId == -1,
                                             onClick = {
-                                                val changed = NativeAudio.nativeSetOutputDeviceId(device.id)
-                                                if (changed) selectedOutputDeviceId = device.id
-                                                else android.widget.Toast.makeText(context, "该设备不可用，已尝试恢复原设备", android.widget.Toast.LENGTH_SHORT).show()
+                                                val changed = NativeAudio.nativeSetOutputDeviceId(-1)
+                                                if (changed) selectedOutputDeviceId = -1
+                                                else android.widget.Toast.makeText(context, "切换播放设备失败，已尝试恢复原设备", android.widget.Toast.LENGTH_SHORT).show()
                                                 showOutputDeviceMenu = false
                                             },
                                         )
+                                        Spacer(Modifier.height(7.dp))
+                                        HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+                                        Spacer(Modifier.height(7.dp))
+                                        Text("可用设备", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 5.dp, bottom = 4.dp))
+                                        if (outputDevices.isEmpty()) {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Icon(Icons.Rounded.Info, null, tint = Muted, modifier = Modifier.size(18.dp))
+                                                Text("暂未发现其他输出设备", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 9.dp))
+                                            }
+                                        } else {
+                                            outputDevices.forEach { device ->
+                                                OutputDeviceMenuRow(
+                                                    icon = outputDeviceIcon(device),
+                                                    title = outputDeviceLabel(device),
+                                                    subtitle = outputDeviceDescription(device),
+                                                    selected = selectedOutputDeviceId == device.id,
+                                                    onClick = {
+                                                        val changed = NativeAudio.nativeSetOutputDeviceId(device.id)
+                                                        if (changed) selectedOutputDeviceId = device.id
+                                                        else android.widget.Toast.makeText(context, "该设备不可用，已尝试恢复原设备", android.widget.Toast.LENGTH_SHORT).show()
+                                                        showOutputDeviceMenu = false
+                                                    },
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -946,6 +988,77 @@ private fun DeckLine(color: Color, track: Track?, active: Boolean, bpmById: Map<
             Text(time(positionMs()), color = color.copy(alpha = .8f), fontSize = 10.sp)
         }
         track?.let { bpmById[it.id]?.let { bpm -> Text("$bpm BPM", color = Muted, fontSize = 10.sp) } }
+    }
+}
+
+@Composable
+private fun OutputDeviceMenuRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) DeckB.copy(alpha = 0.13f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
+                .background(if (selected) DeckB.copy(alpha = 0.18f) else SurfaceHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = if (selected) DeckB else TextMain.copy(alpha = 0.82f), modifier = Modifier.size(19.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 10.dp, end = 6.dp)) {
+            Text(title, color = if (selected) DeckB else TextMain, fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = Muted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (selected) {
+            Icon(Icons.Rounded.CheckCircle, null, tint = DeckB, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+private fun outputDeviceIcon(device: AudioDeviceInfo): androidx.compose.ui.graphics.vector.ImageVector {
+    return when (device.type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> Icons.Rounded.Speaker
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> Icons.Rounded.Smartphone
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> Icons.Rounded.Headphones
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> Icons.Rounded.Bluetooth
+        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_USB_DEVICE,
+        AudioDeviceInfo.TYPE_USB_ACCESSORY -> Icons.Rounded.Usb
+        AudioDeviceInfo.TYPE_HDMI,
+        AudioDeviceInfo.TYPE_HDMI_ARC,
+        AudioDeviceInfo.TYPE_HDMI_EARC -> Icons.Rounded.Tv
+        else -> Icons.Rounded.Devices
+    }
+}
+
+private fun outputDeviceDescription(device: AudioDeviceInfo): String {
+    return when (device.type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "内置扬声器"
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "手机听筒"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "有线耳麦"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "蓝牙连接"
+        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_USB_DEVICE,
+        AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB 音频设备"
+        AudioDeviceInfo.TYPE_HDMI,
+        AudioDeviceInfo.TYPE_HDMI_ARC,
+        AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI 音频输出"
+        else -> "外部音频设备"
     }
 }
 
