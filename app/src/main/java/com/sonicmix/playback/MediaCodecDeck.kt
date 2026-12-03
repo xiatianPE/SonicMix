@@ -89,7 +89,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             require(track >= 0) { "No supported audio track found" }
             val selectedFormat = requireNotNull(source) { "No supported audio format" }
             extractor.selectTrack(track)
-            codec = MediaCodec.createDecoderByType(selectedFormat.getString(MediaFormat.KEY_MIME)!!)
+            val mime = selectedFormat.getString(MediaFormat.KEY_MIME)!!
+            val decoderMode = app.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
+                .getString("decoder_mode", DecoderCatalog.MODE_SYSTEM) ?: DecoderCatalog.MODE_SYSTEM
+            codec = DecoderCatalog.createDecoder(mime, decoderMode)
             codec.configure(selectedFormat, null, null, 0)
             codec.start()
             // MediaCodec does not expose a public state property; track the documented lifecycle transitions here.
