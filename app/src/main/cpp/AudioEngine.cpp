@@ -340,12 +340,30 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
             continue;
         }
 
-        float peak = 0.0f;
-        for (uint32_t n = 0; n < limiterCount_; ++n) {
-            const uint32_t index = (limiterRead_ + n) % (kLookaheadFrames + 1u);
-            peak = std::max(peak, std::abs(limiterDelay_[index * 2u]));
-            peak = std::max(peak, std::abs(limiterDelay_[index * 2u + 1u]));
+        // Maintain the maximum stereo sample peak in a monotonic deque.
+        // Each frame enters once and leaves once: O(1) amortized instead of
+        // rescanning the complete look-ahead window for every output frame.
+        const uint64_t sequence = limiterInputFrames_++;
+        const float framePeak = std::max(std::abs(limiterDelay_[write * 2u]),
+                                         std::abs(limiterDelay_[write * 2u + 1u]));
+        while (limiterPeakCount_ > 0) {
+            const uint32_t front = limiterPeakHead_;
+            if (limiterPeakSequence_[front] + kLookaheadFrames >= sequence) break;
+            limiterPeakHead_ = (limiterPeakHead_ + 1u) % (kLookaheadFrames + 1u);
+            --limiterPeakCount_;
         }
+        while (limiterPeakCount_ > 0) {
+            const uint32_t back = (limiterPeakHead_ + limiterPeakCount_ - 1u) %
+                                  (kLookaheadFrames + 1u);
+            if (limiterPeakValues_[back] > framePeak) break;
+            --limiterPeakCount_;
+        }
+        const uint32_t insert = (limiterPeakHead_ + limiterPeakCount_) %
+                                (kLookaheadFrames + 1u);
+        limiterPeakSequence_[insert] = sequence;
+        limiterPeakValues_[insert] = framePeak;
+        ++limiterPeakCount_;
+        const float peak = limiterPeakValues_[limiterPeakHead_];
         const float targetGain = peak > kCeiling ? kCeiling / peak : 1.0f;
         if (targetGain < limiterGain_) limiterGain_ = targetGain; // instant attack
         else limiterGain_ = 1.0f - (1.0f - limiterGain_) * limiterReleaseCoeff_;

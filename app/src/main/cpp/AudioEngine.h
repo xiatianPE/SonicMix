@@ -102,6 +102,13 @@ private:
     uint32_t limiterRead_{0};
     uint32_t limiterWrite_{0};
     uint32_t limiterCount_{0};
+    // Monotonic queue for the sliding stereo peak window; fixed storage keeps
+    // the real-time callback allocation-free.
+    std::array<float, kLookaheadFrames + 1> limiterPeakValues_{};
+    std::array<uint64_t, kLookaheadFrames + 1> limiterPeakSequence_{};
+    uint32_t limiterPeakHead_{0};
+    uint32_t limiterPeakCount_{0};
+    uint64_t limiterInputFrames_{0};
     float limiterGain_{1.0f};
     const float limiterReleaseCoeff_;
 
