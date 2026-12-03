@@ -49,6 +49,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -223,15 +225,27 @@ fun SonicMixPlayerUi(
         val capsuleHazeStyle = HazeStyle(
             backgroundColor = Color.Transparent,
             tints = listOf(HazeTint(neutralTint)),
-            blurRadius = 24.dp,
+            blurRadius = 6.dp,
             noiseFactor = 0f,
             fallbackTint = HazeTint(neutralTint),
         )
-        val glassShader = remember {
-            if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LiquidGlassAgsl) else null
-        }
-        val glassRenderEffect = remember(glassShader) {
-            glassShader?.let { AndroidRenderEffect.createRuntimeShaderEffect(it, "composable").asComposeRenderEffect() }
+        // 胶囊尺寸变化后重新创建 RenderEffect：必须先设置 uniform，再创建效果（创建时会快照 uniform）。
+        var capsuleSize by remember { mutableStateOf(IntSize.Zero) }
+        val glassRenderEffect = remember(capsuleSize) {
+            if (Build.VERSION.SDK_INT >= 33 && capsuleSize.width > 0 && capsuleSize.height > 0) {
+                val w = capsuleSize.width.toFloat()
+                val h = capsuleSize.height.toFloat()
+                val shader = RuntimeShader(LiquidGlassAgsl).apply {
+                    setFloatUniform("resolution", w, h)
+                    setFloatUniform("cornerRadius", h * 0.5f)
+                    setFloatUniform("refraction", 22f)
+                    setFloatUniform("edgeWidth", h * 0.5f)
+                    setFloatUniform("dispersion", 0.06f)
+                    setFloatUniform("rimWidth", 2f)
+                    setFloatUniform("rimIntensity", 0.42f)
+                }
+                AndroidRenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()
+            } else null
         }
         val capsuleFallback = Brush.verticalGradient(
             if (isDark) listOf(
@@ -340,17 +354,8 @@ fun SonicMixPlayerUi(
                                 .then(
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                         Modifier
-                                            .graphicsLayer {
-                                                if (Build.VERSION.SDK_INT >= 33 && glassRenderEffect != null) {
-                                                    renderEffect = glassRenderEffect
-                                                    glassShader?.setFloatUniform("resolution", size.width, size.height)
-                                                    glassShader?.setFloatUniform("cornerRadius", size.height * 0.5f)
-                                                    glassShader?.setFloatUniform("refraction", 2.4f)
-                                                    glassShader?.setFloatUniform("edgeWidth", 18f)
-                                                    glassShader?.setFloatUniform("rimWidth", 2f)
-                                                    glassShader?.setFloatUniform("rimIntensity", 0.42f)
-                                                }
-                                            }
+                                            .onSizeChanged { capsuleSize = it }
+                                            .graphicsLayer { renderEffect = glassRenderEffect }
                                             .hazeEffect(state = hazeState, style = capsuleHazeStyle) {
                                                 blurEnabled = true
                                             }
