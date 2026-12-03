@@ -44,10 +44,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
@@ -222,12 +225,12 @@ fun SonicMixPlayerUi(
 
     SonicTheme(themeMode) {
         val isDark = LocalSonicPalette.current.dark
-        val neutralTint = if (isDark) Color.White.copy(alpha = 0.035f) else Color.Black.copy(alpha = 0.025f)
-        // 纯中性透明材质：不读取、不混入专辑封面颜色。
+        val neutralTint = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.16f)
+        // 中性材质：不混入专辑封面颜色；高斯模糊取中等半径，背景仍可辨认，不会糊成一片。
         val capsuleHazeStyle = HazeStyle(
-            backgroundColor = Color.Transparent,
+            backgroundColor = if (isDark) Color(0xFF050507) else Color(0xFFF3F4F9),
             tints = listOf(HazeTint(neutralTint)),
-            blurRadius = 22.dp,
+            blurRadius = 14.dp,
             noiseFactor = 0f,
             fallbackTint = HazeTint(neutralTint),
         )
@@ -240,11 +243,12 @@ fun SonicMixPlayerUi(
                 val shader = RuntimeShader(LiquidGlassAgsl).apply {
                     setFloatUniform("resolution", w, h)
                     setFloatUniform("cornerRadius", h * 0.5f)
-                    setFloatUniform("refraction", 22f)
-                    setFloatUniform("edgeWidth", h * 0.5f)
-                    setFloatUniform("dispersion", 0.06f)
-                    setFloatUniform("rimWidth", 2f)
-                    setFloatUniform("rimIntensity", 0.42f)
+                    setFloatUniform("refraction", 20f)
+                    setFloatUniform("edgeWidth", h * 0.55f)
+                    setFloatUniform("dispersion", 0.045f)
+                    setFloatUniform("lens", 0.05f)
+                    setFloatUniform("rimWidth", 2.5f)
+                    setFloatUniform("rimIntensity", 0.55f)
                 }
                 AndroidRenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()
             } else null
@@ -271,11 +275,15 @@ fun SonicMixPlayerUi(
                 Color.Black.copy(alpha = 0.10f),
             )
         )
-        Box(
-            Modifier.fillMaxSize().ambientBackground(
-                animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
+        Box(Modifier.fillMaxSize()) {
+            // 流光底景同时作为 Haze 源：胶囊后面始终有不透明的彩色内容可供高斯模糊与折射。
+            Box(
+                Modifier.fillMaxSize()
+                    .hazeSource(state = hazeState)
+                    .ambientBackground(
+                        animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
+                    )
             )
-        ) {
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Box(Modifier.fillMaxSize().statusBarsPadding()) {
                 LazyColumn(
@@ -403,6 +411,22 @@ fun SonicMixPlayerUi(
                                                 Color.Black.copy(alpha = if (isDark) 0.065f else 0.035f),
                                             )
                                         )
+                                    )
+                                    .then(
+                                        if (Build.VERSION.SDK_INT < 33) {
+                                            // 无 AGSL 的旧系统：用顶部长条光泽 + 底部压暗，近似水滴凸面感
+                                            Modifier.drawBehind {
+                                                drawRoundRect(
+                                                    brush = Brush.verticalGradient(
+                                                        listOf(Color.White.copy(alpha = .30f), Color.Transparent),
+                                                        endY = size.height * .55f,
+                                                    ),
+                                                    topLeft = Offset(size.width * .10f, size.height * .07f),
+                                                    size = Size(size.width * .80f, size.height * .36f),
+                                                    cornerRadius = CornerRadius(size.height * .18f),
+                                                )
+                                            }
+                                        } else Modifier
                                     )
                                     .border(1.dp, capsuleHighlight, capsuleShape)
                             )
