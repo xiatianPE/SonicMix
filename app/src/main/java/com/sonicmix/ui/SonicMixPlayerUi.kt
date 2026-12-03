@@ -225,7 +225,7 @@ fun SonicMixPlayerUi(
         val capsuleHazeStyle = HazeStyle(
             backgroundColor = Color.Transparent,
             tints = listOf(HazeTint(neutralTint)),
-            blurRadius = 6.dp,
+            blurRadius = 22.dp,
             noiseFactor = 0f,
             fallbackTint = HazeTint(neutralTint),
         )
@@ -329,116 +329,116 @@ fun SonicMixPlayerUi(
                         }
                     }
                 }
-                if (current != null) {
-                    // 背景单独进入 Haze + AGSL 图层，前景封面、文字和按钮保持原始清晰度。
-                    val capsuleShape = RoundedCornerShape(50)
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = navBottom + 8.dp)
-                            .padding(horizontal = 14.dp)
-                            .fillMaxWidth()
-                            .shadow(
-                                elevation = 18.dp,
-                                shape = capsuleShape,
-                                clip = false,
-                                ambientColor = Color.Black.copy(alpha = 0.16f),
-                                spotColor = Color.Black.copy(alpha = 0.20f),
-                            )
-                            .clip(capsuleShape)
-                            .clickable { showNowPlaying = true }
-                    ) {
+                // 迷你播放器与搜索按钮并排，统一底部基线。
+            Box(
+                Modifier.align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = navBottom + 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (current != null) {
+                        val activeMiniLyric = lyricsResult.lines.getOrNull(lyricIndexState.value)
+                            ?: lyricsResult.lines.firstOrNull()
+                        val miniLyricText = when {
+                            activeMiniLyric == null -> if (lyricsLoading) "正在获取歌词…" else "暂无歌词"
+                            showTranslation -> activeMiniLyric.translatedText.ifBlank { activeMiniLyric.originalText }
+                            else -> activeMiniLyric.originalText
+                        }
+                        val capsuleShape = RoundedCornerShape(50)
                         Box(
                             Modifier
-                                .matchParentSize()
-                                .then(
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        Modifier
-                                            .onSizeChanged { capsuleSize = it }
-                                            .graphicsLayer { renderEffect = glassRenderEffect }
-                                            .hazeEffect(state = hazeState, style = capsuleHazeStyle) {
-                                                blurEnabled = true
-                                            }
-                                    } else {
-                                        Modifier.background(capsuleFallback)
-                                    }
+                                .width(244.dp)
+                                .height(66.dp)
+                                .shadow(
+                                    elevation = 18.dp,
+                                    shape = capsuleShape,
+                                    clip = false,
+                                    ambientColor = Color.Black.copy(alpha = 0.18f),
+                                    spotColor = Color.Black.copy(alpha = 0.22f),
                                 )
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = if (isDark) 0.055f else 0.075f),
-                                            Color.Transparent,
-                                            Color.Black.copy(alpha = if (isDark) 0.045f else 0.025f),
+                                .clip(capsuleShape)
+                                .clickable { showNowPlaying = true }
+                        ) {
+                            Box(
+                                Modifier
+                                    .matchParentSize()
+                                    .then(
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                            Modifier
+                                                .onSizeChanged { capsuleSize = it }
+                                                .graphicsLayer { renderEffect = glassRenderEffect }
+                                                .hazeEffect(state = hazeState, style = capsuleHazeStyle) {
+                                                    blurEnabled = true
+                                                }
+                                        } else {
+                                            Modifier.background(capsuleFallback)
+                                        }
+                                    )
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = if (isDark) 0.075f else 0.10f),
+                                                Color.Transparent,
+                                                Color.Black.copy(alpha = if (isDark) 0.065f else 0.035f),
+                                            )
                                         )
                                     )
-                                )
-                                .border(1.dp, capsuleHighlight, capsuleShape)
-                        )
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 8.dp),
-                            ) {
-                                Cover(current, 46.dp, corner = 23.dp)
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text(current.title, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text(current.artist, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                IconButton(onClick = onTogglePlayback) {
-                                    AnimatedContent(isPlaying, label = "mini-play-pause") { playing ->
-                                        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (playing) "暂停" else "播放", tint = TextMain,
-                                            modifier = Modifier.size(28.dp))
-                                    }
-                                }
-                                IconButton(onClick = onNext) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain) }
-                            }
-                            LinearProgressIndicator(
-                                progress = { if (currentDurationMs > 0) (positionMs().toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f },
-                                modifier = Modifier.fillMaxWidth().padding(start = 26.dp, end = 26.dp, top = 5.dp, bottom = 9.dp).height(3.dp).clip(CircleShape),
-                                color = if (isDark) Color.White.copy(alpha = .82f) else Color.Black.copy(alpha = .72f),
-                                trackColor = if (isDark) Color.White.copy(alpha = .20f) else Color.Black.copy(alpha = .16f),
-                                gapSize = 0.dp,
-                                drawStopIndicator = {},
+                                    .border(1.dp, capsuleHighlight, capsuleShape)
                             )
+                            Column(
+                                Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(
+                                    current.title,
+                                    color = TextMain,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    miniLyricText,
+                                    color = Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontSize = 10.sp,
+                                )
+                            }
                         }
                     }
-                }
-            }
-
-            // 右下角悬浮搜索：与迷你播放器统一使用中性毛玻璃
-            Column(
-                Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 18.dp, bottom = navBottom + if (current != null) 102.dp else 18.dp),
-                horizontalAlignment = Alignment.End,
-            ) {
-                AnimatedVisibility(visible = showSearch) {
-                    SurfacePanel(
-                        Modifier.width(240.dp).padding(bottom = 8.dp),
-                        shape = RoundedCornerShape(22.dp),
-                        contentPadding = 8.dp,
-                    ) {
-                        OutlinedTextField(
-                            value = query, onValueChange = { query = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true, placeholder = { Text("搜索歌名或歌手") },
-                            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                            trailingIcon = { IconButton(onClick = { showSearch = false; query = "" }) { Icon(Icons.Rounded.Close, "关闭搜索") } },
-                            shape = CircleShape,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = DeckA.copy(alpha = .7f), unfocusedBorderColor = Color.Transparent,
-                                focusedContainerColor = GlassSolid, unfocusedContainerColor = GlassSolid,
-                                focusedTextColor = TextMain, unfocusedTextColor = TextMain,
-                            ),
+                    Column(horizontalAlignment = Alignment.End) {
+                        AnimatedVisibility(visible = showSearch) {
+                            SurfacePanel(
+                                Modifier.width(240.dp).padding(bottom = 8.dp),
+                                shape = RoundedCornerShape(22.dp),
+                                contentPadding = 8.dp,
+                            ) {
+                                OutlinedTextField(
+                                    value = query, onValueChange = { query = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true, placeholder = { Text("搜索歌名或歌手") },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                    trailingIcon = { IconButton(onClick = { showSearch = false; query = "" }) { Icon(Icons.Rounded.Close, "关闭搜索") } },
+                                    shape = CircleShape,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = DeckA.copy(alpha = .7f), unfocusedBorderColor = Color.Transparent,
+                                        focusedContainerColor = GlassSolid, unfocusedContainerColor = GlassSolid,
+                                        focusedTextColor = TextMain, unfocusedTextColor = TextMain,
+                                    ),
+                                )
+                            }
+                        }
+                        GlassIconButton(
+                            Icons.Rounded.Search, "搜索",
+                            onClick = { showSearch = !showSearch },
+                            size = 52.dp,
                         )
                     }
                 }
-                GlassIconButton(
-                    Icons.Rounded.Search, "搜索",
-                    onClick = { showSearch = !showSearch },
-                    size = 52.dp,
-                )
             }
 
             AnimatedVisibility(
