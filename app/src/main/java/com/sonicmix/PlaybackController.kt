@@ -109,6 +109,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
     private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", Context.MODE_PRIVATE) }
+    private val loudnessPrefs by lazy { ctx.getSharedPreferences("sonicmix_loudness_cache", Context.MODE_PRIVATE) }
+    private val pendingLoudnessTracks = ArrayDeque<Track>()
+    private var loudnessGeneration = 0
+    private var loudnessWorker: Job? = null
+    private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
     var preGainDb by mutableFloatStateOf(3f)
         private set
@@ -286,7 +291,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 bpmAnalyzing.clear()
                 refreshBpmSnapshots()
                 scheduleBpmAnalysis(found)
-                status = "找到 ${found.size} 首歌曲（已去重，BPM 后台分析中）"
+                scheduleLoudnessAnalysis(found)
+                status = "找到 ${found.size} 首歌曲（已去重，BPM 与音量一致性后台分析中）"
                 if (found.isEmpty()) status = "没有找到时长达到 45 秒的音乐"
                 publishPlayerState()
             } catch (t: Throwable) {
@@ -312,6 +318,67 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         refreshBpmSnapshots()
         pumpBpmWorkers()
+    }
+
+    private fun loudnessCacheKey(track: Track): String =
+        "v1:${track.filePath}:${track.fileSizeBytes}:${track.modifiedTimeSec}"
+
+    private fun normalizationGain(track: Track): Float {
+        val key = loudnessCacheKey(track)
+        val lufs = loudnessPrefs.getFloat("$key:lufs", Float.NaN)
+        val peak = loudnessPrefs.getFloat("$key:peak", 0f)
+        if (!lufs.isFinite() || peak <= 0f) return 1f
+        val wantedDb = -14f - lufs
+        val peakDb = 20f * kotlin.math.log10(peak.coerceAtLeast(0.000001f))
+        val peakLimitedDb = minOf(wantedDb, 6f, -1f - peakDb).coerceIn(-12f, 6f)
+        return Math.pow(10.0, peakLimitedDb.toDouble() / 20.0).toFloat()
+    }
+
+    private fun assignDeckTrack(deckIndex: Int, track: Track) {
+        deckTrackIds[deckIndex] = track.id
+        NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
+    }
+
+    /** One background decoder at a time; never shares a live playback decoder. */
+    private fun scheduleLoudnessAnalysis(items: List<Track>) {
+        loudnessGeneration++
+        val generation = loudnessGeneration
+        loudnessWorker?.cancel()
+        pendingLoudnessTracks.clear()
+        items.forEach { track ->
+            val key = loudnessCacheKey(track)
+            val lufs = loudnessPrefs.getFloat("$key:lufs", Float.NaN)
+            val peak = loudnessPrefs.getFloat("$key:peak", 0f)
+            if (!lufs.isFinite() || peak <= 0f) pendingLoudnessTracks.addLast(track)
+        }
+        loudnessWorker = activityScope.launch {
+            while (pendingLoudnessTracks.isNotEmpty() && generation == loudnessGeneration) {
+                val track = pendingLoudnessTracks.removeFirst()
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        com.sonicmix.library.LoudnessAnalyzer.analyze(ctx, track.uri)
+                    }
+                    if (generation != loudnessGeneration) break
+                    if (result != null) {
+                        val key = loudnessCacheKey(track)
+                        loudnessPrefs.edit()
+                            .putFloat("$key:lufs", result.integratedLufs)
+                            .putFloat("$key:peak", result.samplePeak)
+                            .apply()
+                        for (deckIndex in 0..1) {
+                            if (deckTrackIds[deckIndex] == track.id) {
+                                NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
+                            }
+                        }
+                        Log.i("SonicMixLoudness", "cached ${track.title}: ${result.integratedLufs} LUFS peak=${result.samplePeak}")
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    Log.w("SonicMixLoudness", "Analysis failed for ${track.title}", error)
+                }
+            }
+        }
     }
 
     /** Starts at most two BPM decoders; queued tracks do not each create a waiting coroutine. */
@@ -449,6 +516,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             crossfadeValue = 0f
             NativeAudio.nativeSetGain(0, 1f)
             NativeAudio.nativeSetGain(1, 0f)
+            deckTrackIds[0] = null
+            deckTrackIds[1] = null
+            NativeAudio.nativeSetNormalizationGain(0, 1f)
+            NativeAudio.nativeSetNormalizationGain(1, 1f)
+            assignDeckTrack(activeDeck, track)
             deck(activeDeck).start(track.uri)
             positionMs = 0L
             positionBaseMs = 0L
@@ -486,6 +558,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val next = nextTrackIndex() ?: return
         mixTargetDeck = 1 - activeDeck
         NativeAudio.nativeSetGain(mixTargetDeck, 0f)
+        assignDeckTrack(mixTargetDeck, tracks[next])
         deck(mixTargetDeck).start(tracks[next].uri)
     }
 
@@ -795,6 +868,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         pendingBpmTracks.clear()
         bpmWorkerJobs.toList().forEach { it.cancel() }
         bpmWorkerJobs.clear()
+        loudnessGeneration++
+        loudnessWorker?.cancel()
+        loudnessWorker = null
+        pendingLoudnessTracks.clear()
         activityScope.cancel()
         deckA.release()
         deckB.release()
