@@ -269,48 +269,53 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                     else -> 0f
                 }
             }
-            downmix(channelSamples, result, frame * 2)
+            downmix(channelSamples, channels, result, frame * 2)
         }
         return requiredSamples
     }
 
     // Assumed channel order: FL, FR, FC, LFE, BL, BR, SL, SR.
-    private fun downmix(c: FloatArray, out: FloatArray, offset: Int) {
-        if (c.size == 1) {
-            out[offset] = c[0]; out[offset + 1] = c[0]
-            return
+    // Use the actual decoded channel count, not channelScratch's fixed capacity.
+    private fun downmix(c: FloatArray, channelCount: Int, out: FloatArray, offset: Int) {
+        when (channelCount) {
+            1 -> {
+                out[offset] = c[0]
+                out[offset + 1] = c[0]
+            }
+            2 -> {
+                // Preserve stereo PCM at unity gain; do not apply surround fold-down attenuation.
+                out[offset] = c[0]
+                out[offset + 1] = c[1]
+            }
+            else -> {
+                val k = 0.70710678f
+                val left: Float
+                val right: Float
+                when (channelCount) {
+                    3 -> { // FL, FR, FC
+                        left = c[0] + c[2] * k
+                        right = c[1] + c[2] * k
+                    }
+                    4 -> { // Quad: FL, FR, BL, BR
+                        left = c[0] + c[2] * k
+                        right = c[1] + c[3] * k
+                    }
+                    5 -> { // FL, FR, FC, BL, BR
+                        left = c[0] + c[2] * k + c[3] * k
+                        right = c[1] + c[2] * k + c[4] * k
+                    }
+                    else -> { // FL, FR, FC, LFE, BL, BR, SL, SR
+                        val center = c[2] * k
+                        val low = c[3] * 0.31622777f
+                        left = c[0] + center + low + c[4] * k + c[6] * k
+                        right = c[1] + center + low + c[5] * k + c[7] * k
+                    }
+                }
+                // Keep a conservative fold-down headroom only for multichannel sources.
+                out[offset] = left / 2.5f
+                out[offset + 1] = right / 2.5f
+            }
         }
-        if (c.size == 2) {
-            out[offset] = c[0]; out[offset + 1] = c[1]
-            return
-        }
-        val k = 0.70710678f
-        val left: Float
-        val right: Float
-        when (c.size) {
-            3 -> { // FL, FR, FC
-                left = c[0] + c[2] * k
-                right = c[1] + c[2] * k
-            }
-            4 -> { // Quad: FL, FR, BL, BR
-                left = c[0] + c[2] * k
-                right = c[1] + c[3] * k
-            }
-            5 -> { // FL, FR, FC, BL, BR
-                left = c[0] + c[2] * k + c[3] * k
-                right = c[1] + c[2] * k + c[4] * k
-            }
-            else -> { // FL, FR, FC, LFE, BL, BR, SL, SR
-                val center = c[2] * k
-                val low = c[3] * 0.31622777f
-                left = c[0] + center + low + c.getOrElse(4) { 0f } * k + c.getOrElse(6) { 0f } * k
-                right = c[1] + center + low + c.getOrElse(5) { 0f } * k + c.getOrElse(7) { 0f } * k
-            }
-        }
-        // Preserve overs that result from fold-down; the master look-ahead
-        // limiter is the single place where the final bus is gain-limited.
-        out[offset] = left / 2.5f
-        out[offset + 1] = right / 2.5f
     }
 
     private suspend fun pushAll(pcm: FloatArray, sampleCount: Int): DeckCommand.Seek? {
