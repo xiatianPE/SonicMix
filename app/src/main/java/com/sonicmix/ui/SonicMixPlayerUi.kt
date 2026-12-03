@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.layout.ContentScale
@@ -359,6 +361,24 @@ fun SonicMixPlayerUi(
                                     spotColor = Color.Black.copy(alpha = 0.22f),
                                 )
                                 .clip(capsuleShape)
+                                .pointerInput(current?.id) {
+                                    var dragDistance = 0f
+                                    detectHorizontalDragGestures(
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragDistance += dragAmount
+                                        },
+                                        onDragEnd = {
+                                            val threshold = 48.dp.toPx()
+                                            when {
+                                                dragDistance <= -threshold -> onNext()
+                                                dragDistance >= threshold -> onPrevious()
+                                            }
+                                            dragDistance = 0f
+                                        },
+                                        onDragCancel = { dragDistance = 0f },
+                                    )
+                                }
                         ) {
                             Box(
                                 Modifier
@@ -401,19 +421,13 @@ fun SonicMixPlayerUi(
                                     Text(miniLyricText, color = Muted, maxLines = 1,
                                         overflow = TextOverflow.Ellipsis, fontSize = 9.sp)
                                 }
-                                Box(Modifier.size(28.dp).clip(CircleShape).clickable { onPrevious() }, contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(17.dp))
-                                }
-                                Box(Modifier.size(30.dp).clip(CircleShape).clickable { onTogglePlayback() }, contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(34.dp).clip(CircleShape).clickable { onTogglePlayback() }, contentAlignment = Alignment.Center) {
                                     Icon(
                                         if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                         if (isPlaying) "暂停" else "播放",
                                         tint = TextMain,
-                                        modifier = Modifier.size(21.dp),
+                                        modifier = Modifier.size(23.dp),
                                     )
-                                }
-                                Box(Modifier.size(28.dp).clip(CircleShape).clickable { onNext() }, contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(17.dp))
                                 }
                             }
                         }
