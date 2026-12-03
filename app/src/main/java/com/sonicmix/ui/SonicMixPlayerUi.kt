@@ -13,6 +13,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -709,6 +710,11 @@ private fun NowPlayingSeekBar(
     val progress = if (durationMs > 0) (position.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val seekInteraction = remember { MutableInteractionSource() }
     val seekDragged by seekInteraction.collectIsDraggedAsState()
+    val thumbSize by animateDpAsState(
+        targetValue = if (seekDragged) 16.dp else 11.dp,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "seekThumbSize",
+    )
     Slider(
         value = if (seeking) seekProgress else progress,
         interactionSource = seekInteraction,
@@ -717,9 +723,27 @@ private fun NowPlayingSeekBar(
             onSeek((seekProgress * durationMs).toLong())
             seeking = false
         },
-        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .24f)),
-        thumb = { Box(Modifier.size(if (seekDragged) 19.dp else 14.dp).clip(CircleShape).background(Color.White)) },
-        track = { sliderState -> SliderDefaults.Track(sliderState = sliderState, drawStopIndicator = null, thumbTrackGapSize = 0.dp) },
+        colors = SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color.White,
+            inactiveTrackColor = Color.White.copy(alpha = 0.20f),
+        ),
+        thumb = {
+            Box(
+                Modifier
+                    .size(thumbSize)
+                    .clip(CircleShape)
+                    .background(Color.White)
+            )
+        },
+        track = { sliderState ->
+            SliderDefaults.Track(
+                sliderState = sliderState,
+                modifier = Modifier.height(3.5.dp),
+                drawStopIndicator = null,
+                thumbTrackGapSize = 0.dp,
+            )
+        },
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(time(if (seeking) (seekProgress * durationMs).toLong() else position), color = Muted, fontSize = 11.sp)
