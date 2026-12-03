@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaCodecList
+import com.sonicmix.playback.DecoderCatalog
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -152,6 +154,13 @@ fun SonicMixPlayerUi(
     }
     var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
     var showTranslation by remember { mutableStateOf(preferences.getBoolean("lyrics_translation", true)) }
+    val audioPreferences = remember(context) {
+        context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
+    }
+    var decoderMode by remember(context) {
+        mutableStateOf(audioPreferences.getString("decoder_mode", DecoderCatalog.MODE_SYSTEM) ?: DecoderCatalog.MODE_SYSTEM)
+    }
+    val availableDecoders = remember { DecoderCatalog.entries() }
     var transitionSecondsUi by remember(transitionSeconds) { mutableFloatStateOf(transitionSeconds.toFloat()) }
     val current = currentSong
     val queuePosition = displayOrder.indexOf(currentIndex)
@@ -819,6 +828,67 @@ fun SonicMixPlayerUi(
                                 Text("0 dB", color = Muted, fontSize = 10.sp)
                                 Text("默认 +3 dB", color = Muted, fontSize = 10.sp)
                                 Text("+6 dB", color = Muted, fontSize = 10.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        Text("音频解码器", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Spacer(Modifier.height(10.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Text("选择解码方式", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("仅影响之后开始解码的歌曲；当前播放不会被打断。", color = Muted, fontSize = 11.sp)
+                            Spacer(Modifier.height(8.dp))
+                            listOf(
+                                DecoderCatalog.MODE_SYSTEM to "自动（系统选择）",
+                                DecoderCatalog.MODE_SOFTWARE to "软件解码",
+                                DecoderCatalog.MODE_HARDWARE to "硬件解码",
+                            ).forEach { (mode, label) ->
+                                Row(
+                                    Modifier.fillMaxWidth().clickable {
+                                        decoderMode = mode
+                                        audioPreferences.edit().putString("decoder_mode", mode).apply()
+                                    }.padding(vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = decoderMode == mode,
+                                        onClick = {
+                                            decoderMode = mode
+                                            audioPreferences.edit().putString("decoder_mode", mode).apply()
+                                        }
+                                    )
+                                    Text(label, color = TextMain, fontSize = 13.sp)
+                                }
+                            }
+                            Text(
+                                "若设备没有对应类型的解码器，会自动回退到系统选择。",
+                                color = Muted, fontSize = 10.sp, lineHeight = 15.sp
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Text("本机支持的音频解码器（${availableDecoders.size}）", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Spacer(Modifier.height(8.dp))
+                            if (availableDecoders.isEmpty()) {
+                                Text("暂时无法读取系统解码器列表", color = Muted, fontSize = 11.sp)
+                            } else {
+                                availableDecoders.forEach { decoder ->
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                        Text(decoder.name, color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            decoder.mimeTypes.joinToString(" · "),
+                                            color = Muted, fontSize = 10.sp, lineHeight = 14.sp
+                                        )
+                                        Text(
+                                            when {
+                                                decoder.isSoftwareOnly -> "软件解码器"
+                                                decoder.isHardwareAccelerated -> "硬件加速解码器"
+                                                else -> "类型未标记 / 兼容实现"
+                                            } + if (decoder.isVendor) " · 厂商提供" else " · Android 平台提供",
+                                            color = DeckB, fontSize = 10.sp
+                                        )
+                                    }
+                                    HorizontalDivider(color = SurfaceHigh)
+                                }
                             }
                         }
                         Spacer(Modifier.height(24.dp))
