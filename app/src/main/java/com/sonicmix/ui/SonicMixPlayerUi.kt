@@ -12,11 +12,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloat
@@ -370,26 +373,36 @@ fun SonicMixPlayerUi(
                             .liquidGlass(hazeState, capsuleHazeStyle, capsuleShape)
                             .pointerInput(current?.id) {
                                 var dragDistance = 0f
+                                var thresholdReached = false
+                                val threshold = 60.dp.toPx()
                                 detectHorizontalDragGestures(
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
                                         dragDistance += dragAmount
+                                        val reached = kotlin.math.abs(dragDistance) >= threshold
+                                        if (reached && !thresholdReached) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        thresholdReached = reached
                                     },
                                     onDragEnd = {
-                                        val threshold = 48.dp.toPx()
-                                        when {
-                                            dragDistance <= -threshold -> {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        val distance = dragDistance
+                                        dragDistance = 0f
+                                        thresholdReached = false
+                                        if (distance <= -threshold) {
+                                            uiScope.launch {
                                                 onNext()
                                             }
-                                            dragDistance >= threshold -> {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        } else if (distance >= threshold) {
+                                            uiScope.launch {
                                                 onPrevious()
                                             }
                                         }
-                                        dragDistance = 0f
                                     },
-                                    onDragCancel = { dragDistance = 0f },
+                                    onDragCancel = {
+                                        dragDistance = 0f
+                                        thresholdReached = false
+                                    },
                                 )
                             }
                             .clickable(
@@ -443,6 +456,13 @@ fun SonicMixPlayerUi(
                                             overflow = TextOverflow.Ellipsis,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 12.sp,
+                                        )
+                                        Text(
+                                            track?.artist ?: "选择一首歌曲开始播放",
+                                            color = Muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontSize = 9.sp,
                                         )
                                         AnimatedContent(
                                             targetState = miniLyricText,
@@ -709,29 +729,25 @@ fun SonicMixPlayerUi(
                             }
                         }
                         bpmById[current!!.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val previewLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
-                            Column(
-                                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                    .clickable { showLyrics = true }.padding(vertical = 6.dp, horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    previewLine?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词",
-                                    color = TextMain.copy(alpha = if (previewLine == null) .58f else 1f),
-                                    fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                                if (showTranslation && !previewLine?.translatedText.isNullOrBlank()) {
-                                    Text(previewLine!!.translatedText, color = TextMain.copy(alpha = .72f),
-                                        fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val previewLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 10.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    LocalHapticFeedback.current.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showLyrics = true
                                 }
-                            }
-                            TextButton(onClick = { showLyrics = true }) {
-                                Icon(Icons.Rounded.Lyrics, null, tint = TextMain, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("查看歌词", color = TextMain)
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                previewLine?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词",
+                                color = TextMain.copy(alpha = if (previewLine == null) .58f else 1f),
+                                fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+                            )
+                            if (showTranslation && !previewLine?.translatedText.isNullOrBlank()) {
+                                Text(previewLine!!.translatedText, color = TextMain.copy(alpha = .72f),
+                                    fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         Spacer(Modifier.height(18.dp))
