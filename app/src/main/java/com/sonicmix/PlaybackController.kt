@@ -342,9 +342,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val peak = loudnessPrefs.getFloat("$key:peak", 0f)
         if (!lufs.isFinite() || peak <= 0f) return 1f
         val wantedDb = -14f - lufs
-        val peakDb = 20f * kotlin.math.log10(peak.coerceAtLeast(0.000001f))
-        val peakLimitedDb = minOf(wantedDb, 6f, -1f - peakDb).coerceIn(-12f, 6f)
-        return Math.pow(10.0, peakLimitedDb.toDouble() / 20.0).toFloat()
+        // Let the look-ahead output limiter handle transient peaks. Applying a
+        // static sample-peak cap here prevents quiet/high-crest-factor tracks
+        // from ever reaching the loudness target (often leaving them several dB low).
+        val normalizationDb = wantedDb.coerceIn(-12f, 6f)
+        return Math.pow(10.0, normalizationDb.toDouble() / 20.0).toFloat()
     }
 
     private fun assignDeckTrack(deckIndex: Int, track: Track) {
