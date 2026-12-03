@@ -211,8 +211,8 @@ fun SonicMixPlayerUi(
                 animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
             )
         ) {
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     // 底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
