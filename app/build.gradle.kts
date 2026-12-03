@@ -17,7 +17,8 @@ android {
         versionName = "0.2.0"
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            // 64-bit Android only. Keep x86_64 for emulator coverage.
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
 
         externalNativeBuild {
@@ -25,6 +26,17 @@ android {
                 cppFlags += "-std=c++17 -O2"
                 arguments += "-DANDROID_STL=c++_shared"
             }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 

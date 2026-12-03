@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build debug and release artifacts
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -41,14 +41,31 @@ jobs:
             "cmake;3.22.1" \
             "ndk;27.2.12479018"
 
-      - name: Build with committed Gradle Wrapper
-        run: ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Build debug, release APK and Android App Bundle
+        run: ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease
+
+      - name: Report release artifact sizes
+        run: |
+          echo "Release APK:"
+          stat -c '%n %s bytes' app/build/outputs/apk/release/*.apk
+          echo "Release AAB:"
+          stat -c '%n %s bytes' app/build/outputs/bundle/release/*.aab
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v5
         with:
           name: SonicMix-app-debug-${{ github.sha }}
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload release APK and AAB
+        uses: actions/upload-artifact@v5
+        with:
+          name: SonicMix-release-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 14
 
