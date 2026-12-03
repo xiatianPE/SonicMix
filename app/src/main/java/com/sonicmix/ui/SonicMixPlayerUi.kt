@@ -2,6 +2,8 @@ package com.sonicmix.ui
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.RuntimeShader
 import android.net.Uri
 import android.os.Build
 import android.media.AudioDeviceInfo
@@ -47,6 +49,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -65,11 +68,10 @@ import com.sonicmix.library.PlaylistStore
 import com.sonicmix.library.UserPlaylist
 import com.sonicmix.playback.DecoderCatalog
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
-import dev.chrisbanes.haze.materials.HazeMaterials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -81,7 +83,7 @@ private const val LYRIC_LOOKAHEAD_MS = 120L
 private data class ArtworkColors(val primary: Color, val secondary: Color, val tertiary: Color)
 private val DefaultArtworkColors = ArtworkColors(Color(0xFF245A70), Color(0xFF4B315F), Color(0xFF142C3A))
 
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalHazeMaterialsApi::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SonicMixPlayerUi(
     tracks: List<Track>,
@@ -217,14 +219,20 @@ fun SonicMixPlayerUi(
     SonicTheme(themeMode) {
         val isDark = LocalSonicPalette.current.dark
         val neutralTint = if (isDark) Color.White.copy(alpha = 0.035f) else Color.Black.copy(alpha = 0.025f)
-        // 保留 ultraThin 材质基底，但覆盖默认的高不透明度染色。
-        val capsuleHazeStyle = HazeMaterials.ultraThin().copy(
+        // 纯中性透明材质：不读取、不混入专辑封面颜色。
+        val capsuleHazeStyle = HazeStyle(
             backgroundColor = Color.Transparent,
             tints = listOf(HazeTint(neutralTint)),
             blurRadius = 24.dp,
             noiseFactor = 0f,
             fallbackTint = HazeTint(neutralTint),
         )
+        val glassShader = remember {
+            if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LiquidGlassAgsl) else null
+        }
+        val glassRenderEffect = remember(glassShader) {
+            glassShader?.let { AndroidRenderEffect.createRuntimeShaderEffect(it, "composable").asComposeRenderEffect() }
+        }
         val capsuleFallback = Brush.verticalGradient(
             if (isDark) listOf(
                 Color.White.copy(alpha = 0.13f),
@@ -308,9 +316,9 @@ fun SonicMixPlayerUi(
                     }
                 }
                 if (current != null) {
-                    // 中性毛玻璃胶囊：不再从专辑封面取色
+                    // 背景单独进入 Haze + AGSL 图层，前景封面、文字和按钮保持原始清晰度。
                     val capsuleShape = RoundedCornerShape(50)
-                    Column(
+                    Box(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = navBottom + 8.dp)
@@ -323,57 +331,73 @@ fun SonicMixPlayerUi(
                                 ambientColor = Color.Black.copy(alpha = 0.16f),
                                 spotColor = Color.Black.copy(alpha = 0.20f),
                             )
-                            // Android 12+ 使用实时模糊，低版本使用中性磨砂渐变。
-                            .then(
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    Modifier.hazeEffect(state = hazeState, style = capsuleHazeStyle) {
-                                        blurEnabled = true
-                                    }
-                                } else {
-                                    Modifier.background(capsuleFallback)
-                                }
-                            )
                             .clip(capsuleShape)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = if (isDark) 0.055f else 0.075f),
-                                        Color.Transparent,
-                                        Color.Black.copy(alpha = if (isDark) 0.045f else 0.025f),
-                                    )
-                                )
-                            )
-                            .border(1.dp, capsuleHighlight, capsuleShape)
                             .clickable { showNowPlaying = true }
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 8.dp),
-                        ) {
-                            Cover(current, 46.dp, corner = 23.dp)
-                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text(current.title, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Text(current.artist, color = Muted, fontSize = 11.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            IconButton(onClick = onTogglePlayback) {
-                                AnimatedContent(isPlaying, label = "mini-play-pause") { playing ->
-                                    Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = if (playing) "暂停" else "播放", tint = TextMain,
-                                        modifier = Modifier.size(28.dp))
-                                }
-                            }
-                            IconButton(onClick = onNext) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain) }
-                        }
-                        LinearProgressIndicator(
-                            progress = { if (currentDurationMs > 0) (positionMs().toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f },
-                            modifier = Modifier.fillMaxWidth().padding(start = 26.dp, end = 26.dp, top = 5.dp, bottom = 9.dp).height(3.dp).clip(CircleShape),
-                            color = if (isDark) Color.White.copy(alpha = .82f) else Color.Black.copy(alpha = .72f),
-                            trackColor = if (isDark) Color.White.copy(alpha = .20f) else Color.Black.copy(alpha = .16f),
-                            gapSize = 0.dp,
-                            drawStopIndicator = {},
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .then(
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        Modifier
+                                            .graphicsLayer {
+                                                if (Build.VERSION.SDK_INT >= 33 && glassRenderEffect != null) {
+                                                    renderEffect = glassRenderEffect
+                                                    glassShader?.setFloatUniform("resolution", size.width, size.height)
+                                                    glassShader?.setFloatUniform("cornerRadius", size.height * 0.5f)
+                                                    glassShader?.setFloatUniform("refraction", 2.4f)
+                                                    glassShader?.setFloatUniform("edgeWidth", 18f)
+                                                    glassShader?.setFloatUniform("rimWidth", 2f)
+                                                    glassShader?.setFloatUniform("rimIntensity", 0.42f)
+                                                }
+                                            }
+                                            .hazeEffect(state = hazeState, style = capsuleHazeStyle) {
+                                                blurEnabled = true
+                                            }
+                                    } else {
+                                        Modifier.background(capsuleFallback)
+                                    }
+                                )
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = if (isDark) 0.055f else 0.075f),
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = if (isDark) 0.045f else 0.025f),
+                                        )
+                                    )
+                                )
+                                .border(1.dp, capsuleHighlight, capsuleShape)
                         )
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 8.dp),
+                            ) {
+                                Cover(current, 46.dp, corner = 23.dp)
+                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                    Text(current.title, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text(current.artist, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = onTogglePlayback) {
+                                    AnimatedContent(isPlaying, label = "mini-play-pause") { playing ->
+                                        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (playing) "暂停" else "播放", tint = TextMain,
+                                            modifier = Modifier.size(28.dp))
+                                    }
+                                }
+                                IconButton(onClick = onNext) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain) }
+                            }
+                            LinearProgressIndicator(
+                                progress = { if (currentDurationMs > 0) (positionMs().toFloat() / currentDurationMs).coerceIn(0f, 1f) else 0f },
+                                modifier = Modifier.fillMaxWidth().padding(start = 26.dp, end = 26.dp, top = 5.dp, bottom = 9.dp).height(3.dp).clip(CircleShape),
+                                color = if (isDark) Color.White.copy(alpha = .82f) else Color.Black.copy(alpha = .72f),
+                                trackColor = if (isDark) Color.White.copy(alpha = .20f) else Color.Black.copy(alpha = .16f),
+                                gapSize = 0.dp,
+                                drawStopIndicator = {},
+                            )
+                        }
                     }
                 }
             }
