@@ -225,7 +225,7 @@ fun SonicMixPlayerUi(
 
     SonicTheme(themeMode) {
         val isDark = LocalSonicPalette.current.dark
-        val neutralTint = if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.16f)
+        val neutralTint = if (isDark) Color.White.copy(alpha = 0.03f) else Color.White.copy(alpha = 0.12f)
         // 中性材质：不混入专辑封面颜色；高斯模糊取中等半径，背景仍可辨认，不会糊成一片。
         val capsuleHazeStyle = HazeStyle(
             backgroundColor = if (isDark) Color(0xFF050507) else Color(0xFFF3F4F9),
@@ -248,7 +248,7 @@ fun SonicMixPlayerUi(
                     setFloatUniform("dispersion", 0.045f)
                     setFloatUniform("lens", 0.05f)
                     setFloatUniform("rimWidth", 2.5f)
-                    setFloatUniform("rimIntensity", 0.55f)
+                    setFloatUniform("rimIntensity", 0.40f)
                 }
                 AndroidRenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()
             } else null
@@ -281,7 +281,12 @@ fun SonicMixPlayerUi(
                 Modifier.fillMaxSize()
                     .hazeSource(state = hazeState)
                     .ambientBackground(
+                        // 与播放页/歌词页统一：流光随专辑封面取色；没有正在播放的歌时回退系统主题色
+                        tintA = if (current != null) animatedPrimary else null,
+                        tintB = if (current != null) animatedSecondary else null,
+                        tintC = if (current != null) animatedTertiary else null,
                         animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
+                        strength = 1.3f,
                     )
             )
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

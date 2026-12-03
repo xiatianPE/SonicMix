@@ -76,17 +76,17 @@ internal const val LiquidGlassAgsl = """
         float causticMask = smoothstep(-rimWidth * 3.5, -rimWidth * 1.2, sd) *
                             (1.0 - smoothstep(-rimWidth * 1.2, 0.0, sd));
         float backLit = max(-facing, 0.0);
-        float caustic = causticMask * backLit * backLit * rimIntensity * 0.55;
+        float caustic = causticMask * backLit * backLit * rimIntensity * 0.30;
 
-        // 顶部柔和长条光泽 + 左上小亮点（水滴上的窗光反射）
+        // 顶部柔和长条光泽：只贴在最上缘（不压到标题文字），再加左上一个很小的亮点
         float2 uv = fragCoord / resolution;
-        float2 g = (uv - float2(0.50, 0.20)) / float2(0.40, 0.13);
-        float gloss = exp(-dot(g, g)) * 0.13 * rimIntensity * 2.0;
-        float2 s = (fragCoord - float2(resolution.x * 0.13, resolution.y * 0.30)) / (resolution.y * 0.17);
-        float spec = exp(-dot(s, s) * 2.2) * 0.34 * rimIntensity * 2.0;
+        float2 g = (uv - float2(0.52, 0.07)) / float2(0.36, 0.06);
+        float gloss = exp(-dot(g, g)) * 0.075 * rimIntensity * 2.0;
+        float2 s = (fragCoord - float2(resolution.x * 0.10, resolution.y * 0.20)) / (resolution.y * 0.10);
+        float spec = exp(-dot(s, s) * 2.5) * 0.16 * rimIntensity * 2.0;
 
         // 折射带内整体略提亮，增加“厚玻璃”质感
-        float body = bend * 0.04;
+        float body = bend * 0.015;
 
         half add = half(topRim + caustic + gloss + spec + body) * color.a;
         color.rgb = min(color.rgb + half3(add), half3(color.a));
