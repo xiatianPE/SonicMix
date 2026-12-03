@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 浅色：以白色为主 -->
+    <style name="Theme.SonicMix" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/sonic_window_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
