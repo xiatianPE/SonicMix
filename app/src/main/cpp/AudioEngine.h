@@ -61,6 +61,7 @@ public:
     bool setOutputDeviceId(int32_t deviceId);
     bool push(int deck, const float* pcm, uint32_t frames);
     void setGain(int deck, float gain);
+    void setNormalizationGain(int deck, float gain) noexcept;
     // Master gain is reserved for transient audio-focus ducking.
     void setMasterGain(float gain) noexcept {
         masterGain_.store(std::clamp(gain, 0.0f, 1.0f), std::memory_order_relaxed);
@@ -96,6 +97,11 @@ private:
     std::mutex streamMutex_; // control/recovery threads only; never the RT callback
     RingBuffer decks_[2];
     std::atomic<float> gains_[2]{1.0f, 0.0f};
+    std::atomic<float> normalizationTargets_[2]{1.0f, 1.0f};
+    // Callback-owned smoothed gains; targets are published atomically by control threads.
+    float normalizationCurrent_[2]{1.0f, 1.0f};
+    float normalizationRampTarget_[2]{1.0f, 1.0f};
+    uint32_t normalizationRampRemaining_[2]{0, 0};
     std::atomic<float> masterGain_{1.0f};
     std::atomic<float> userPreGain_{1.4125375f}; // +3 dB default
     std::atomic<bool> paused_{false};
