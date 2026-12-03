@@ -312,8 +312,8 @@ private fun LyricsTransportControls(
     onTogglePlayback: () -> Unit
 ) {
     var seeking by remember(trackKey, durationMs) { mutableStateOf(false) }
-    var seekProgress by remember(title, artist, durationMs) { mutableFloatStateOf(0f) }
-    var pendingSeekMs by remember(title, artist, durationMs) { mutableStateOf<Long?>(null) }
+    var seekProgress by remember(trackKey, durationMs) { mutableFloatStateOf(0f) }
+    var pendingSeekMs by remember(trackKey, durationMs) { mutableStateOf<Long?>(null) }
     val position = positionMs()
     val displayedPosition = pendingSeekMs ?: position
     val progress = if (durationMs > 0L) (displayedPosition.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
