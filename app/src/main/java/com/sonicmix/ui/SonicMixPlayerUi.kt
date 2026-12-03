@@ -748,39 +748,49 @@ private fun NowPlayingSeekBar(
     trackId: Long,
     onSeek: (Long) -> Unit,
 ) {
-    // 拖动状态收在这个小组件里，播放进度只会让它自己重组，而不是整个页面
+    // 拖动状态收在这个小组件里，播放进度只会让它自己重组，而不是整个页面。
+    // 松手后先显示目标位置，避免等待解码/播放状态同步时闪回旧进度。
     var seeking by remember(trackId) { mutableStateOf(false) }
     var seekProgress by remember(trackId) { mutableFloatStateOf(0f) }
+    var pendingSeekMs by remember(trackId) { mutableStateOf<Long?>(null) }
     val position = positionMs()
-    val progress = if (durationMs > 0) (position.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val displayedPosition = pendingSeekMs ?: position
+    val progress = if (durationMs > 0) (displayedPosition.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val seekInteraction = remember { MutableInteractionSource() }
-    val seekDragged by seekInteraction.collectIsDraggedAsState()
-    val thumbSize by animateDpAsState(
-        targetValue = if (seekDragged) 16.dp else 11.dp,
-        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
-        label = "seekThumbSize",
-    )
+
+    LaunchedEffect(pendingSeekMs, position) {
+        val target = pendingSeekMs ?: return@LaunchedEffect
+        if (kotlin.math.abs(position - target) <= 1_500L) {
+            pendingSeekMs = null
+        }
+    }
+    LaunchedEffect(pendingSeekMs) {
+        if (pendingSeekMs != null) {
+            kotlinx.coroutines.delay(3_000L)
+            pendingSeekMs = null
+        }
+    }
+
     Slider(
         value = if (seeking) seekProgress else progress,
         interactionSource = seekInteraction,
-        onValueChange = { seekProgress = it; seeking = true },
+        onValueChange = {
+            pendingSeekMs = null
+            seekProgress = it
+            seeking = true
+        },
         onValueChangeFinished = {
-            onSeek((seekProgress * durationMs).toLong())
+            val targetMs = (seekProgress * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+            pendingSeekMs = targetMs
+            onSeek(targetMs)
             seeking = false
         },
         colors = SliderDefaults.colors(
-            thumbColor = Color.White,
             activeTrackColor = Color.White,
             inactiveTrackColor = Color.White.copy(alpha = 0.20f),
         ),
-        thumb = {
-            Box(
-                Modifier
-                    .size(thumbSize)
-                    .clip(CircleShape)
-                    .background(Color.White)
-            )
-        },
+        // 空 thumb：保留 Slider 的拖动命中区域，但不绘制滑块圆点。
+        thumb = {},
         track = { sliderState ->
             SliderDefaults.Track(
                 sliderState = sliderState,
@@ -791,7 +801,7 @@ private fun NowPlayingSeekBar(
         },
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(time(if (seeking) (seekProgress * durationMs).toLong() else position), color = Muted, fontSize = 11.sp)
+        Text(time(if (seeking) (seekProgress * durationMs).toLong() else displayedPosition), color = Muted, fontSize = 11.sp)
         Text(time(durationMs), color = Muted, fontSize = 11.sp)
     }
 }
