@@ -331,6 +331,14 @@ fun SonicMixPlayerUi(
                         pressScale = 0.92f,
                     )
 
+                    val activeMiniLyric = lyricsResult.lines.getOrNull(lyricIndexState.value)
+                        ?: lyricsResult.lines.firstOrNull()
+                    val miniLyricText = when {
+                        activeMiniLyric == null -> if (lyricsLoading) "正在获取歌词…" else "暂无歌词"
+                        showTranslation && activeMiniLyric.translatedText.isNotBlank() -> activeMiniLyric.translatedText
+                        else -> activeMiniLyric.originalText
+                    }.ifBlank { "暂无歌词" }
+
                     val capsuleShape = RoundedCornerShape(50)
                     val capsuleInteraction = remember { MutableInteractionSource() }
                     val capsulePressed by capsuleInteraction.collectIsPressedAsState()
@@ -443,6 +451,22 @@ fun SonicMixPlayerUi(
                                             overflow = TextOverflow.Ellipsis,
                                             fontSize = 9.sp,
                                         )
+                                        AnimatedContent(
+                                            targetState = miniLyricText,
+                                            transitionSpec = {
+                                                (fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
+                                                    (fadeOut(tween(120)) + slideOutVertically(tween(150)) { -it / 4 })
+                                            },
+                                            label = "mini-current-lyric",
+                                        ) { lyric ->
+                                            Text(
+                                                lyric,
+                                                color = TextMain.copy(alpha = 0.82f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontSize = 8.sp,
+                                            )
+                                        }
                                     }
                                 }
                             }
