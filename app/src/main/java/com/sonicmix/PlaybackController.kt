@@ -22,9 +22,13 @@ import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.Track
 import com.sonicmix.playback.MediaCodecDeck
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +53,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var controlReceiverRegistered = false
     private var artworkBitmap: Bitmap? = null
     private var artworkTrackId = Long.MIN_VALUE
+    private var artworkJob: Job? = null
     private lateinit var mediaSessionManager: PlaybackMediaSessionManager
     // 通知栏按钮 → 同一套播放逻辑
     private val controlReceiver = object : android.content.BroadcastReceiver() {
@@ -71,6 +76,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val pendingBpmTracks = ArrayDeque<Track>()
     private var bpmWorkers = 0
     private var bpmGeneration = 0
+    private val bpmWorkerJobs = mutableSetOf<Job>()
     private var tracksSnapshot: List<Track> = emptyList()
     private var queueSnapshot: List<Int> = emptyList()
     private var queueTracksSnapshot: List<Track> = emptyList()
@@ -95,8 +101,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
     private val audioDeviceCallback = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = restartOutputAfterRouteChange()
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = restartOutputAfterRouteChange()
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            if (addedDevices.any { it.isSink }) restartOutputAfterRouteChange()
+        }
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            if (removedDevices.any { it.isSink }) restartOutputAfterRouteChange()
+        }
     }
     private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", Context.MODE_PRIVATE) }
     var currentIndex by mutableIntStateOf(-1)
@@ -135,6 +145,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private lateinit var deckA: MediaCodecDeck
     private lateinit var deckB: MediaCodecDeck
     private val handler = Handler(Looper.getMainLooper())
+    private var routeRestartInFlight = false
+    private var routeRestartPending = false
+    private val routeRestartRunnable = Runnable { performOutputRestartAfterRouteChange() }
     private val tick = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
@@ -279,13 +292,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun scheduleBpmAnalysis(items: List<Track>) {
         bpmGeneration++
+        bpmWorkerJobs.toList().forEach { it.cancel() }
         pendingBpmTracks.clear()
         items.forEach { track ->
             val cacheKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
-            if (bpmPrefs.contains(cacheKey)) {
-                val cached = bpmPrefs.getInt(cacheKey, -1)
-                if (cached > 0) bpmById[track.id] = cached
+            val cached = if (bpmPrefs.contains(cacheKey)) bpmPrefs.getInt(cacheKey, -1) else -1
+            if (cached > 0) {
+                bpmById[track.id] = cached
             } else {
+                if (bpmPrefs.contains(cacheKey)) bpmPrefs.edit().remove(cacheKey).apply()
                 bpmAnalyzing[track.id] = true
                 pendingBpmTracks.addLast(track)
             }
@@ -300,13 +315,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val track = pendingBpmTracks.removeFirst()
             val generation = bpmGeneration
             bpmWorkers++
-            activityScope.launch {
+            val worker = activityScope.launch {
                 try {
                     val bpm = try {
                         withContext(Dispatchers.IO) {
                             com.sonicmix.library.BpmAnalyzer.analyze(ctx, track.uri)
                         }
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
                         Log.w("SonicMixBpm", "BPM analysis failed for ${track.title}", error)
@@ -314,7 +329,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     }
                     if (generation == bpmGeneration) {
                         val cacheKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
-                        bpmPrefs.edit().putInt(cacheKey, bpm ?: -1).apply()
+                        if (bpm != null) bpmPrefs.edit().putInt(cacheKey, bpm).apply()
                         bpmAnalyzing[track.id] = false
                         if (bpm != null) bpmById[track.id] = bpm
                         refreshBpmSnapshots()
@@ -325,9 +340,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     }
                 } finally {
                     bpmWorkers = (bpmWorkers - 1).coerceAtLeast(0)
+                    bpmWorkerJobs.remove(currentCoroutineContext()[Job])
                     pumpBpmWorkers()
                 }
             }
+            bpmWorkerJobs.add(worker)
         }
     }
 
@@ -613,40 +630,89 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     private fun loadArtwork(track: Track) {
-        Thread {
-            try {
-                val uri = track.albumArtUri ?: return@Thread
-                val raw = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return@Thread
-                // 给通知 / 控制中心用的封面：最长边压到 512px，避免 Binder 传输过大
-                val longest = max(raw.width, raw.height)
-                val art = if (longest > 512) {
-                    val scale = 512f / longest
-                    Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt().coerceAtLeast(1), (raw.height * scale).toInt().coerceAtLeast(1), true)
-                } else raw
-                if (art !== raw) raw.recycle()
-                handler.post {
-                    if (tracks.getOrNull(currentIndex)?.id == track.id) {
-                        artworkBitmap = art
-                        artworkTrackId = track.id
-                        syncMedia()
+        artworkJob?.cancel()
+        artworkJob = activityScope.launch {
+            val art = try {
+                withContext(Dispatchers.IO) {
+                    val uri = track.albumArtUri ?: return@withContext null
+                    val raw = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                        ?: return@withContext null
+                    try {
+                        currentCoroutineContext().ensureActive()
+                        val longest = max(raw.width, raw.height)
+                        if (longest > 512) {
+                            val scale = 512f / longest
+                            Bitmap.createScaledBitmap(
+                                raw,
+                                (raw.width * scale).toInt().coerceAtLeast(1),
+                                (raw.height * scale).toInt().coerceAtLeast(1),
+                                true
+                            ).also { if (it !== raw) raw.recycle() }
+                        } else raw
+                    } catch (cancelled: CancellationException) {
+                        raw.recycle()
+                        throw cancelled
                     }
                 }
-            } catch (_: Throwable) { }
-        }.start()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("SonicMixArtwork", "Unable to load artwork for ${track.title}", error)
+                null
+            }
+            try {
+                currentCoroutineContext().ensureActive()
+            } catch (cancelled: CancellationException) {
+                art?.recycle()
+                throw cancelled
+            }
+            if (tracks.getOrNull(currentIndex)?.id != track.id) {
+                art?.recycle()
+                return@launch
+            }
+            val previous = artworkBitmap
+            artworkBitmap = art
+            artworkTrackId = track.id
+            syncMedia()
+            if (previous !== art) previous?.recycle()
+        }
     }
 
     private fun restartOutputAfterRouteChange() {
         if (!engineStarted) return
+        handler.removeCallbacks(routeRestartRunnable)
+        handler.postDelayed(routeRestartRunnable, ROUTE_RESTART_DEBOUNCE_MS)
+    }
+
+    private fun performOutputRestartAfterRouteChange() {
+        if (!engineStarted) return
+        if (routeRestartInFlight) {
+            routeRestartPending = true
+            return
+        }
+        routeRestartInFlight = true
         if (isPlaying) updatePlaybackPosition()
         val heldPosition = positionMs
-        activityScope.launch(Dispatchers.IO) {
-            val restarted = NativeAudio.nativeRestartOutput()
-            withContext(Dispatchers.Main.immediate) {
-                if (!restarted) Log.w("SonicMix", "Oboe output restart failed after route change")
-                else {
-                    positionBaseMs = heldPosition
-                    positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
-                }
+        activityScope.launch {
+            val restarted = try {
+                withContext(Dispatchers.IO) { NativeAudio.nativeRestartOutput() }
+            } catch (cancelled: CancellationException) {
+                routeRestartInFlight = false
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("SonicMix", "Oboe output restart threw after route change", error)
+                false
+            }
+            routeRestartInFlight = false
+            if (!restarted) {
+                Log.w("SonicMix", "Oboe output restart failed after route change")
+            } else {
+                positionBaseMs = heldPosition
+                positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+            }
+            if (routeRestartPending) {
+                routeRestartPending = false
+                restartOutputAfterRouteChange()
             }
         }
     }
@@ -700,14 +766,22 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     /** 只在服务被关闭（划掉任务且未在播放）时调用。 */
     fun release() {
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(routeRestartRunnable)
+        artworkJob?.cancel()
+        artworkJob = null
         if (controlReceiverRegistered) { ctx.unregisterReceiver(controlReceiver); controlReceiverRegistered = false }
         if (noisyReceiverRegistered) { ctx.unregisterReceiver(noisyReceiver); noisyReceiverRegistered = false }
         audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
         audioFocusManager.abandon()
         mediaSessionManager.release()
+        artworkBitmap?.recycle()
+        artworkBitmap = null
+        artworkTrackId = Long.MIN_VALUE
         NotificationManagerCompat.from(ctx).cancel(PlaybackService.NOTIFICATION_ID)
         bpmGeneration++
         pendingBpmTracks.clear()
+        bpmWorkerJobs.toList().forEach { it.cancel() }
+        bpmWorkerJobs.clear()
         activityScope.cancel()
         deckA.release()
         deckB.release()
@@ -719,6 +793,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     companion object {
+        private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
         @Volatile private var instance: PlaybackController? = null
         fun get(context: Context): PlaybackController =
             instance ?: synchronized(this) {

@@ -62,7 +62,9 @@ import com.sonicmix.library.LyricsResult
 import com.sonicmix.library.activeIndexAt
 import com.sonicmix.library.PlaylistStore
 import com.sonicmix.library.UserPlaylist
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val Ink = Color(0xFF100F18)
@@ -127,6 +129,8 @@ fun SonicMixPlayerUi(
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showOutputDeviceMenu by remember { mutableStateOf(false) }
     var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(-1) }
+    var switchingOutputDevice by remember { mutableStateOf(false) }
+    val uiScope = rememberCoroutineScope()
     var lyricsReload by remember { mutableIntStateOf(0) }
     var lyricsResult by remember { mutableStateOf(LyricsResult(emptyList(), false, "尚未加载")) }
     var lyricsLoading by remember { mutableStateOf(false) }
@@ -383,9 +387,9 @@ fun SonicMixPlayerUi(
                                             }
                                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                                 Text("播放输出", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                                Text("选择声音播放到的设备", color = Muted, fontSize = 10.sp)
+                                                Text(if (switchingOutputDevice) "正在切换输出设备…" else "选择声音播放到的设备", color = Muted, fontSize = 10.sp)
                                             }
-                                            Text("${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
+                                            Text(if (switchingOutputDevice) "…" else "${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
                                         }
                                         Spacer(Modifier.height(10.dp))
                                         HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
@@ -396,11 +400,24 @@ fun SonicMixPlayerUi(
                                             title = "系统默认",
                                             subtitle = "由 Android 自动选择当前输出",
                                             selected = selectedOutputDeviceId == -1,
+                                            enabled = !switchingOutputDevice,
                                             onClick = {
-                                                val changed = NativeAudio.nativeSetOutputDeviceId(-1)
-                                                if (changed) selectedOutputDeviceId = -1
-                                                else android.widget.Toast.makeText(context, "切换播放设备失败，已尝试恢复原设备", android.widget.Toast.LENGTH_SHORT).show()
-                                                showOutputDeviceMenu = false
+                                                if (!switchingOutputDevice) {
+                                                    switchingOutputDevice = true
+                                                    uiScope.launch {
+                                                        val changed = try {
+                                                            withContext(Dispatchers.IO) { NativeAudio.nativeSetOutputDeviceId(-1) }
+                                                        } catch (cancelled: CancellationException) {
+                                                            throw cancelled
+                                                        } catch (_: Exception) {
+                                                            false
+                                                        }
+                                                        switchingOutputDevice = false
+                                                        if (changed) selectedOutputDeviceId = -1
+                                                        else android.widget.Toast.makeText(context, "切换播放设备失败，已尝试恢复原设备", android.widget.Toast.LENGTH_SHORT).show()
+                                                        showOutputDeviceMenu = false
+                                                    }
+                                                }
                                             },
                                         )
                                         Spacer(Modifier.height(7.dp))
@@ -422,11 +439,24 @@ fun SonicMixPlayerUi(
                                                     title = outputDeviceLabel(device),
                                                     subtitle = outputDeviceDescription(device),
                                                     selected = selectedOutputDeviceId == device.id,
+                                                    enabled = !switchingOutputDevice,
                                                     onClick = {
-                                                        val changed = NativeAudio.nativeSetOutputDeviceId(device.id)
-                                                        if (changed) selectedOutputDeviceId = device.id
-                                                        else android.widget.Toast.makeText(context, "该设备不可用，已尝试恢复原设备", android.widget.Toast.LENGTH_SHORT).show()
-                                                        showOutputDeviceMenu = false
+                                                        if (!switchingOutputDevice) {
+                                                            switchingOutputDevice = true
+                                                            uiScope.launch {
+                                                                val changed = try {
+                                                                    withContext(Dispatchers.IO) { NativeAudio.nativeSetOutputDeviceId(device.id) }
+                                                                } catch (cancelled: CancellationException) {
+                                                                    throw cancelled
+                                                                } catch (_: Exception) {
+                                                                    false
+                                                                }
+                                                                switchingOutputDevice = false
+                                                                if (changed) selectedOutputDeviceId = device.id
+                                                                else android.widget.Toast.makeText(context, "该设备不可用，已尝试恢复原设备", android.widget.Toast.LENGTH_SHORT).show()
+                                                                showOutputDeviceMenu = false
+                                                            }
+                                                        }
                                                     },
                                                 )
                                             }
@@ -997,13 +1027,14 @@ private fun OutputDeviceMenuRow(
     title: String,
     subtitle: String,
     selected: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) DeckB.copy(alpha = 0.13f) else Color.Transparent)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 9.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

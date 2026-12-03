@@ -28,7 +28,12 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private val mutex = Mutex()
     private var worker: Job? = null
     private val direct = ByteBuffer.allocateDirect(MAX_FRAMES * 2 * 4).order(ByteOrder.nativeOrder())
-    private val commands = Channel<DeckCommand>(Channel.UNLIMITED)
+    private val commands = Channel<DeckCommand>(
+        capacity = Channel.CONFLATED,
+        onUndeliveredElement = { command ->
+            if (command is DeckCommand.Seek) command.result.complete(false)
+        }
+    )
 
     private sealed interface DeckCommand {
         data class Seek(val positionMs: Long, val requestId: Long, val result: CompletableDeferred<Boolean>) : DeckCommand
