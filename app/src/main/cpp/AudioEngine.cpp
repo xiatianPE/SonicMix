@@ -189,6 +189,11 @@ void AudioEngine::setGain(int deck, float gain) {
     gains_[deck].store(std::clamp(gain, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
+void AudioEngine::setNormalizationGain(int deck, float gain) noexcept {
+    if (deck < 0 || deck > 1) return;
+    normalizationTargets_[deck].store(std::clamp(gain, 0.25f, 2.0f), std::memory_order_relaxed);
+}
+
 void AudioEngine::clearDeck(int deck) {
     if (deck >= 0 && deck <= 1) decks_[deck].requestClear();
 }
@@ -317,6 +322,17 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     const float gb = gains_[1].load(std::memory_order_relaxed);
     const float master = masterGain_.load(std::memory_order_relaxed);
     const float userPreGain = userPreGain_.load(std::memory_order_relaxed);
+    constexpr uint32_t kNormalizationRampFrames = 3840; // 80 ms at 48 kHz
+    const float normalizationTargetA = normalizationTargets_[0].load(std::memory_order_relaxed);
+    const float normalizationTargetB = normalizationTargets_[1].load(std::memory_order_relaxed);
+    if (std::abs(normalizationTargetA - normalizationRampTarget_[0]) > 0.0001f) {
+        normalizationRampTarget_[0] = normalizationTargetA;
+        normalizationRampRemaining_[0] = kNormalizationRampFrames;
+    }
+    if (std::abs(normalizationTargetB - normalizationRampTarget_[1]) > 0.0001f) {
+        normalizationRampTarget_[1] = normalizationTargetB;
+        normalizationRampRemaining_[1] = kNormalizationRampFrames;
+    }
 
     // Always service clear requests, but do not consume a preloaded deck while
     // its gain is zero. Otherwise Deck B would play silently before crossfade.
@@ -330,8 +346,17 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     constexpr float kCeiling = 0.89125094f; // -1 dBFS
     for (int frame = 0; frame < numFrames; ++frame) {
         const uint32_t write = limiterWrite_;
-        limiterDelay_[write * 2u] = (a[frame * 2] * ga + b[frame * 2] * gb) * master * userPreGain;
-        limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga + b[frame * 2 + 1] * gb) * master * userPreGain;
+        for (int deck = 0; deck < 2; ++deck) {
+            if (normalizationRampRemaining_[deck] > 0) {
+                normalizationCurrent_[deck] += (normalizationRampTarget_[deck] - normalizationCurrent_[deck]) /
+                                               static_cast<float>(normalizationRampRemaining_[deck]);
+                --normalizationRampRemaining_[deck];
+            } else {
+                normalizationCurrent_[deck] = normalizationRampTarget_[deck];
+            }
+        }
+        limiterDelay_[write * 2u] = (a[frame * 2] * ga * normalizationCurrent_[0] + b[frame * 2] * gb * normalizationCurrent_[1]) * master * userPreGain;
+        limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga * normalizationCurrent_[0] + b[frame * 2 + 1] * gb * normalizationCurrent_[1]) * master * userPreGain;
         limiterWrite_ = (limiterWrite_ + 1u) % (kLookaheadFrames + 1u);
         if (limiterCount_ < kLookaheadFrames + 1) ++limiterCount_;
 
