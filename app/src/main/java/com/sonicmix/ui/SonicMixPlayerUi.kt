@@ -380,7 +380,7 @@ fun SonicMixPlayerUi(
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
                                         dragDistance += dragAmount
-                                        capsuleOffsetX.snapTo(dragDistance * 0.72f)
+                                        launch { capsuleOffsetX.snapTo(dragDistance * 0.72f) }
                                         val reached = kotlin.math.abs(dragDistance) >= threshold
                                         if (reached && !thresholdReached) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -602,6 +602,7 @@ fun SonicMixPlayerUi(
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion)
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .04f), Ink.copy(alpha = .40f), Ink.copy(alpha = .88f)))))
+                    val playerHaptics = LocalHapticFeedback.current
                     val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
                     val coverScale by animateFloatAsState(
                         targetValue = if (isPlaying && coverMotion) 1f else .97f,
@@ -614,10 +615,16 @@ fun SonicMixPlayerUi(
                             .padding(horizontal = 22.dp).padding(bottom = 18.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GlassIconButton(Icons.Rounded.KeyboardArrowDown, "收起", { showNowPlaying = false })
+                            GlassIconButton(Icons.Rounded.KeyboardArrowDown, "收起", {
+                                playerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showNowPlaying = false
+                            })
                             Spacer(Modifier.weight(1f))
                             Box {
-                                GlassIconButton(Icons.Rounded.Speaker, "切换播放设备", { showOutputDeviceMenu = true })
+                                GlassIconButton(Icons.Rounded.Speaker, "切换播放设备", {
+                                    playerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showOutputDeviceMenu = true
+                                })
                                 val audioManager = remember(context) {
                                     context.getSystemService(AudioManager::class.java)
                                 }
@@ -770,9 +777,15 @@ fun SonicMixPlayerUi(
                         NowPlayingSeekBar(positionMs = positionMs, durationMs = currentDurationMs, trackId = current!!.id, onSeek = onSeek)
                         Spacer(Modifier.height(12.dp))
                         Row(Modifier.fillMaxWidth().height(76.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
+                                IconButton(onClick = {
+                                    playerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onPrevious()
+                                }, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
                                 FilledIconButton(
-                                    onClick = onTogglePlayback,
+                                    onClick = {
+                                        playerHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onTogglePlayback()
+                                    },
                                     modifier = Modifier.size(68.dp).shadow(16.dp, CircleShape, ambientColor = GlassShadow, spotColor = GlassShadow),
                                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = PlayButton, contentColor = OnPlayButton)
                                 ) {
@@ -781,7 +794,10 @@ fun SonicMixPlayerUi(
                                             contentDescription = null, modifier = Modifier.size(34.dp))
                                     }
                                 }
-                                IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
+                                IconButton(onClick = {
+                                    playerHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onNext()
+                                }, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
                             }
                         Spacer(Modifier.height(16.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
@@ -1217,6 +1233,8 @@ private fun NowPlayingSeekBar(
     val displayedPosition = pendingSeekMs ?: position
     val progress = if (durationMs > 0) (displayedPosition.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val seekInteraction = remember { MutableInteractionSource() }
+    val seekHaptics = LocalHapticFeedback.current
+    var seekHapticStarted by remember(trackId) { mutableStateOf(false) }
 
     LaunchedEffect(pendingSeekMs, position) {
         val target = pendingSeekMs ?: return@LaunchedEffect
@@ -1237,12 +1255,18 @@ private fun NowPlayingSeekBar(
         onValueChange = {
             pendingSeekMs = null
             seekProgress = it
+            if (!seekHapticStarted) {
+                seekHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                seekHapticStarted = true
+            }
             seeking = true
         },
         onValueChangeFinished = {
             val targetMs = (seekProgress * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
             pendingSeekMs = targetMs
             onSeek(targetMs)
+            seekHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            seekHapticStarted = false
             seeking = false
         },
         colors = SliderDefaults.colors(
