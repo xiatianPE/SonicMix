@@ -1048,6 +1048,7 @@ fun SonicMixPlayerUi(
     }
 }
 
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
