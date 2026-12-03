@@ -349,8 +349,8 @@ fun SonicMixPlayerUi(
                         val capsuleShape = RoundedCornerShape(50)
                         Box(
                             Modifier
-                                .width(244.dp)
-                                .height(66.dp)
+                                .width(276.dp)
+                                .height(58.dp)
                                 .shadow(
                                     elevation = 18.dp,
                                     shape = capsuleShape,
@@ -359,7 +359,6 @@ fun SonicMixPlayerUi(
                                     spotColor = Color.Black.copy(alpha = 0.22f),
                                 )
                                 .clip(capsuleShape)
-                                .clickable { showNowPlaying = true }
                         ) {
                             Box(
                                 Modifier
@@ -387,42 +386,51 @@ fun SonicMixPlayerUi(
                                     )
                                     .border(1.dp, capsuleHighlight, capsuleShape)
                             )
-                            Column(
-                                Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.Center,
+                            Row(
+                                Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                Text(
-                                    current.title,
-                                    color = TextMain,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    miniLyricText,
-                                    color = Muted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontSize = 10.sp,
-                                )
+                                Cover(current, 40.dp, corner = 12.dp)
+                                Column(
+                                    Modifier.weight(1f).clickable { showNowPlaying = true },
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Text(current.title, color = TextMain, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                    Text(miniLyricText, color = Muted, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis, fontSize = 9.sp)
+                                }
+                                Box(Modifier.size(28.dp).clip(CircleShape).clickable { onPrevious() }, contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(17.dp))
+                                }
+                                Box(Modifier.size(30.dp).clip(CircleShape).clickable { onTogglePlayback() }, contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        if (isPlaying) "暂停" else "播放",
+                                        tint = TextMain,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                                Box(Modifier.size(28.dp).clip(CircleShape).clickable { onNext() }, contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(17.dp))
+                                }
                             }
                         }
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         AnimatedVisibility(visible = showSearch) {
                             SurfacePanel(
-                                Modifier.width(240.dp).padding(bottom = 8.dp),
-                                shape = RoundedCornerShape(22.dp),
-                                contentPadding = 8.dp,
+                                Modifier.width(220.dp).padding(bottom = 6.dp),
+                                shape = RoundedCornerShape(20.dp),
+                                contentPadding = 6.dp,
                             ) {
                                 OutlinedTextField(
                                     value = query, onValueChange = { query = it },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true, placeholder = { Text("搜索歌名或歌手") },
-                                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                                    trailingIcon = { IconButton(onClick = { showSearch = false; query = "" }) { Icon(Icons.Rounded.Close, "关闭搜索") } },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    singleLine = true, placeholder = { Text("搜索歌名或歌手", fontSize = 12.sp) },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(18.dp)) },
+                                    trailingIcon = { IconButton(onClick = { showSearch = false; query = "" }) { Icon(Icons.Rounded.Close, "关闭搜索", modifier = Modifier.size(18.dp)) } },
                                     shape = CircleShape,
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = DeckA.copy(alpha = .7f), unfocusedBorderColor = Color.Transparent,
@@ -435,7 +443,7 @@ fun SonicMixPlayerUi(
                         GlassIconButton(
                             Icons.Rounded.Search, "搜索",
                             onClick = { showSearch = !showSearch },
-                            size = 52.dp,
+                            size = 42.dp,
                         )
                     }
                 }
