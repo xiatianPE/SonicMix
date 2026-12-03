@@ -61,7 +61,9 @@ object DecoderCatalog {
         val selected = candidates.firstOrNull()
         if (selected != null) {
             Log.i("SonicMixDecoder", "Selected ${selected.name} for $mime (mode=$mode)")
-            return MediaCodec.createByCodecName(selected.name)
+            runCatching { MediaCodec.createByCodecName(selected.name) }
+                .onFailure { Log.w("SonicMixDecoder", "Unable to create ${selected.name}; falling back", it) }
+                .getOrNull()?.let { return it }
         }
 
         Log.w("SonicMixDecoder", "No $mode decoder for $mime; falling back to Android system selection")
