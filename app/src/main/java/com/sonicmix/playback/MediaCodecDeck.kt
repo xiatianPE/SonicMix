@@ -89,9 +89,8 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             require(track >= 0) { "No supported audio track found" }
             val selectedFormat = requireNotNull(source) { "No supported audio format" }
             extractor.selectTrack(track)
-            codec = MediaCodec.createDecoderByType(selectedFormat.getString(MediaFormat.KEY_MIME)!!)
-            codec.configure(selectedFormat, null, null, 0)
-            codec.start()
+            codec = DecoderCatalog.createStartedDecoder(app, selectedFormat)
+            Log.i(TAG, "Deck $deck selected decoder=${codec.name} mime=${selectedFormat.getString(MediaFormat.KEY_MIME)} mode=${DecoderCatalog.readMode(app)}")
             // MediaCodec does not expose a public state property; track the documented lifecycle transitions here.
             var codecState = "EXECUTING"
 
