@@ -273,6 +273,7 @@ internal fun LyricsScreen(
             }
 
             LyricsTransportControls(
+                trackKey = "$title|$artist",
                 positionMs = positionMs,
                 durationMs = durationMs,
                 isPlaying = isPlaying,
@@ -303,13 +304,14 @@ private suspend fun LazyListState.centerOn(index: Int) {
 
 @Composable
 private fun LyricsTransportControls(
+    trackKey: String,
     positionMs: () -> Long,
     durationMs: Long,
     isPlaying: Boolean,
     onSeek: (Long) -> Unit,
     onTogglePlayback: () -> Unit
 ) {
-    var seeking by remember(title, artist, durationMs) { mutableStateOf(false) }
+    var seeking by remember(trackKey, durationMs) { mutableStateOf(false) }
     var seekProgress by remember(title, artist, durationMs) { mutableFloatStateOf(0f) }
     var pendingSeekMs by remember(title, artist, durationMs) { mutableStateOf<Long?>(null) }
     val position = positionMs()
