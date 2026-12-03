@@ -818,10 +818,42 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun publishPlayerState() {
         val current = tracks.getOrNull(currentIndex)
+        val currentPosition = positionMs.coerceAtLeast(0L)
+        val hasDeckB = hasNext()
+        val progressOrigin = playbackViewModel.progressOriginMs.value
+        val currentPreGainDb = preGainDb
+        val previous = _playerState.value
+
+        // The tick runs every 200 ms during playback and every 500 ms while idle.
+        // Avoid allocating a new snapshot when the observable state has not changed.
+        if (
+            previous.currentTrack === current &&
+            previous.isPlaying == isPlaying &&
+            previous.positionMs == currentPosition &&
+            previous.durationMs == (current?.durationMs ?: 0L) &&
+            previous.queue === queueTracksSnapshot &&
+            previous.index == currentIndex &&
+            previous.tracks === tracksSnapshot &&
+            previous.isMixing == isMixing &&
+            previous.deckBPositionMs == deckBPositionMs &&
+            previous.transitionSeconds == transitionSeconds &&
+            previous.crossfadeValue == crossfadeValue &&
+            previous.hasDeckB == hasDeckB &&
+            previous.status == status &&
+            previous.bpmById === bpmByIdSnapshot &&
+            previous.bpmAnalyzing === bpmAnalyzingSnapshot &&
+            previous.smartDjEnabled == smartDJEnabled &&
+            previous.autoMixEnabled == autoMixEnabled &&
+            previous.activeDeck == activeDeck &&
+            previous.displayOrder === queueSnapshot &&
+            previous.progressOriginMs == progressOrigin &&
+            previous.preGainDb == currentPreGainDb
+        ) return
+
         _playerState.value = PlayerState(
             currentTrack = current,
             isPlaying = isPlaying,
-            positionMs = positionMs.coerceAtLeast(0L),
+            positionMs = currentPosition,
             durationMs = current?.durationMs ?: 0L,
             queue = queueTracksSnapshot,
             index = currentIndex,
@@ -830,7 +862,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             deckBPositionMs = deckBPositionMs,
             transitionSeconds = transitionSeconds,
             crossfadeValue = crossfadeValue,
-            hasDeckB = hasNext(),
+            hasDeckB = hasDeckB,
             status = status,
             bpmById = bpmByIdSnapshot,
             bpmAnalyzing = bpmAnalyzingSnapshot,
@@ -838,8 +870,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             autoMixEnabled = autoMixEnabled,
             activeDeck = activeDeck,
             displayOrder = queueSnapshot,
-            progressOriginMs = playbackViewModel.progressOriginMs.value,
-            preGainDb = preGainDb
+            progressOriginMs = progressOrigin,
+            preGainDb = currentPreGainDb
         )
     }
 
