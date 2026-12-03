@@ -15,13 +15,25 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeRestartOutput(JNIEnv*, jobject) {
     return gEngine.restart() ? JNI_TRUE : JNI_FALSE;
 }
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetOutputDeviceId(JNIEnv*, jobject, jint deviceId) {
+    return gEngine.setOutputDeviceId(static_cast<int32_t>(deviceId)) ? JNI_TRUE : JNI_FALSE;
+}
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeSetGain(JNIEnv*, jobject, jint deck, jfloat gain) {
     gEngine.setGain(deck, gain);
 }
 extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetNormalizationGain(JNIEnv*, jobject, jint deck, jfloat gain) {
+    gEngine.setNormalizationGain(deck, gain);
+}
+extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeSetMasterGain(JNIEnv*, jobject, jfloat gain) {
     gEngine.setMasterGain(gain);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetUserPreGain(JNIEnv*, jobject, jfloat gain) {
+    gEngine.setUserPreGain(gain);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeSetPaused(JNIEnv*, jobject, jboolean paused) {

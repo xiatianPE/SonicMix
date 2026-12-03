@@ -2,21 +2,22 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "feature/**" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "feature/**" ]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-ci-${{ github.ref }}
+  # Push and pull_request events for the same branch share one runner slot.
+  group: android-ci-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build debug and release artifacts
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -28,27 +29,88 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
 
-      - name: Install Android SDK, NDK and CMake
+      - name: Install missing Android SDK, NDK and CMake components
+        shell: bash
         run: |
-          sdkmanager --install \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "cmake;3.22.1" \
+          packages=(
+            "platforms;android-35"
+            "build-tools;35.0.0"
+            "cmake;3.22.1"
             "ndk;27.2.12479018"
+          )
+          installed="$(sdkmanager --list_installed)"
+          missing=()
+          for package in "${packages[@]}"; do
+            if ! grep -Fq "$package" <<< "$installed"; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            sdkmanager --install "${missing[@]}"
+          else
+            echo "All required Android SDK components are already installed."
+          fi
 
-      - name: Build with committed Gradle Wrapper
-        run: ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Prepare release signing key
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [[ -z "$SIGNING_KEYSTORE_BASE64" && -z "$SIGNING_KEY_ALIAS" && -z "$SIGNING_STORE_PASSWORD" && -z "$SIGNING_KEY_PASSWORD" ]]; then
+            echo "Signing secrets unavailable; release artifacts will be unsigned (for example, forked pull requests)."
+            exit 0
+          fi
+
+          if [[ -z "$SIGNING_KEYSTORE_BASE64" || -z "$SIGNING_KEY_ALIAS" || -z "$SIGNING_STORE_PASSWORD" || -z "$SIGNING_KEY_PASSWORD" ]]; then
+            echo "::error::Release signing secrets are incomplete."
+            exit 1
+          fi
+
+          KEYSTORE_PATH="$RUNNER_TEMP/sonicmix-release.jks"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          echo "SIGNING_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Build debug, release APK and Android App Bundle
+        env:
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease
+
+      - name: Report release artifact sizes
+        run: |
+          echo "Release APK:"
+          stat -c '%n %s bytes' app/build/outputs/apk/release/*.apk
+          echo "Release AAB:"
+          stat -c '%n %s bytes' app/build/outputs/bundle/release/*.aab
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v5
         with:
           name: SonicMix-app-debug-${{ github.sha }}
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload release APK and AAB
+        uses: actions/upload-artifact@v5
+        with:
+          name: SonicMix-release-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 14
 

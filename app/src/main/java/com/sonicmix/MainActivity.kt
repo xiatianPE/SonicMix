@@ -18,8 +18,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Activity 只绑定 PlaybackService，显示状态并发送播放命令。
@@ -84,16 +87,30 @@ class MainActivity : ComponentActivity() {
         val c = controller ?: return
         val serviceState = playerState ?: return
         setContent {
-            val state by serviceState.collectAsState()
+            // 播放进度每 200ms 刷新一次。若整份 PlayerState 带着进度一起订阅，整个界面会以 5Hz 重组（这是卡顿的主因）。
+            // 所以把“进度类字段”拆成独立的 State，只让真正显示进度的小组件去读取它们。
+            val state by remember(serviceState) {
+                serviceState.map { it.copy(positionMs = 0L, deckBPositionMs = 0L) }.distinctUntilChanged()
+            }.collectAsState(initial = serviceState.value.copy(positionMs = 0L, deckBPositionMs = 0L))
+            val positionState = remember(serviceState) {
+                serviceState.map { it.positionMs }.distinctUntilChanged()
+            }.collectAsState(initial = serviceState.value.positionMs)
+            val deckBPositionState = remember(serviceState) {
+                serviceState.map { it.deckBPositionMs }.distinctUntilChanged()
+            }.collectAsState(initial = serviceState.value.deckBPositionMs)
+            val positionProvider = remember(positionState) { { positionState.value } }
+            val deckBPositionProvider = remember(deckBPositionState) { { deckBPositionState.value } }
             com.sonicmix.ui.SonicMixPlayerUi(
                 tracks = state.tracks,
                 currentIndex = state.index,
                 currentSong = state.currentTrack,
+                preGainDb = state.preGainDb,
+                onPreGainDbChange = c::setPreGainDb,
                 currentDurationMs = state.durationMs,
                 isPlaying = state.isPlaying,
                 isMixing = state.isMixing,
-                positionMs = state.positionMs,
-                deckBPositionMs = state.deckBPositionMs,
+                positionMs = positionProvider,
+                deckBPositionMs = deckBPositionProvider,
                 transitionSeconds = state.transitionSeconds,
                 crossfadeValue = state.crossfadeValue,
                 hasDeckB = state.hasDeckB,
@@ -106,6 +123,7 @@ class MainActivity : ComponentActivity() {
                 displayOrder = state.displayOrder,
                 onToggleSmartDJ = c::setSmartDJ,
                 onSelect = c::selectTrack,
+                onPlayPlaylist = c::playPlaylist,
                 onPrevious = c::previousAction,
                 onSeek = { targetMs -> c.seekToPosition(targetMs + state.progressOriginMs) },
                 onCrossfadeChange = c::setManualCrossfade,

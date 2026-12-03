@@ -6,6 +6,9 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Process
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -14,7 +17,7 @@ import kotlin.math.sqrt
  * implementation; it does not claim to use Aubio or the native audio engine.
  */
 object BpmAnalyzer {
-    fun analyze(context: Context, uri: Uri): Int? {
+    suspend fun analyze(context: Context, uri: Uri): Int? {
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -50,6 +53,7 @@ object BpmAnalyzer {
             codec.start()
             val info = MediaCodec.BufferInfo()
             while (!outputEos) {
+                currentCoroutineContext().ensureActive()
                 if (!inputEos) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
@@ -83,7 +87,8 @@ object BpmAnalyzer {
                             if (encoding == android.media.AudioFormat.ENCODING_PCM_16BIT) {
                                 val frameBytes = channels * 2
                                 val frames = info.size / frameBytes
-                                repeat(frames) {
+                                repeat(frames) { frameIndex ->
+                                    if ((frameIndex and 1023) == 0) currentCoroutineContext().ensureActive()
                                     var mono = 0.0
                                     repeat(channels) { mono += pcm.short.toDouble() / 32768.0 }
                                     mono /= channels.coerceAtLeast(1)
@@ -103,7 +108,9 @@ object BpmAnalyzer {
                 }
             }
             if (samplesInBucket > 0) energy.add(sqrt(squareSum / samplesInBucket))
-        } catch (_: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             return null
         } finally {
             try { codec?.stop() } catch (_: Throwable) {}

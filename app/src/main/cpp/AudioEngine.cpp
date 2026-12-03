@@ -4,6 +4,7 @@
 #include <cmath>
 #include <chrono>
 #include <thread>
+#include <cstring>
 
 #define SM_TAG "SonicMixAudio"
 #define SM_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, SM_TAG, __VA_ARGS__)
@@ -21,8 +22,13 @@ bool RingBuffer::write(const float* src, uint32_t frames) noexcept {
     if (frames > kCapacityFrames - used) return false;
 
     const uint32_t sampleIndex = (write & kRingMask) * 2u;
-    for (uint32_t i = 0; i < frames * 2u; ++i)
-        samples_[(sampleIndex + i) & (kCapacityFrames * 2u - 1u)] = src[i];
+    const uint32_t sampleCount = frames * 2u;
+    const uint32_t firstCount = std::min(sampleCount, kCapacityFrames * 2u - sampleIndex);
+    std::memcpy(samples_.data() + sampleIndex, src, firstCount * sizeof(float));
+    if (firstCount < sampleCount) {
+        std::memcpy(samples_.data(), src + firstCount,
+                    (sampleCount - firstCount) * sizeof(float));
+    }
 
     // A clear can race the copy. Never publish a block from an old generation.
     if (clearGeneration_.load(std::memory_order_acquire) != generation) return false;
@@ -54,8 +60,13 @@ uint32_t RingBuffer::read(float* dst, uint32_t frames) noexcept {
     const uint32_t count = std::min(frames, available);
 
     const uint32_t sampleIndex = (read & kRingMask) * 2u;
-    for (uint32_t i = 0; i < count * 2u; ++i)
-        dst[i] = samples_[(sampleIndex + i) & (kCapacityFrames * 2u - 1u)];
+    const uint32_t sampleCount = count * 2u;
+    const uint32_t firstCount = std::min(sampleCount, kCapacityFrames * 2u - sampleIndex);
+    std::memcpy(dst, samples_.data() + sampleIndex, firstCount * sizeof(float));
+    if (firstCount < sampleCount) {
+        std::memcpy(dst + firstCount, samples_.data(),
+                    (sampleCount - firstCount) * sizeof(float));
+    }
     if (count < frames) {
         std::fill(dst + count * 2u, dst + frames * 2u, 0.0f);
         underrunFrames_.fetch_add(frames - count, std::memory_order_relaxed);
@@ -87,6 +98,9 @@ bool AudioEngine::openStreamLocked() {
         ->setSampleRate(48000)
         ->setDataCallback(this)
         ->setErrorCallback(this);
+
+    const int32_t deviceId = outputDeviceId_.load(std::memory_order_acquire);
+    if (deviceId >= 0) builder.setDeviceId(deviceId);
 
     const auto result = builder.openStream(stream_);
     if (result != oboe::Result::OK || !stream_) {
@@ -141,6 +155,30 @@ bool AudioEngine::restart() {
     return ok;
 }
 
+bool AudioEngine::setOutputDeviceId(int32_t deviceId) {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    const int32_t previousDeviceId = outputDeviceId_.load(std::memory_order_acquire);
+    if (previousDeviceId == deviceId) return true;
+
+    outputDeviceId_.store(deviceId, std::memory_order_release);
+    if (!engineEnabled_.load(std::memory_order_acquire)) return true;
+
+    if (stream_) {
+        stream_->requestStop();
+        stream_->close();
+        stream_.reset();
+    }
+    if (openStreamLocked()) return true;
+
+    // Keep playback usable if the selected route disappeared during switching.
+    outputDeviceId_.store(previousDeviceId, std::memory_order_release);
+    if (openStreamLocked()) {
+        SM_LOGW("Requested output device %d unavailable; restored device %d",
+                deviceId, previousDeviceId);
+    }
+    return false;
+}
+
 bool AudioEngine::push(int deck, const float* pcm, uint32_t frames) {
     if (deck < 0 || deck > 1 || !pcm) return false;
     return decks_[deck].write(pcm, frames);
@@ -149,6 +187,11 @@ bool AudioEngine::push(int deck, const float* pcm, uint32_t frames) {
 void AudioEngine::setGain(int deck, float gain) {
     if (deck < 0 || deck > 1) return;
     gains_[deck].store(std::clamp(gain, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
+void AudioEngine::setNormalizationGain(int deck, float gain) noexcept {
+    if (deck < 0 || deck > 1) return;
+    normalizationTargets_[deck].store(std::clamp(gain, 0.25f, 2.0f), std::memory_order_relaxed);
 }
 
 void AudioEngine::clearDeck(int deck) {
@@ -278,6 +321,18 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     const float ga = gains_[0].load(std::memory_order_relaxed);
     const float gb = gains_[1].load(std::memory_order_relaxed);
     const float master = masterGain_.load(std::memory_order_relaxed);
+    const float userPreGain = userPreGain_.load(std::memory_order_relaxed);
+    constexpr uint32_t kNormalizationRampFrames = 3840; // 80 ms at 48 kHz
+    const float normalizationTargetA = normalizationTargets_[0].load(std::memory_order_relaxed);
+    const float normalizationTargetB = normalizationTargets_[1].load(std::memory_order_relaxed);
+    if (std::abs(normalizationTargetA - normalizationRampTarget_[0]) > 0.0001f) {
+        normalizationRampTarget_[0] = normalizationTargetA;
+        normalizationRampRemaining_[0] = kNormalizationRampFrames;
+    }
+    if (std::abs(normalizationTargetB - normalizationRampTarget_[1]) > 0.0001f) {
+        normalizationRampTarget_[1] = normalizationTargetB;
+        normalizationRampRemaining_[1] = kNormalizationRampFrames;
+    }
 
     // Always service clear requests, but do not consume a preloaded deck while
     // its gain is zero. Otherwise Deck B would play silently before crossfade.
@@ -291,8 +346,17 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     constexpr float kCeiling = 0.89125094f; // -1 dBFS
     for (int frame = 0; frame < numFrames; ++frame) {
         const uint32_t write = limiterWrite_;
-        limiterDelay_[write * 2u] = (a[frame * 2] * ga + b[frame * 2] * gb) * master;
-        limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga + b[frame * 2 + 1] * gb) * master;
+        for (int deck = 0; deck < 2; ++deck) {
+            if (normalizationRampRemaining_[deck] > 0) {
+                normalizationCurrent_[deck] += (normalizationRampTarget_[deck] - normalizationCurrent_[deck]) /
+                                               static_cast<float>(normalizationRampRemaining_[deck]);
+                --normalizationRampRemaining_[deck];
+            } else {
+                normalizationCurrent_[deck] = normalizationRampTarget_[deck];
+            }
+        }
+        limiterDelay_[write * 2u] = (a[frame * 2] * ga * normalizationCurrent_[0] + b[frame * 2] * gb * normalizationCurrent_[1]) * master * userPreGain;
+        limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga * normalizationCurrent_[0] + b[frame * 2 + 1] * gb * normalizationCurrent_[1]) * master * userPreGain;
         limiterWrite_ = (limiterWrite_ + 1u) % (kLookaheadFrames + 1u);
         if (limiterCount_ < kLookaheadFrames + 1) ++limiterCount_;
 
@@ -302,12 +366,30 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
             continue;
         }
 
-        float peak = 0.0f;
-        for (uint32_t n = 0; n < limiterCount_; ++n) {
-            const uint32_t index = (limiterRead_ + n) % (kLookaheadFrames + 1u);
-            peak = std::max(peak, std::abs(limiterDelay_[index * 2u]));
-            peak = std::max(peak, std::abs(limiterDelay_[index * 2u + 1u]));
+        // Maintain the maximum stereo sample peak in a monotonic deque.
+        // Each frame enters once and leaves once: O(1) amortized instead of
+        // rescanning the complete look-ahead window for every output frame.
+        const uint64_t sequence = limiterInputFrames_++;
+        const float framePeak = std::max(std::abs(limiterDelay_[write * 2u]),
+                                         std::abs(limiterDelay_[write * 2u + 1u]));
+        while (limiterPeakCount_ > 0) {
+            const uint32_t front = limiterPeakHead_;
+            if (limiterPeakSequence_[front] + kLookaheadFrames >= sequence) break;
+            limiterPeakHead_ = (limiterPeakHead_ + 1u) % (kLookaheadFrames + 1u);
+            --limiterPeakCount_;
         }
+        while (limiterPeakCount_ > 0) {
+            const uint32_t back = (limiterPeakHead_ + limiterPeakCount_ - 1u) %
+                                  (kLookaheadFrames + 1u);
+            if (limiterPeakValues_[back] > framePeak) break;
+            --limiterPeakCount_;
+        }
+        const uint32_t insert = (limiterPeakHead_ + limiterPeakCount_) %
+                                (kLookaheadFrames + 1u);
+        limiterPeakSequence_[insert] = sequence;
+        limiterPeakValues_[insert] = framePeak;
+        ++limiterPeakCount_;
+        const float peak = limiterPeakValues_[limiterPeakHead_];
         const float targetGain = peak > kCeiling ? kCeiling / peak : 1.0f;
         if (targetGain < limiterGain_) limiterGain_ = targetGain; // instant attack
         else limiterGain_ = 1.0f - (1.0f - limiterGain_) * limiterReleaseCoeff_;

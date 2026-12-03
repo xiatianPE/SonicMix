@@ -58,10 +58,17 @@ public:
     bool start();
     void stop();
     bool restart();
+    bool setOutputDeviceId(int32_t deviceId);
     bool push(int deck, const float* pcm, uint32_t frames);
     void setGain(int deck, float gain);
+    void setNormalizationGain(int deck, float gain) noexcept;
+    // Master gain is reserved for transient audio-focus ducking.
     void setMasterGain(float gain) noexcept {
         masterGain_.store(std::clamp(gain, 0.0f, 1.0f), std::memory_order_relaxed);
+    }
+    // User pre-gain is independent from focus ducking and applied before the limiter.
+    void setUserPreGain(float gain) noexcept {
+        userPreGain_.store(std::clamp(gain, 1.0f, 1.9952623f), std::memory_order_relaxed);
     }
     void setPaused(bool paused) noexcept {
         paused_.store(paused, std::memory_order_relaxed);
@@ -90,16 +97,30 @@ private:
     std::mutex streamMutex_; // control/recovery threads only; never the RT callback
     RingBuffer decks_[2];
     std::atomic<float> gains_[2]{1.0f, 0.0f};
+    std::atomic<float> normalizationTargets_[2]{1.0f, 1.0f};
+    // Callback-owned smoothed gains; targets are published atomically by control threads.
+    float normalizationCurrent_[2]{1.0f, 1.0f};
+    float normalizationRampTarget_[2]{1.0f, 1.0f};
+    uint32_t normalizationRampRemaining_[2]{0, 0};
     std::atomic<float> masterGain_{1.0f};
+    std::atomic<float> userPreGain_{1.4125375f}; // +3 dB default
     std::atomic<bool> paused_{false};
     std::atomic<bool> engineEnabled_{false};
     std::atomic<int64_t> outputFrames_{0};
+    std::atomic<int32_t> outputDeviceId_{-1};
 
     // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
     std::array<float, (kLookaheadFrames + 1) * 2> limiterDelay_{};
     uint32_t limiterRead_{0};
     uint32_t limiterWrite_{0};
     uint32_t limiterCount_{0};
+    // Monotonic queue for the sliding stereo peak window; fixed storage keeps
+    // the real-time callback allocation-free.
+    std::array<float, kLookaheadFrames + 1> limiterPeakValues_{};
+    std::array<uint64_t, kLookaheadFrames + 1> limiterPeakSequence_{};
+    uint32_t limiterPeakHead_{0};
+    uint32_t limiterPeakCount_{0};
+    uint64_t limiterInputFrames_{0};
     float limiterGain_{1.0f};
     const float limiterReleaseCoeff_;
 

@@ -7,6 +7,7 @@ package com.sonicmix
 interface PlaybackActions {
     fun scanMusic()
     fun selectTrack(index: Int)
+    fun playPlaylist(indices: List<Int>)
     fun setSmartDJ(enabled: Boolean)
     fun previousAction()
     fun seekToPosition(targetMs: Long)
@@ -15,6 +16,7 @@ interface PlaybackActions {
     fun nextAction()
     fun togglePlayback()
     fun setAutoMix(enabled: Boolean)
+    fun setPreGainDb(db: Float)
     fun hasTracks(): Boolean
     fun onNotificationPermissionGranted()
     fun setStatusText(text: String)
