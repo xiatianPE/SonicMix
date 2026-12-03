@@ -380,7 +380,7 @@ fun SonicMixPlayerUi(
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
                                         dragDistance += dragAmount
-                                        launch { capsuleOffsetX.snapTo(dragDistance * 0.72f) }
+                                        uiScope.launch { capsuleOffsetX.snapTo(dragDistance * 0.72f) }
                                         val reached = kotlin.math.abs(dragDistance) >= threshold
                                         if (reached && !thresholdReached) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
