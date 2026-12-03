@@ -55,10 +55,22 @@ object DecoderCatalog {
         emptyList()
     }
 
-    fun createDecoder(context: Context, format: MediaFormat): MediaCodec {
+    fun createStartedDecoder(context: Context, format: MediaFormat): MediaCodec {
         val mime = requireNotNull(format.getString(MediaFormat.KEY_MIME)) { "Audio format has no MIME type" }
         val mode = readMode(context)
-        if (mode == Mode.SYSTEM_AUTO) return MediaCodec.createDecoderByType(mime)
+
+        fun configureAndStart(codec: MediaCodec): MediaCodec {
+            try {
+                codec.configure(format, null, null, 0)
+                codec.start()
+                return codec
+            } catch (t: Throwable) {
+                runCatching { codec.release() }
+                throw t
+            }
+        }
+
+        if (mode == Mode.SYSTEM_AUTO) return configureAndStart(MediaCodec.createDecoderByType(mime))
 
         val matching = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .asSequence()
@@ -73,20 +85,27 @@ object DecoderCatalog {
         val candidates = if (exactMatches.isNotEmpty()) exactMatches else matching
 
         return when (mode) {
-            Mode.SYSTEM_AUTO -> MediaCodec.createDecoderByType(mime)
+            Mode.SYSTEM_AUTO -> configureAndStart(MediaCodec.createDecoderByType(mime))
             Mode.HARDWARE_PREFERRED -> {
                 val hardware = candidates.firstOrNull { it.isHardwareAccelerated }
-                if (hardware != null) MediaCodec.createByCodecName(hardware.name)
-                else {
-                    Log.w("SonicMixDecoder", "No matching hardware decoder for $mime; falling back to Android selection")
-                    MediaCodec.createDecoderByType(mime)
+                if (hardware == null) {
+                    Log.w("SonicMixDecoder", "No matching hardware decoder for $mime; using Android automatic selection")
+                    configureAndStart(MediaCodec.createDecoderByType(mime))
+                } else {
+                    try {
+                        configureAndStart(MediaCodec.createByCodecName(hardware.name))
+                    } catch (t: Throwable) {
+                        Log.w("SonicMixDecoder", "Hardware decoder ${hardware.name} failed; falling back to Android automatic selection", t)
+                        configureAndStart(MediaCodec.createDecoderByType(mime))
+                    }
                 }
             }
             Mode.SOFTWARE_ONLY -> {
                 val software = candidates.firstOrNull { it.isSoftwareOnly }
                     ?: throw IllegalStateException("当前设备没有支持 $mime 的软件解码器")
-                MediaCodec.createByCodecName(software.name)
+                configureAndStart(MediaCodec.createByCodecName(software.name))
             }
         }
     }
+
 }
