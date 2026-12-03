@@ -444,13 +444,6 @@ fun SonicMixPlayerUi(
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 12.sp,
                                         )
-                                        Text(
-                                            track?.artist ?: "选择一首歌曲开始播放",
-                                            color = Muted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            fontSize = 9.sp,
-                                        )
                                         AnimatedContent(
                                             targetState = miniLyricText,
                                             transitionSpec = {
