@@ -863,7 +863,7 @@ fun SonicMixPlayerUi(
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text("本机支持的音频解码器", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                    Text("检测到 \${availableAudioDecoders.size} 个解码器", color = Muted, fontSize = 10.sp)
+                                    Text("检测到 ${availableAudioDecoders.size} 个解码器", color = Muted, fontSize = 10.sp)
                                 }
                                 Text(if (showDecoderList) "收起" else "查看", color = DeckB, fontSize = 12.sp)
                             }
@@ -881,7 +881,7 @@ fun SonicMixPlayerUi(
                                                 else -> "类型未标记"
                                             }
                                             Text(
-                                                "\$kind · \${if (decoder.vendor) "厂商" else "Android/第三方"} · \${decoder.mimeTypes.joinToString()}",
+                                                "$kind · ${if (decoder.vendor) "厂商" else "Android/第三方"} · ${decoder.mimeTypes.joinToString()}",
                                                 color = Muted, fontSize = 9.sp, lineHeight = 13.sp
                                             )
                                         }
