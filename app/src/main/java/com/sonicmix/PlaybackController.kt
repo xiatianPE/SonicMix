@@ -113,6 +113,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val pendingLoudnessTracks = ArrayDeque<Track>()
     private var loudnessGeneration = 0
     private var loudnessWorker: Job? = null
+    private var scanJob: Job? = null
     private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
     private var preGainDbState by mutableFloatStateOf(3f)
@@ -277,10 +278,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private fun deck(index: Int) = if (index == 0) deckA else deckB
 
     override fun scanMusic() {
+        scanJob?.cancel()
         status = "正在扫描曲库…"
-        activityScope.launch {
+        scanJob = activityScope.launch {
             try {
                 val found = withContext(Dispatchers.IO) { MusicScanner.scan(ctx) }
+                currentCoroutineContext().ensureActive()
+
+                // Publish one complete scan result only after the latest scan succeeds.
                 tracks.clear()
                 tracks.addAll(found)
                 tracksSnapshot = found.toList()
@@ -292,11 +297,19 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 refreshBpmSnapshots()
                 scheduleBpmAnalysis(found)
                 scheduleLoudnessAnalysis(found)
-                status = "找到 ${found.size} 首歌曲（已去重，BPM 与音量一致性后台分析中）"
-                if (found.isEmpty()) status = "没有找到时长达到 45 秒的音乐"
+                status = if (found.isEmpty()) {
+                    "没有找到时长达到 45 秒的音乐"
+                } else {
+                    "找到 ${found.size} 首歌曲（已去重，BPM 与音量一致性后台分析中）"
+                }
                 publishPlayerState()
-            } catch (t: Throwable) {
-                status = "扫描失败：${t.message}"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("SonicMixLibrary", "Music scan failed", error)
+                status = "扫描失败：${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                if (scanJob === currentCoroutineContext()[Job]) scanJob = null
             }
         }
     }
@@ -864,6 +877,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         artworkBitmap = null
         artworkTrackId = Long.MIN_VALUE
         NotificationManagerCompat.from(ctx).cancel(PlaybackService.NOTIFICATION_ID)
+        scanJob?.cancel()
+        scanJob = null
         bpmGeneration++
         pendingBpmTracks.clear()
         bpmWorkerJobs.toList().forEach { it.cancel() }
