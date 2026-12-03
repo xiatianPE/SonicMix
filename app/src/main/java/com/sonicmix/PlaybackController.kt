@@ -109,6 +109,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
     private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", Context.MODE_PRIVATE) }
+    private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
+    var preGainDb by mutableFloatStateOf(3f)
+        private set
     var currentIndex by mutableIntStateOf(-1)
         private set
     var isPlaying by mutableStateOf(false)
@@ -203,6 +206,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
 
     init {
+        preGainDb = audioPrefs.getFloat("pre_gain_db", 3f).coerceIn(0f, 6f)
+        NativeAudio.nativeSetUserPreGain(Math.pow(10.0, preGainDb.toDouble() / 20.0).toFloat())
         deckA = MediaCodecDeck(ctx, 0) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
@@ -747,11 +752,19 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             autoMixEnabled = autoMixEnabled,
             activeDeck = activeDeck,
             displayOrder = queueSnapshot,
-            progressOriginMs = playbackViewModel.progressOriginMs.value
+            progressOriginMs = playbackViewModel.progressOriginMs.value,
+            preGainDb = preGainDb
         )
     }
 
     override fun setStatusText(text: String) { status = text }
+
+    override fun setPreGainDb(db: Float) {
+        val value = db.coerceIn(0f, 6f)
+        preGainDb = value
+        audioPrefs.edit().putFloat("pre_gain_db", value).apply()
+        NativeAudio.nativeSetUserPreGain(Math.pow(10.0, value.toDouble() / 20.0).toFloat())
+    }
 
     override fun hasTracks(): Boolean = tracks.isNotEmpty()
 

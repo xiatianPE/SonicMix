@@ -61,8 +61,13 @@ public:
     bool setOutputDeviceId(int32_t deviceId);
     bool push(int deck, const float* pcm, uint32_t frames);
     void setGain(int deck, float gain);
+    // Master gain is reserved for transient audio-focus ducking.
     void setMasterGain(float gain) noexcept {
         masterGain_.store(std::clamp(gain, 0.0f, 1.0f), std::memory_order_relaxed);
+    }
+    // User pre-gain is independent from focus ducking and applied before the limiter.
+    void setUserPreGain(float gain) noexcept {
+        userPreGain_.store(std::clamp(gain, 1.0f, 1.9952623f), std::memory_order_relaxed);
     }
     void setPaused(bool paused) noexcept {
         paused_.store(paused, std::memory_order_relaxed);
@@ -92,6 +97,7 @@ private:
     RingBuffer decks_[2];
     std::atomic<float> gains_[2]{1.0f, 0.0f};
     std::atomic<float> masterGain_{1.0f};
+    std::atomic<float> userPreGain_{1.4125375f}; // +3 dB default
     std::atomic<bool> paused_{false};
     std::atomic<bool> engineEnabled_{false};
     std::atomic<int64_t> outputFrames_{0};

@@ -104,6 +104,8 @@ class MainActivity : ComponentActivity() {
                 tracks = state.tracks,
                 currentIndex = state.index,
                 currentSong = state.currentTrack,
+                preGainDb = state.preGainDb,
+                onPreGainDbChange = c::setPreGainDb,
                 currentDurationMs = state.durationMs,
                 isPlaying = state.isPlaying,
                 isMixing = state.isMixing,

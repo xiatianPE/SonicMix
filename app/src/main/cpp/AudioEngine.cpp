@@ -316,6 +316,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     const float ga = gains_[0].load(std::memory_order_relaxed);
     const float gb = gains_[1].load(std::memory_order_relaxed);
     const float master = masterGain_.load(std::memory_order_relaxed);
+    const float userPreGain = userPreGain_.load(std::memory_order_relaxed);
 
     // Always service clear requests, but do not consume a preloaded deck while
     // its gain is zero. Otherwise Deck B would play silently before crossfade.
@@ -329,8 +330,8 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     constexpr float kCeiling = 0.89125094f; // -1 dBFS
     for (int frame = 0; frame < numFrames; ++frame) {
         const uint32_t write = limiterWrite_;
-        limiterDelay_[write * 2u] = (a[frame * 2] * ga + b[frame * 2] * gb) * master;
-        limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga + b[frame * 2 + 1] * gb) * master;
+        limiterDelay_[write * 2u] = (a[frame * 2] * ga + b[frame * 2] * gb) * master * userPreGain;
+        limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga + b[frame * 2 + 1] * gb) * master * userPreGain;
         limiterWrite_ = (limiterWrite_ + 1u) % (kLookaheadFrames + 1u);
         if (limiterCount_ < kLookaheadFrames + 1) ++limiterCount_;
 

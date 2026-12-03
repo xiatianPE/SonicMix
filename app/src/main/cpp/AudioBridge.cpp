@@ -28,6 +28,10 @@ Java_com_sonicmix_audio_NativeAudio_nativeSetMasterGain(JNIEnv*, jobject, jfloat
     gEngine.setMasterGain(gain);
 }
 extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetUserPreGain(JNIEnv*, jobject, jfloat gain) {
+    gEngine.setUserPreGain(gain);
+}
+extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeSetPaused(JNIEnv*, jobject, jboolean paused) {
     gEngine.setPaused(paused == JNI_TRUE);
 }

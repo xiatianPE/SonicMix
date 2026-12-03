@@ -86,6 +86,8 @@ fun SonicMixPlayerUi(
     tracks: List<Track>,
     currentIndex: Int,
     currentSong: Track?,
+    preGainDb: Float,
+    onPreGainDbChange: (Float) -> Unit,
     currentDurationMs: Long,
     isPlaying: Boolean,
     isMixing: Boolean,
@@ -802,7 +804,25 @@ fun SonicMixPlayerUi(
                             )
                         }
                         Spacer(Modifier.height(24.dp))
-                        Text("提示：关闭封面动画可减少视觉动效；设置会自动保存。", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
+                        Text("音频输出", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Spacer(Modifier.height(10.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("全局预增益", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text("在最终限幅前提升整体响度", color = Muted, fontSize = 11.sp)
+                                }
+                                Text("+${String.format(java.util.Locale.ROOT, "%.1f", preGainDb)} dB", color = DeckB, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                            Slider(value = preGainDb.coerceIn(0f, 6f), onValueChange = onPreGainDbChange, valueRange = 0f..6f, steps = 11, modifier = Modifier.fillMaxWidth())
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("0 dB", color = Muted, fontSize = 10.sp)
+                                Text("默认 +3 dB", color = Muted, fontSize = 10.sp)
+                                Text("+6 dB", color = Muted, fontSize = 10.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        Text("预增益会在现有限幅器之前应用；遇到峰值过高的片段时，限幅器会自动控制峰值。", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
                         Spacer(Modifier.height(28.dp))
                     }
                 }
