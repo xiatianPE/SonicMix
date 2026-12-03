@@ -41,6 +41,29 @@ jobs:
             "cmake;3.22.1" \
             "ndk;27.2.12479018"
 
+      - name: Prepare release signing key
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [[ -z "$SIGNING_KEYSTORE_BASE64" && -z "$SIGNING_KEY_ALIAS" && -z "$SIGNING_STORE_PASSWORD" && -z "$SIGNING_KEY_PASSWORD" ]]; then
+            echo "Signing secrets unavailable; release artifacts will be unsigned (for example, forked pull requests)."
+            exit 0
+          fi
+
+          if [[ -z "$SIGNING_KEYSTORE_BASE64" || -z "$SIGNING_KEY_ALIAS" || -z "$SIGNING_STORE_PASSWORD" || -z "$SIGNING_KEY_PASSWORD" ]]; then
+            echo "::error::Release signing secrets are incomplete."
+            exit 1
+          fi
+
+          KEYSTORE_PATH="$RUNNER_TEMP/sonicmix-release.jks"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          echo "SIGNING_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
       - name: Build debug, release APK and Android App Bundle
         run: ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease
 
