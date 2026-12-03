@@ -224,55 +224,20 @@ fun SonicMixPlayerUi(
     }
 
     SonicTheme(themeMode) {
-        val isDark = LocalSonicPalette.current.dark
-        val neutralTint = if (isDark) Color.White.copy(alpha = 0.03f) else Color.White.copy(alpha = 0.12f)
-        // 中性材质：不混入专辑封面颜色；高斯模糊取中等半径，背景仍可辨认，不会糊成一片。
+        // 纯净 Haze：不叠加白色/黑色/专辑色 Tint，让胶囊中心只显示实时模糊背景。
         val capsuleHazeStyle = HazeStyle(
-            backgroundColor = if (isDark) Color(0xFF050507) else Color(0xFFF3F4F9),
-            tints = listOf(HazeTint(neutralTint)),
+            backgroundColor = Color.Transparent,
+            tints = emptyList(),
             blurRadius = 14.dp,
             noiseFactor = 0f,
-            fallbackTint = HazeTint(neutralTint),
+            fallbackTint = HazeTint(Color.Transparent),
         )
-        // 胶囊尺寸变化后重新创建 RenderEffect：必须先设置 uniform，再创建效果（创建时会快照 uniform）。
-        var capsuleSize by remember { mutableStateOf(IntSize.Zero) }
-        val glassRenderEffect = remember(capsuleSize) {
-            if (Build.VERSION.SDK_INT >= 33 && capsuleSize.width > 0 && capsuleSize.height > 0) {
-                val w = capsuleSize.width.toFloat()
-                val h = capsuleSize.height.toFloat()
-                val shader = RuntimeShader(LiquidGlassAgsl).apply {
-                    setFloatUniform("resolution", w, h)
-                    setFloatUniform("cornerRadius", h * 0.5f)
-                    setFloatUniform("refraction", 20f)
-                    setFloatUniform("edgeWidth", h * 0.55f)
-                    setFloatUniform("dispersion", 0.045f)
-                    setFloatUniform("lens", 0.05f)
-                    setFloatUniform("rimWidth", 2.5f)
-                    setFloatUniform("rimIntensity", 0.40f)
-                }
-                AndroidRenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()
-            } else null
-        }
-        val capsuleFallback = Brush.verticalGradient(
-            if (isDark) listOf(
-                Color.White.copy(alpha = 0.13f),
-                Color.White.copy(alpha = 0.075f),
-                Color.Black.copy(alpha = 0.20f),
-            ) else listOf(
-                Color.White.copy(alpha = 0.82f),
-                Color.White.copy(alpha = 0.68f),
-                Color.Black.copy(alpha = 0.055f),
-            )
-        )
-        val capsuleHighlight = Brush.verticalGradient(
-            if (isDark) listOf(
-                Color.White.copy(alpha = 0.46f),
-                Color.White.copy(alpha = 0.13f),
-                Color.White.copy(alpha = 0.19f),
-            ) else listOf(
-                Color.White.copy(alpha = 0.88f),
-                Color.White.copy(alpha = 0.34f),
-                Color.Black.copy(alpha = 0.10f),
+        // 非均匀边缘光：只描边，不向胶囊内部铺设渐变或光晕。
+        val capsuleHighlight = Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.55f),
+                Color.White.copy(alpha = 0.12f),
+                Color.White.copy(alpha = 0.25f),
             )
         )
         Box(Modifier.fillMaxSize()) {
@@ -396,44 +361,10 @@ fun SonicMixPlayerUi(
                             Box(
                                 Modifier
                                     .matchParentSize()
-                                    .then(
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                            Modifier
-                                                .onSizeChanged { capsuleSize = it }
-                                                .graphicsLayer { renderEffect = glassRenderEffect }
-                                                .hazeEffect(state = hazeState, style = capsuleHazeStyle) {
-                                                    blurEnabled = true
-                                                }
-                                        } else {
-                                            Modifier.background(capsuleFallback)
-                                        }
-                                    )
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Color.White.copy(alpha = if (isDark) 0.075f else 0.10f),
-                                                Color.Transparent,
-                                                Color.Black.copy(alpha = if (isDark) 0.065f else 0.035f),
-                                            )
-                                        )
-                                    )
-                                    .then(
-                                        if (Build.VERSION.SDK_INT < 33) {
-                                            // 无 AGSL 的旧系统：用顶部长条光泽 + 底部压暗，近似水滴凸面感
-                                            Modifier.drawBehind {
-                                                drawRoundRect(
-                                                    brush = Brush.verticalGradient(
-                                                        listOf(Color.White.copy(alpha = .30f), Color.Transparent),
-                                                        endY = size.height * .55f,
-                                                    ),
-                                                    topLeft = Offset(size.width * .10f, size.height * .07f),
-                                                    size = Size(size.width * .80f, size.height * .36f),
-                                                    cornerRadius = CornerRadius(size.height * .18f),
-                                                )
-                                            }
-                                        } else Modifier
-                                    )
-                                    .border(1.dp, capsuleHighlight, capsuleShape)
+                                    .hazeEffect(state = hazeState, style = capsuleHazeStyle) {
+                                        blurEnabled = true
+                                    }
+                                    .border(1.2.dp, capsuleHighlight, capsuleShape)
                             )
                             Row(
                                 Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 5.dp),
@@ -483,8 +414,9 @@ fun SonicMixPlayerUi(
                                 )
                             }
                         }
-                        GlassIconButton(
-                            Icons.Rounded.Search, "搜索",
+                        LiquidGlassSearchButton(
+                            hazeState = hazeState,
+                            hazeStyle = capsuleHazeStyle,
                             onClick = { showSearch = !showSearch },
                             size = 42.dp,
                         )
@@ -1444,3 +1376,39 @@ private fun PlaylistCoverCell(uri: android.net.Uri?, modifier: Modifier) {
         else Icon(Icons.Rounded.MusicNote, null, tint = Muted.copy(alpha = .5f), modifier = Modifier.size(18.dp))
     }
 }
+
+@Composable
+private fun LiquidGlassSearchButton(
+    hazeState: HazeState,
+    hazeStyle: HazeStyle,
+    onClick: () -> Unit,
+    size: androidx.compose.ui.unit.Dp,
+) {
+    val rim = Brush.linearGradient(
+        listOf(
+            Color.White.copy(alpha = 0.55f),
+            Color.White.copy(alpha = 0.12f),
+            Color.White.copy(alpha = 0.25f),
+        )
+    )
+    Box(
+        modifier = Modifier
+            .size(size)
+            .shadow(12.dp, CircleShape, clip = false)
+            .clip(CircleShape)
+            .hazeEffect(state = hazeState, style = hazeStyle) {
+                blurEnabled = true
+            }
+            .border(1.2.dp, rim, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Rounded.Search,
+            contentDescription = "搜索",
+            tint = TextMain,
+            modifier = Modifier.size(21.dp),
+        )
+    }
+}
+
