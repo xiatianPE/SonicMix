@@ -462,9 +462,9 @@ fun SonicMixPlayerUi(
                                 Switch(checked = autoMixEnabled, onCheckedChange = onAutoMixChange)
                             }
                             Spacer(Modifier.height(12.dp))
-                            DeckLine("A", DeckA, current, active = activeDeck == 0, bpmById = bpmById, positionMs = positionMs)
+                            DeckLine(DeckA, current, active = activeDeck == 0, bpmById = bpmById, positionMs = positionMs)
                             Spacer(Modifier.height(12.dp))
-                            DeckLine("B", DeckB, next, active = isMixing || activeDeck == 1, bpmById = bpmById, positionMs = deckBPositionMs)
+                            DeckLine(DeckB, next, active = isMixing || activeDeck == 1, bpmById = bpmById, positionMs = deckBPositionMs)
                             Spacer(Modifier.height(14.dp))
                             Text("交叉淡化", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                             Slider(
@@ -909,15 +909,30 @@ private fun Cover(track: Track, size: androidx.compose.ui.unit.Dp, modifier: Mod
 }
 
 @Composable
-private fun DeckLine(label: String, color: Color, track: Track?, active: Boolean, bpmById: Map<Long, Int>, positionMs: () -> Long) {
+private fun DeckLine(color: Color, track: Track?, active: Boolean, bpmById: Map<Long, Int>, positionMs: () -> Long) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(color.copy(alpha = if (active) 1f else .28f)),
-            contentAlignment = Alignment.Center) {
-            Text(label, color = Ink, fontWeight = FontWeight.Bold)
+        Box(
+            Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceHigh)
+                .then(if (active) Modifier.border(1.5.dp, color.copy(alpha = .9f), RoundedCornerShape(12.dp)) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (track?.albumArtUri != null) {
+                AsyncImage(
+                    model = track.albumArtUri,
+                    contentDescription = "${track.title} 专辑封面",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(Icons.Rounded.MusicNote, null, tint = Muted, modifier = Modifier.size(24.dp))
+            }
         }
-        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(track?.title ?: "空闲", color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(track?.artist ?: "等待下一首", color = Muted, fontSize = 11.sp)
+            Text(track?.artist ?: "等待下一首", color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(time(positionMs()), color = color.copy(alpha = .8f), fontSize = 10.sp)
         }
         track?.let { bpmById[it.id]?.let { bpm -> Text("$bpm BPM", color = Muted, fontSize = 10.sp) } }
