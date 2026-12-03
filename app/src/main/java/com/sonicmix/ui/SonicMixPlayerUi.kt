@@ -146,6 +146,7 @@ fun SonicMixPlayerUi(
     }
     var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
     var showTranslation by remember { mutableStateOf(preferences.getBoolean("lyrics_translation", true)) }
+    var flowMotion by remember { mutableStateOf(preferences.getBoolean("flow_motion", true)) }
     var themeMode by remember { mutableStateOf(ThemeMode.fromName(preferences.getString("theme_mode", null))) }
     val audioPreferences = remember(context) {
         context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
@@ -204,7 +205,11 @@ fun SonicMixPlayerUi(
     }
 
     SonicTheme(themeMode) {
-        Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary)) {
+        Box(
+            Modifier.fillMaxSize().ambientBackground(
+                animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
+            )
+        ) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 LazyColumn(
                     modifier = Modifier.weight(1f),
@@ -220,15 +225,19 @@ fun SonicMixPlayerUi(
                                 Text("SonicMix", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = TextMain, letterSpacing = (-0.5).sp)
                                 Text("YOUR MUSIC, YOUR FLOW", fontSize = 9.sp, letterSpacing = 2.sp, color = Muted)
                             }
-                            GlassIconButton(Icons.Rounded.PlaylistPlay, "播放列表", { showPlaylists = true; selectedPlaylistId = null })
-                            Spacer(Modifier.width(8.dp))
-                            GlassIconButton(Icons.Rounded.Refresh, "重新扫描曲库", onRefresh)
-                            Spacer(Modifier.width(8.dp))
-                            GlassIconButton(Icons.Rounded.Tune, "设置", { showSettings = true })
+                            IconButton(onClick = { showPlaylists = true; selectedPlaylistId = null }) {
+                                Icon(Icons.Rounded.PlaylistPlay, contentDescription = "播放列表", tint = TextMain)
+                            }
+                            IconButton(onClick = onRefresh) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "重新扫描曲库", tint = TextMain)
+                            }
+                            IconButton(onClick = { showSettings = true }) {
+                                Icon(Icons.Rounded.Tune, contentDescription = "设置", tint = TextMain)
+                            }
                         }
                     }
                     item(key = "smart-dj") {
-                        SurfacePanel(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().clip(PanelShape).background(ChipFill)) {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -255,7 +264,7 @@ fun SonicMixPlayerUi(
                                 singleLine = true, placeholder = { Text("搜索歌名或歌手") },
                                 leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = CircleShape,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = DeckA.copy(alpha = .75f), unfocusedBorderColor = Hairline,
+                                    focusedBorderColor = DeckA.copy(alpha = .75f), unfocusedBorderColor = Color.Transparent,
                                     focusedTextColor = TextMain, unfocusedTextColor = TextMain,
                                     focusedPlaceholderColor = Muted, unfocusedPlaceholderColor = Muted,
                                     focusedLeadingIconColor = DeckA, unfocusedLeadingIconColor = Muted,
@@ -275,7 +284,8 @@ fun SonicMixPlayerUi(
                         val isCurrentTrack = track.id == current?.id
                         Row(
                             Modifier.fillMaxWidth()
-                                .glass(RoundedCornerShape(20.dp), lite = true, tint = if (isCurrentTrack) DeckA.copy(alpha = .12f) else Color.Unspecified)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(if (isCurrentTrack) DeckA.copy(alpha = .14f) else Color.Transparent)
                                 .clickable { if (realIndex >= 0) onSelect(realIndex) }
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -335,8 +345,8 @@ fun SonicMixPlayerUi(
                 exit = if (showLyrics) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(tween(180)) + androidx.compose.animation.slideOutVertically(tween(240)) { it / 6 },
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary)
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .10f), Ink.copy(alpha = .62f), Ink))))
+                    ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .04f), Ink.copy(alpha = .40f), Ink.copy(alpha = .88f)))))
                     val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
                     val coverScale by animateFloatAsState(
                         targetValue = if (isPlaying && coverMotion) 1f else .97f,
@@ -584,6 +594,7 @@ fun SonicMixPlayerUi(
                     secondary = artworkColors.secondary,
                     tertiary = artworkColors.tertiary,
                     showTranslation = showTranslation,
+                    flowMotion = flowMotion,
                     onToggleTranslation = {
                         showTranslation = !showTranslation
                         savePreference("lyrics_translation", showTranslation)
@@ -605,7 +616,7 @@ fun SonicMixPlayerUi(
                     playlists = updated
                     PlaylistStore.save(context, updated)
                 }
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary).statusBarsPadding().navigationBarsPadding()) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion).statusBarsPadding().navigationBarsPadding()) {
                     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             GlassIconButton(Icons.Rounded.ArrowBack, "返回", {
@@ -777,7 +788,7 @@ fun SonicMixPlayerUi(
                 enter = androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(tween(300)) { it / 7 },
                 exit = androidx.compose.animation.fadeOut(tween(160)) + androidx.compose.animation.slideOutVertically(tween(220)) { it / 7 },
             ) {
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary)) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion)) {
                     Column(
                         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                             .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
@@ -809,6 +820,14 @@ fun SonicMixPlayerUi(
                                 description = "播放时封面轻微缩放",
                                 checked = coverMotion,
                                 onCheckedChange = { coverMotion = it; savePreference("cover_motion", it) }
+                            )
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "流光背景动效",
+                                description = "背景光晕缓慢流动；关闭可省电",
+                                checked = flowMotion,
+                                onCheckedChange = { flowMotion = it; savePreference("flow_motion", it) }
                             )
                         }
                         Spacer(Modifier.height(24.dp))
@@ -968,43 +987,13 @@ private fun NowPlayingSeekBar(
 }
 
 @Composable
-private fun ArtworkFlowBackground(primaryState: State<Color>, secondaryState: State<Color>, tertiaryState: State<Color>) {
-    val base = Ink
-    val motion = rememberInfiniteTransition(label = "artwork-flow")
-    val phase by motion.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing), repeatMode = RepeatMode.Reverse),
-        label = "artwork-flow-phase"
-    )
-    Canvas(Modifier.fillMaxSize()) {
-        // 颜色在绘制阶段读取：封面取色动画期间只重绘，不重组
-        val primary = primaryState.value
-        val secondary = secondaryState.value
-        val tertiary = tertiaryState.value
-        drawRect(base)
-        val w = size.width
-        val h = size.height
-        val driftX = w * (0.18f + phase * 0.36f)
-        val driftY = h * (0.10f + (1f - phase) * 0.18f)
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(primary.copy(alpha = 0.52f), secondary.copy(alpha = 0.38f), tertiary.copy(alpha = 0.32f), base),
-                start = Offset(driftX, 0f),
-                end = Offset(w - driftX * 0.35f, h * 0.82f)
-            )
-        )
-        drawCircle(
-            brush = Brush.radialGradient(listOf(primary.copy(alpha = 0.34f), primary.copy(alpha = 0.10f), Color.Transparent), center = Offset(w * (0.18f + phase * 0.30f), h * 0.12f), radius = size.minDimension * 0.78f),
-            radius = size.minDimension * 0.78f,
-            center = Offset(w * (0.18f + phase * 0.30f), h * 0.12f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(listOf(secondary.copy(alpha = 0.28f), secondary.copy(alpha = 0.08f), Color.Transparent), center = Offset(w * (0.88f - phase * 0.28f), h * 0.48f), radius = size.minDimension * 0.72f),
-            radius = size.minDimension * 0.72f,
-            center = Offset(w * (0.88f - phase * 0.28f), h * 0.48f)
-        )
-    }
+private fun ArtworkFlowBackground(
+    primaryState: State<Color>,
+    secondaryState: State<Color>,
+    tertiaryState: State<Color>,
+    animate: Boolean,
+) {
+    Box(Modifier.fillMaxSize().ambientBackground(primaryState, secondaryState, tertiaryState, animate = animate, strength = 1.3f))
 }
 
 private fun extractArtworkColors(context: Context, uri: Uri?): ArtworkColors {

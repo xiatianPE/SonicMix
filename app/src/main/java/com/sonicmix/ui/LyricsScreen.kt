@@ -51,6 +51,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -100,6 +101,7 @@ internal fun LyricsScreen(
     secondary: Color,
     tertiary: Color,
     showTranslation: Boolean,
+    flowMotion: Boolean = true,
     onToggleTranslation: () -> Unit,
     onBack: () -> Unit,
     onReload: () -> Unit,
@@ -142,14 +144,14 @@ internal fun LyricsScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        LyricsFlowBackground(primary, secondary, tertiary)
+        LyricsFlowBackground(primary, secondary, tertiary, flowMotion)
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     listOf(
-                        Ink.copy(alpha = .06f),
-                        Ink.copy(alpha = .30f),
-                        Ink.copy(alpha = .80f)
+                        Ink.copy(alpha = .03f),
+                        Ink.copy(alpha = .22f),
+                        Ink.copy(alpha = .66f)
                     )
                 )
             )
@@ -347,39 +349,11 @@ private fun LyricsTransportControls(
 }
 
 @Composable
-private fun LyricsFlowBackground(primary: Color, secondary: Color, tertiary: Color) {
-    val base = Ink
-    Canvas(Modifier.fillMaxSize()) {
-        drawRect(base)
-        val radius = size.maxDimension * .82f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(primary.copy(alpha = .58f), primary.copy(alpha = .22f), Color.Transparent),
-                center = Offset(size.width * .22f, size.height * .28f),
-                radius = radius
-            ),
-            radius = radius,
-            center = Offset(size.width * .22f, size.height * .28f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(secondary.copy(alpha = .48f), secondary.copy(alpha = .18f), Color.Transparent),
-                center = Offset(size.width * .82f, size.height * .72f),
-                radius = radius * .88f
-            ),
-            radius = radius * .88f,
-            center = Offset(size.width * .82f, size.height * .72f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(tertiary.copy(alpha = .34f), Color.Transparent),
-                center = Offset(size.width * .56f, size.height * .48f),
-                radius = radius * .72f
-            ),
-            radius = radius * .72f,
-            center = Offset(size.width * .56f, size.height * .48f)
-        )
-    }
+private fun LyricsFlowBackground(primary: Color, secondary: Color, tertiary: Color, animate: Boolean) {
+    val a = rememberUpdatedState(primary)
+    val b = rememberUpdatedState(secondary)
+    val c = rememberUpdatedState(tertiary)
+    Box(Modifier.fillMaxSize().ambientBackground(a, b, c, animate = animate, strength = 1.25f))
 }
 
 private fun lyricTime(ms: Long): String {

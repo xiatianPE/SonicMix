@@ -1,8 +1,14 @@
 package com.sonicmix.ui
 
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,16 +17,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +48,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * SonicMix 统一视觉系统：白色为主的浅色模式 + 纯黑深色模式，所有页面共用同一套「毛玻璃」材质。
@@ -57,7 +69,7 @@ enum class ThemeMode {
 }
 
 @Immutable
-internal class SonicPalette(
+internal data class SonicPalette(
     val dark: Boolean,
     val background: Color,
     val textMain: Color,
@@ -197,6 +209,14 @@ private fun SonicPalette.toColorScheme() = if (dark) {
     )
 }
 
+private fun SonicPalette.withSystemColors(system: ColorScheme): SonicPalette = copy(
+    accentA = system.primary,
+    accentB = system.tertiary,
+    orbA = system.primary,
+    orbB = system.tertiary,
+    orbC = system.secondary,
+)
+
 @Composable
 internal fun SonicTheme(mode: ThemeMode, content: @Composable () -> Unit) {
     val dark = when (mode) {
@@ -204,8 +224,15 @@ internal fun SonicTheme(mode: ThemeMode, content: @Composable () -> Unit) {
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val palette = if (dark) DarkPalette else LightPalette
-    val activity = LocalContext.current as? ComponentActivity
+    val context = LocalContext.current
+    // Android 12+：强调色与主页光效取自系统主题色（Material You）；更低版本沿用品牌粉青色
+    val palette = remember(dark, context) {
+        val base = if (dark) DarkPalette else LightPalette
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            base.withSystemColors(if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context))
+        } else base
+    }
+    val activity = context as? ComponentActivity
     // 状态栏/导航栏图标颜色跟随主题：浅色模式用深色图标，深色模式用浅色图标
     LaunchedEffect(dark, activity) {
         val transparent = android.graphics.Color.TRANSPARENT
@@ -221,37 +248,80 @@ internal fun SonicTheme(mode: ThemeMode, content: @Composable () -> Unit) {
     }
 }
 
+/** 流光里的一团光：围绕 (cx, cy) 沿李萨如曲线漂移，频率取整数，循环时首尾无缝衔接。 */
+private class FlowOrb(
+    val cx: Float, val cy: Float,
+    val ax: Float, val ay: Float,
+    val kx: Int, val ky: Int,
+    val px: Float, val py: Float,
+    val radius: Float, val alpha: Float,
+)
+
+private val FlowOrbs = listOf(
+    FlowOrb(.20f, .16f, .22f, .14f, 1, 1, .00f, .25f, .85f, .46f),
+    FlowOrb(.84f, .30f, .16f, .20f, 1, 2, .30f, .00f, .80f, .40f),
+    FlowOrb(.26f, .74f, .24f, .14f, 2, 1, .55f, .10f, .88f, .38f),
+    FlowOrb(.82f, .88f, .18f, .16f, 1, 1, .80f, .60f, .72f, .34f),
+)
+
 /**
- * 环境光底景：纯色底 + 三团柔和的色晕。色晕会随当前封面取色缓慢变化，
- * 颜色在绘制阶段读取，取色动画期间只重绘、不重组。
+ * 苹果式流光底景：几团大面积、柔边的彩色光在背景里缓慢漂移、呼吸、交融。
+ *
+ * - [tintA]/[tintB]/[tintC] 为空时使用当前主题的系统主题色（主页）；传入封面取色则光随歌曲变色。
+ * - [animate] 为 false 时停在当前位置，且不再触发重绘（被其它页面盖住或用户关闭动效时省电）。
+ * - 相位与颜色都在绘制阶段读取：流动期间只重绘、不重组。
  */
 @Composable
 internal fun Modifier.ambientBackground(
     tintA: State<Color>? = null,
     tintB: State<Color>? = null,
+    tintC: State<Color>? = null,
+    animate: Boolean = true,
+    strength: Float = 1f,
 ): Modifier {
     val p = LocalSonicPalette.current
+    val phase: State<Float>? = if (animate) {
+        rememberInfiniteTransition(label = "flowing-light").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(28_000, easing = LinearEasing)),
+            label = "flowing-light-phase",
+        )
+    } else null
+    val frozen = remember { floatArrayOf(0f) }
     return drawBehind {
         drawRect(p.background)
+        val t = if (phase != null) phase.value.also { frozen[0] = it } else frozen[0]
         val w = size.width
         val h = size.height
         val r = maxOf(w, h)
         val a = softTint(tintA?.value ?: p.orbA, p.dark)
         val b = softTint(tintB?.value ?: p.orbB, p.dark)
-        val c = softTint(p.orbC, p.dark)
-        drawOrb(a, Offset(w * .08f, h * .06f), r * .80f, if (p.dark) .30f else .38f)
-        drawOrb(b, Offset(w * .98f, h * .52f), r * .78f, if (p.dark) .24f else .32f)
-        drawOrb(c, Offset(w * .30f, h * 1.00f), r * .74f, if (p.dark) .20f else .26f)
+        val c = softTint(tintC?.value ?: p.orbC, p.dark)
+        val tau = (2.0 * PI).toFloat()
+        val gain = if (p.dark) .85f else 1f
+        FlowOrbs.forEachIndexed { i, o ->
+            val color = when (i) {
+                0 -> a
+                1 -> b
+                2 -> c
+                else -> lerp(a, b, .5f)
+            }
+            val x = w * (o.cx + o.ax * sin(tau * (o.kx * t + o.px)))
+            val y = h * (o.cy + o.ay * sin(tau * (o.ky * t + o.py)))
+            val breathe = 1f + .08f * sin(tau * (2f * t + o.px))
+            drawOrb(color, Offset(x, y), r * o.radius * breathe, (o.alpha * strength * gain).coerceAtMost(.85f))
+        }
     }
 }
 
 private fun softTint(color: Color, dark: Boolean): Color =
-    lerp(color, Color.White, if (dark) .10f else .50f)
+    lerp(color, Color.White, if (dark) .10f else .45f)
 
 private fun DrawScope.drawOrb(color: Color, center: Offset, radius: Float, alpha: Float) {
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * .38f), Color.Transparent),
+            colors = listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * .40f), Color.Transparent),
             center = center,
             radius = radius,
         ),
