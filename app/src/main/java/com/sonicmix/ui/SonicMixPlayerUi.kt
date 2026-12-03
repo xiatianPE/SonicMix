@@ -349,8 +349,8 @@ fun SonicMixPlayerUi(
                         val capsuleShape = RoundedCornerShape(50)
                         Box(
                             Modifier
-                                .width(276.dp)
-                                .height(58.dp)
+                                .width(264.dp)
+                                .height(56.dp)
                                 .shadow(
                                     elevation = 18.dp,
                                     shape = capsuleShape,
