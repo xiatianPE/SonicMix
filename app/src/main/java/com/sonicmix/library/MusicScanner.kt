@@ -8,6 +8,7 @@ import java.util.Locale
 
 object MusicScanner {
     fun scan(context: Context): List<Track> {
+        val replayGainDatabase = ReplayGainDatabase(context)
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -55,7 +56,7 @@ object MusicScanner {
                 val artUri: Uri = ContentUris.withAppendedId(
                     Uri.parse("content://media/external/audio/albumart"), albumId
                 )
-                val track = Track(
+                val metadataTrack = Track(
                     id = id,
                     title = title,
                     artist = artist,
@@ -67,6 +68,13 @@ object MusicScanner {
                     bitrate = bitrate,
                     modifiedTimeSec = modified,
                     album = album
+                )
+                val replayGain = replayGainDatabase.getOrRead(metadataTrack)
+                val track = metadataTrack.copy(
+                    replayGainTrackDb = replayGain.trackGainDb,
+                    replayGainAlbumDb = replayGain.albumGainDb,
+                    replayGainTrackPeak = replayGain.trackPeak,
+                    replayGainAlbumPeak = replayGain.albumPeak
                 )
                 val fingerprint = "${title.trim().lowercase(Locale.ROOT)}_${artist.trim().lowercase(Locale.ROOT)}_${duration / 2000L}"
                 val existing = byFingerprint[fingerprint]
