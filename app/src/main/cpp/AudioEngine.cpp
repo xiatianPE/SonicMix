@@ -15,6 +15,7 @@ namespace {
 constexpr float kLimiterSoftKneeStart = 0.98f;
 constexpr float kLimiterSoftKneeWidth = 1.0f - kLimiterSoftKneeStart;
 constexpr float kGlobalMasterGainDb = 0.0f;
+const float kGlobalMasterGainLinear = std::pow(10.0f, kGlobalMasterGainDb / 20.0f);
 }
 
 bool RingBuffer::write(const float* src, uint32_t frames) noexcept {
@@ -348,8 +349,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     std::array<float, kMaxCallbackFrames * 2> b;
     const float ga = gains_[0].load(std::memory_order_relaxed);
     const float gb = gains_[1].load(std::memory_order_relaxed);
-    const float globalMasterGain = std::pow(10.0f, kGlobalMasterGainDb / 20.0f);
-    const float master = masterGain_.load(std::memory_order_relaxed) * globalMasterGain;
+    const float master = masterGain_.load(std::memory_order_relaxed) * kGlobalMasterGainLinear;
     const float outputRate = audioStream && audioStream->getSampleRate() > 0
         ? static_cast<float>(audioStream->getSampleRate()) : 48000.0f;
     constexpr float kNormalizationRampMs = 30.0f;
