@@ -315,7 +315,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 status = if (found.isEmpty()) {
                     "没有找到时长达到 45 秒的音乐"
                 } else {
-                    "找到 ${found.size} 首歌曲（已去重，BPM 与音量一致性后台分析中）"
+                    "找到 ${found.size} 首歌曲（已去重，ReplayGain 标签已缓存）"
                 }
                 publishPlayerState()
             } catch (cancelled: CancellationException) {
