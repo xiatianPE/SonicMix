@@ -403,7 +403,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     private fun applyDeckNormalization(deckIndex: Int, track: Track) {
-        applyDeckNormalization(deckIndex, track)
+        NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
     }
 
     private fun loadReplayGainForDeck(deckIndex: Int, track: Track) {
