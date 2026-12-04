@@ -354,7 +354,8 @@ fun SonicMixPlayerUi(
                         label = "mini-capsule-press",
                     )
                     val haptics = LocalHapticFeedback.current
-                    val capsuleOffsetX = remember { Animatable(0f) }
+                    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+                    val settleOffsetX = remember { Animatable(0f) }
 
                     Box(
                         modifier = Modifier
@@ -380,7 +381,7 @@ fun SonicMixPlayerUi(
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
                                         dragDistance += dragAmount
-                                        uiScope.launch { capsuleOffsetX.snapTo(dragDistance * 0.72f) }
+                                        dragOffsetX = dragDistance * 0.72f
                                         val reached = kotlin.math.abs(dragDistance) >= threshold
                                         if (reached && !thresholdReached) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -391,29 +392,37 @@ fun SonicMixPlayerUi(
                                         val distance = dragDistance
                                         dragDistance = 0f
                                         thresholdReached = false
-                                        if (distance <= -threshold) {
-                                            uiScope.launch {
-                                                capsuleOffsetX.animateTo(-size.width * 0.35f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
-                                                onNext()
-                                                capsuleOffsetX.snapTo(size.width * 0.25f)
-                                                capsuleOffsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+                                        uiScope.launch {
+                                            val releaseOffset = dragOffsetX
+                                            settleOffsetX.snapTo(releaseOffset)
+                                            dragOffsetX = 0f
+                                            val springSpec = spring<Float>(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            )
+                                            when {
+                                                distance <= -threshold -> {
+                                                    settleOffsetX.animateTo(-size.width * 0.42f, springSpec)
+                                                    onNext()
+                                                    settleOffsetX.snapTo(size.width * 0.28f)
+                                                }
+                                                distance >= threshold -> {
+                                                    settleOffsetX.animateTo(size.width * 0.42f, springSpec)
+                                                    onPrevious()
+                                                    settleOffsetX.snapTo(-size.width * 0.28f)
+                                                }
                                             }
-                                        } else if (distance >= threshold) {
-                                            uiScope.launch {
-                                                capsuleOffsetX.animateTo(size.width * 0.35f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
-                                                onPrevious()
-                                                capsuleOffsetX.snapTo(-size.width * 0.25f)
-                                                capsuleOffsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
-                                            }
-                                        } else {
-                                            uiScope.launch {
-                                                capsuleOffsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
-                                            }
+                                            settleOffsetX.animateTo(0f, springSpec)
                                         }
                                     },
                                     onDragCancel = {
                                         dragDistance = 0f
                                         thresholdReached = false
+                                        uiScope.launch {
+                                            settleOffsetX.snapTo(dragOffsetX)
+                                            dragOffsetX = 0f
+                                            settleOffsetX.animateTo(0f, spring())
+                                        }
                                     },
                                 )
                             }
@@ -437,8 +446,7 @@ fun SonicMixPlayerUi(
                                 targetState = current,
                                 contentKey = { it?.id },
                                 transitionSpec = {
-                                    (fadeIn(tween(240)) + slideInHorizontally(tween(300)) { it / 3 }) togetherWith
-                                        (fadeOut(tween(170)) + slideOutHorizontally(tween(220)) { -it / 3 })
+                                    fadeIn(tween(160)) togetherWith fadeOut(tween(110))
                                 },
                                 label = "mini-track-content",
                             ) { track ->
