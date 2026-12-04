@@ -111,6 +111,8 @@ fun SonicMixPlayerUi(
     targetLufs: Float,
     normalizationEnabled: Boolean,
     onNormalizationEnabledChange: (Boolean) -> Unit,
+    replayGainMode: String,
+    onReplayGainModeChange: (String) -> Unit,
     onTargetLufsChange: (Float) -> Unit,
     currentDurationMs: Long,
     isPlaying: Boolean,
@@ -1356,6 +1358,31 @@ LiquidGlassIconButton(
                                 Text("默认 -14 LUFS", color = Muted, fontSize = 10.sp)
                                 Text("-10 LUFS", color = Muted, fontSize = 10.sp)
                             }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Text("ReplayGain 音量平衡", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("读取歌曲内嵌的 ReplayGain 标签；没有标签时不额外调整音量", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                            Spacer(Modifier.height(10.dp))
+                            listOf(
+                                "off" to "关闭",
+                                "track" to "单曲增益（Track Gain）",
+                                "album" to "专辑增益（Album Gain）",
+                            ).forEach { (mode, label) ->
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                        .clickable { onReplayGainModeChange(mode) }
+                                        .padding(vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(
+                                        selected = replayGainMode == mode,
+                                        onClick = { onReplayGainModeChange(mode) },
+                                    )
+                                    Text(label, color = TextMain, fontSize = 13.sp)
+                                }
+                            }
+                            Text("当前读取支持 MP3（ID3）与 FLAC（Vorbis Comment）标签。切换后对当前曲目及后续曲目生效。", color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
                         }
                         Spacer(Modifier.height(18.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
