@@ -282,9 +282,9 @@ fun SonicMixPlayerUi(
         // 非均匀边缘光：只描边，不向胶囊内部铺设渐变或光晕。
         val capsuleHighlight = Brush.linearGradient(
             listOf(
-                Color.White.copy(alpha = 0.38f),
-                Color.White.copy(alpha = 0.08f),
-                Color.White.copy(alpha = 0.20f),
+                Color.White.copy(alpha = 0.16f),
+                Color.White.copy(alpha = 0.10f),
+                Color.White.copy(alpha = 0.13f),
             )
         )
         Box(Modifier.fillMaxSize()) {
