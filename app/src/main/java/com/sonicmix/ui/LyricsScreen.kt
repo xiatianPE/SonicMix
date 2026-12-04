@@ -1,5 +1,8 @@
 package com.sonicmix.ui
 
+import android.graphics.RenderEffect as PlatformRenderEffect
+import android.graphics.Shader
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -62,6 +65,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -113,6 +117,22 @@ internal fun LyricsScreen(
     val synced = result.synced
     var userBrowsing by remember(result) { mutableStateOf(false) }
     val focus = remember(result) { Animatable(0f) }
+    var blurEnabled by remember(listState) { mutableStateOf(false) }
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            blurEnabled = false
+        } else {
+            delay(1_200L)
+            blurEnabled = true
+        }
+    }
+    val lightLyricBlur = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PlatformRenderEffect.createBlurEffect(2.5f, 2.5f, Shader.TileMode.CLAMP).asComposeRenderEffect() else null
+    }
+    val mediumLyricBlur = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PlatformRenderEffect.createBlurEffect(5f, 5f, Shader.TileMode.CLAMP).asComposeRenderEffect() else null
+    }
 
     // 用户手指拖动歌词 → 暂停自动跟随；停手 3.5 秒后自动回到当前行
     LaunchedEffect(listState, result) {
@@ -234,17 +254,20 @@ internal fun LyricsScreen(
                                     userBrowsing = false
                                 }
                                 .graphicsLayer {
-                                    // 在绘制阶段读取 focus：切换歌词行只重绘图层，不触发重组/重新排版
                                     if (synced) {
                                         val distance = abs(index - focus.value)
-                                        val near = (1f - distance).coerceIn(0f, 1f)      // 焦点行 = 1，≥1 行之外 = 0
-                                        val far = (distance / 4f).coerceIn(0f, 1f)         // 越远越淡
-                                        alpha = .62f - .30f * far + .38f * near
-                                        val scale = .90f + .10f * near
+                                        val near = (1f - distance).coerceIn(0f, 1f)
+                                        val far = (distance / 4f).coerceIn(0f, 1f)
+                                        alpha = if (listState.isScrollInProgress) 1f else .62f - .30f * far + .38f * near
+                                        val scale = if (listState.isScrollInProgress) 1f else .90f + .10f * near
                                         scaleX = scale
                                         scaleY = scale
+                                        renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurEnabled && !listState.isScrollInProgress && distance > 0.5f) {
+                                            if (distance < 1.5f) lightLyricBlur else mediumLyricBlur
+                                        } else null
                                     } else {
-                                        alpha = .92f   // 纯文本歌词没有时间轴，不做焦点效果
+                                        alpha = if (listState.isScrollInProgress) 1f else .92f
+                                        renderEffect = null
                                     }
                                     transformOrigin = TransformOrigin(0f, .5f)
                                 }
