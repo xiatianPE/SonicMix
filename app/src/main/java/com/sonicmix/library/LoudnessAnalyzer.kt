@@ -7,6 +7,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Process
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -88,12 +89,19 @@ object LoudnessAnalyzer {
                 when (val outputIndex = codec.dequeueOutputBuffer(info, 10_000)) {
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val outFormat = codec.outputFormat
+                        if (blockCount > 0) {
+                            blockEnergies.add(blockEnergy / blockCount)
+                            blockEnergy = 0.0
+                            blockCount = 0
+                        }
                         sampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
-                        encoding = if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                        val hasPcmEncoding = outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)
+                        encoding = if (hasPcmEncoding)
                             outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
                         blockFrames = (sampleRate * 0.4).toInt().coerceAtLeast(1)
                         filters = makeFilters(channels, sampleRate)
+                        Log.i(TAG, "Loudness output format changed: pcmEncoding=$encoding (${pcmEncodingName(encoding)}), sampleRate=$sampleRate, channels=$channels, pcmEncodingKey=$hasPcmEncoding")
                     }
                     MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                     else -> if (outputIndex >= 0) {
@@ -118,7 +126,8 @@ object LoudnessAnalyzer {
                                         for (channel in 0 until channels) {
                                             val value = when (encoding) {
                                                 AudioFormat.ENCODING_PCM_16BIT -> pcm.short / 32768.0
-                                                AudioFormat.ENCODING_PCM_FLOAT -> pcm.float.toDouble().let { if (it.isFinite()) it.coerceIn(-1.0, 1.0) else 0.0 }
+                                                // Float PCM is already normalized; do not apply integer scaling or clipping.
+                                                AudioFormat.ENCODING_PCM_FLOAT -> pcm.float.toDouble().let { if (it.isFinite()) it else 0.0 }
                                                 AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
                                                     val b0 = pcm.get().toInt() and 255
                                                     val b1 = pcm.get().toInt() and 255
@@ -174,6 +183,16 @@ object LoudnessAnalyzer {
         val lufs = -0.691 + 10.0 * ln(gated.average()) / ln(10.0)
         if (!lufs.isFinite()) return null
         return LoudnessResult(lufs.toFloat(), peak.toFloat())
+    }
+
+    private const val TAG = "SonicMixLoudness"
+
+    private fun pcmEncodingName(encoding: Int): String = when (encoding) {
+        AudioFormat.ENCODING_PCM_16BIT -> "PCM_16BIT"
+        AudioFormat.ENCODING_PCM_FLOAT -> "PCM_FLOAT"
+        AudioFormat.ENCODING_PCM_24BIT_PACKED -> "PCM_24BIT_PACKED"
+        AudioFormat.ENCODING_PCM_32BIT -> "PCM_32BIT"
+        else -> "UNKNOWN"
     }
 
     private fun makeFilters(channels: Int, sampleRate: Int): Array<ChannelFilter> {
