@@ -151,6 +151,7 @@ class PlaybackService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (::controller.isInitialized) controller.saveSession()
         // 正在播放时保留 started foreground service；暂停或停止时结束服务并在 onDestroy 释放引擎。
         if (!::controller.isInitialized || !controller.isPlaying) stopSelf()
         super.onTaskRemoved(rootIntent)
@@ -159,7 +160,10 @@ class PlaybackService : Service() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(foregroundRetry)
         foregroundRetryScheduled = false
-        if (::controller.isInitialized) controller.release()
+        if (::controller.isInitialized) {
+            controller.saveSession()
+            controller.release()
+        }
         if (foreground) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
