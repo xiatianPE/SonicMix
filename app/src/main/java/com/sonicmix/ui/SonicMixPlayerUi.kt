@@ -362,8 +362,18 @@ fun SonicMixPlayerUi(
                     .padding(horizontal = 14.dp, vertical = 0.dp)
                     .padding(bottom = navBottom + 8.dp)
             ) {
+                val dockContentProgress by animateFloatAsState(
+                    targetValue = if (showSearch) 0f else 1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                    label = "dock-content-collapse",
+                )
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().graphicsLayer {
+                        alpha = dockContentProgress
+                        scaleX = 0.96f + 0.04f * dockContentProgress
+                        scaleY = 0.96f + 0.04f * dockContentProgress
+                        translationY = (1f - dockContentProgress) * 5.dp.toPx()
+                    },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -441,7 +451,7 @@ fun SonicMixPlayerUi(
                                                 dragDistance = 0f
                                             },
                                         )
-                                    }
+                                    },
                                     contentAlignment = Alignment.CenterStart,
                             ) {
                                 Row(
@@ -794,7 +804,7 @@ LiquidGlassIconButton(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(28.dp))
+                        Spacer(Modifier.height(18.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             AnimatedContent(
                                 targetState = current!!.id,
@@ -849,7 +859,7 @@ LiquidGlassIconButton(
                         NowPlayingSeekBar(positionMs = positionMs, durationMs = currentDurationMs, trackId = current!!.id, onSeek = onSeek)
                         Text(
                             if (isMixing) "过渡中" else audioInfo,
-                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 0.dp),
                             color = Muted,
                             fontSize = 11.sp,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -862,12 +872,12 @@ LiquidGlassIconButton(
                             animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
                             label = "playback-button-press",
                         )
-                        Row(Modifier.fillMaxWidth().height(62.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                             SpringPressActionButton(
                                 onClick = ::skipPreviousWithFeedback,
-                                modifier = Modifier.size(46.dp),
+                                modifier = Modifier.size(42.dp),
                             ) {
-                                Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(28.dp))
+                                Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(25.dp))
                             }
                             FilledIconButton(
                                 onClick = {
@@ -875,20 +885,20 @@ LiquidGlassIconButton(
                                     onTogglePlayback()
                                 },
                                 modifier = Modifier.graphicsLayer { scaleX = playbackButtonScale; scaleY = playbackButtonScale }
-                                    .size(60.dp).shadow(14.dp, CircleShape, ambientColor = GlassShadow, spotColor = GlassShadow),
+                                    .size(54.dp).shadow(12.dp, CircleShape, ambientColor = GlassShadow, spotColor = GlassShadow),
                                 interactionSource = playbackInteraction,
                                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = PlayButton, contentColor = OnPlayButton)
                             ) {
                                 AnimatedContent(isPlaying, label = "main-play-pause") { playing ->
                                     Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = null, modifier = Modifier.size(30.dp))
+                                        contentDescription = null, modifier = Modifier.size(27.dp))
                                 }
                             }
                             SpringPressActionButton(
                                 onClick = ::skipNextWithFeedback,
                                 modifier = Modifier.size(46.dp),
                             ) {
-                                Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(28.dp))
+                                Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(25.dp))
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -912,10 +922,6 @@ LiquidGlassIconButton(
                                 enabled = hasDeckB && (!autoMixEnabled || isMixing),
                                 colors = SliderDefaults.colors(thumbColor = DeckB, activeTrackColor = DeckB),
                             )
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("A", color = DeckA, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                Text("B", color = DeckB, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            }
                             Spacer(Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("过渡时长", color = TextMain, fontSize = 13.sp)
