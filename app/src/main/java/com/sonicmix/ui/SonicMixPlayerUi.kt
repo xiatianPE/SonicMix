@@ -457,7 +457,6 @@ fun SonicMixPlayerUi(
                                 LiquidGlassBackdrop(hazeState, capsuleHazeStyle)
                                 Row(
                                     Modifier.fillMaxSize()
-                                        .clickable { showNowPlaying = true }
                                         .graphicsLayer {
                                             translationX = miniOffset.value
                                             alpha = (1f - kotlin.math.abs(miniOffset.value) / (size.width.toFloat() * 1.8f)).coerceIn(0.55f, 1f)
@@ -467,6 +466,7 @@ fun SonicMixPlayerUi(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     AnimatedContent(
+                                        modifier = Modifier.weight(1f),
                                         targetState = current.id,
                                         transitionSpec = {
                                             if (trackChangeDirection >= 0) {
@@ -485,7 +485,8 @@ fun SonicMixPlayerUi(
                                     ) { trackId ->
                                         val displayTrack = tracks.firstOrNull { it.id == trackId } ?: current
                                         Row(
-                                            Modifier.weight(1f),
+                                            Modifier.fillMaxWidth()
+                                                .clickable { showNowPlaying = true },
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
@@ -508,7 +509,9 @@ fun SonicMixPlayerUi(
                                         }
                                     }
                                     Box(
-                                        Modifier.size(38.dp).clip(CircleShape)
+                                        Modifier.size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(SurfaceHigh.copy(alpha = 0.42f))
                                             .clickable {
                                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 onTogglePlayback()
