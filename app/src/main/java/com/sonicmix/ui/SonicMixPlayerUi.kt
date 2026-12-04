@@ -14,6 +14,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -30,6 +31,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -55,6 +57,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -328,110 +331,175 @@ fun SonicMixPlayerUi(
                         }
                     }
                 }
-                // 迷你播放器与搜索按钮并排，统一底部基线。
+                // 三段式对称悬浮栏：左右圆形控制键 + 中央弹性胶囊。
             Box(
-                Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = navBottom + 8.dp)
+                Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 0.dp)
+                    .padding(bottom = navBottom + 8.dp)
             ) {
                 Row(
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    LiquidGlassIconButton(
+                        hazeState = hazeState,
+                        hazeStyle = capsuleHazeStyle,
+                        icon = Icons.Rounded.Tune,
+                        contentDescription = "设置",
+                        onClick = { showSettings = true },
+                        size = 52.dp,
+                    )
                     if (current != null) {
-                        val activeMiniLyric = lyricsResult.lines.getOrNull(lyricIndexState.value)
-                            ?: lyricsResult.lines.firstOrNull()
-                        val miniLyricText = when {
-                            activeMiniLyric == null -> if (lyricsLoading) "正在获取歌词…" else "暂无歌词"
-                            showTranslation -> activeMiniLyric.translatedText.ifBlank { activeMiniLyric.originalText }
-                            else -> activeMiniLyric.originalText
-                        }
                         val capsuleShape = RoundedCornerShape(50)
+                        val miniOffset = remember(current.id) { Animatable(0f) }
+                        val miniPlayerVisibilityScope = remember(this) { this }
                         AnimatedVisibility(
                             visible = !showNowPlaying,
+                            modifier = Modifier.weight(1f),
                             enter = androidx.compose.animation.EnterTransition.None,
                             exit = androidx.compose.animation.ExitTransition.None,
                         ) {
-                        val miniPlayerVisibilityScope = this
-                        Box(
-                            Modifier
-                                .sharedBounds(
-                                    sharedContentState = rememberSharedContentState(key = "player_container"),
-                                    animatedVisibilityScope = miniPlayerVisibilityScope,
-                                    boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
-                                )
-                                .width(250.dp)
-                                .height(56.dp)
-                                .shadow(
-                                    elevation = 18.dp,
-                                    shape = capsuleShape,
-                                    clip = false,
-                                    ambientColor = Color.Black.copy(alpha = 0.18f),
-                                    spotColor = Color.Black.copy(alpha = 0.22f),
-                                )
-                                .clip(capsuleShape)
-                                .pointerInput(current?.id) {
-                                    var dragDistance = 0f
-                                    detectHorizontalDragGestures(
-                                        onHorizontalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            dragDistance += dragAmount
-                                        },
-                                        onDragEnd = {
-                                            val threshold = 48.dp.toPx()
-                                            when {
-                                                dragDistance <= -threshold -> skipNextWithFeedback()
-                                                dragDistance >= threshold -> skipPreviousWithFeedback()
-                                            }
-                                            dragDistance = 0f
-                                        },
-                                        onDragCancel = { dragDistance = 0f },
-                                    )
-                                }
-                        ) {
+                            val visibilityScope = this
                             Box(
                                 Modifier
-                                    .matchParentSize()
-                                    .hazeEffect(state = hazeState, style = capsuleHazeStyle) {
-                                        blurEnabled = true
-                                    }
-                                    .border(1.2.dp, capsuleHighlight, capsuleShape)
-                            )
-                            Row(
-                                Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Cover(
-                                    current, 40.dp,
-                                    Modifier.sharedElement(
-                                        state = rememberSharedContentState(key = "album_art_${current.id}"),
-                                        animatedVisibilityScope = miniPlayerVisibilityScope,
+                                    .fillMaxWidth()
+                                    .height(56.dp)
+                                    .sharedBounds(
+                                        sharedContentState = rememberSharedContentState(key = "player_container"),
+                                        animatedVisibilityScope = visibilityScope,
                                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
-                                    ),
-                                    corner = 12.dp,
-                                )
-                                Column(
-                                    Modifier.weight(1f).clickable { showNowPlaying = true },
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                                    Text(current.title, color = TextMain, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                    Text(miniLyricText, color = Muted, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis, fontSize = 9.sp)
-                                }
-                                Box(Modifier.size(34.dp).clip(CircleShape).clickable { onTogglePlayback() }, contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        if (isPlaying) "暂停" else "播放",
-                                        tint = TextMain,
-                                        modifier = Modifier.size(23.dp),
                                     )
+                                    .liquidGlass(hazeState, capsuleHazeStyle, capsuleShape)
+                                    .clipToBounds()
+                                    .pointerInput(current.id) {
+                                        var dragDistance = 0f
+                                        var thresholdReached = false
+                                        val threshold = 60.dp.toPx()
+                                        detectHorizontalDragGestures(
+                                            onDragStart = {
+                                                dragDistance = 0f
+                                                thresholdReached = false
+                                            },
+                                            onHorizontalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragDistance += dragAmount
+                                                launch { miniOffset.snapTo(miniOffset.value + dragAmount * 0.72f) }
+                                                if (!thresholdReached && kotlin.math.abs(dragDistance) >= threshold) {
+                                                    thresholdReached = true
+                                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                } else if (thresholdReached && kotlin.math.abs(dragDistance) < threshold) {
+                                                    thresholdReached = false
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                val direction = when {
+                                                    dragDistance <= -threshold -> -1
+                                                    dragDistance >= threshold -> 1
+                                                    else -> 0
+                                                }
+                                                launch {
+                                                    if (direction == 0) {
+                                                        miniOffset.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow))
+                                                    } else {
+                                                        miniOffset.animateTo(
+                                                            direction * size.width * 0.42f,
+                                                            tween(110, easing = FastOutSlowInEasing)
+                                                        )
+                                                        if (direction < 0) skipNextWithFeedback() else skipPreviousWithFeedback()
+                                                        miniOffset.snapTo(-direction * size.width * 0.18f)
+                                                        miniOffset.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
+                                                    }
+                                                }
+                                                dragDistance = 0f
+                                                thresholdReached = false
+                                            },
+                                            onDragCancel = {
+                                                launch { miniOffset.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)) }
+                                                dragDistance = 0f
+                                            },
+                                        )
+                                    }
+                                    .clickable { showNowPlaying = true },
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Row(
+                                    Modifier.fillMaxSize()
+                                        .graphicsLayer {
+                                            translationX = miniOffset.value
+                                            alpha = (1f - kotlin.math.abs(miniOffset.value) / (size.width.toFloat() * 1.8f)).coerceIn(0.55f, 1f)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    AnimatedContent(
+                                        targetState = current.id,
+                                        transitionSpec = {
+                                            if (trackChangeDirection >= 0) {
+                                                androidx.compose.animation.slideInHorizontally(
+                                                    spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                                                ) { -it } togetherWith
+                                                    androidx.compose.animation.slideOutHorizontally(tween(170)) { it }
+                                            } else {
+                                                androidx.compose.animation.slideInHorizontally(
+                                                    spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                                                ) { it } togetherWith
+                                                    androidx.compose.animation.slideOutHorizontally(tween(170)) { -it }
+                                            }
+                                        },
+                                        label = "mini-track-swipe",
+                                    ) { trackId ->
+                                        val displayTrack = tracks.firstOrNull { it.id == trackId } ?: current
+                                        Row(
+                                            Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Cover(
+                                                displayTrack, 40.dp,
+                                                Modifier.sharedElement(
+                                                    state = rememberSharedContentState(key = "album_art_${displayTrack.id}"),
+                                                    animatedVisibilityScope = visibilityScope,
+                                                    boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
+                                                ),
+                                                corner = 12.dp,
+                                            )
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                                                Text(displayTrack.title, color = TextMain, maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                                Text(displayTrack.artist, color = Muted, maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis, fontSize = 10.sp)
+                                            }
+                                        }
+                                    }
+                                    Box(
+                                        Modifier.size(38.dp).clip(CircleShape)
+                                            .clickable {
+                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onTogglePlayback()
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            if (isPlaying) "暂停" else "播放",
+                                            tint = TextMain,
+                                            modifier = Modifier.size(23.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
-                        }
+                    } else {
+                        Spacer(Modifier.weight(1f).height(52.dp))
                     }
-                    Column(horizontalAlignment = Alignment.End) {
+                    Column(
+                        modifier = Modifier.width(52.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom,
+                    ) {
                         AnimatedVisibility(visible = showSearch) {
                             SurfacePanel(
                                 Modifier.width(220.dp).padding(bottom = 6.dp),
@@ -458,24 +526,14 @@ fun SonicMixPlayerUi(
                             hazeStyle = capsuleHazeStyle,
                             icon = Icons.Rounded.Search,
                             contentDescription = "搜索",
-                            onClick = { showSearch = !showSearch },
-                            size = 42.dp,
+                            onClick = {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showSearch = !showSearch
+                            },
+                            size = 52.dp,
                         )
                     }
                 }
-            }
-            Box(
-                Modifier.align(Alignment.BottomStart)
-                    .padding(start = 14.dp, bottom = navBottom + 8.dp)
-            ) {
-                LiquidGlassIconButton(
-                    hazeState = hazeState,
-                    hazeStyle = capsuleHazeStyle,
-                    icon = Icons.Rounded.Tune,
-                    contentDescription = "设置",
-                    onClick = { showSettings = true },
-                    size = 42.dp,
-                )
             }
 
             AnimatedVisibility(
@@ -505,10 +563,16 @@ fun SonicMixPlayerUi(
                             .padding(horizontal = 22.dp).padding(bottom = 18.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GlassIconButton(Icons.Rounded.KeyboardArrowDown, "收起", { showNowPlaying = false })
+                            GlassIconButton(Icons.Rounded.KeyboardArrowDown, "收起", {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showNowPlaying = false
+                            })
                             Spacer(Modifier.weight(1f))
                             Box {
-                                GlassIconButton(Icons.Rounded.Speaker, "切换播放设备", { showOutputDeviceMenu = true })
+                                GlassIconButton(Icons.Rounded.Speaker, "切换播放设备", {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showOutputDeviceMenu = true
+                                })
                                 val audioManager = remember(context) {
                                     context.getSystemService(AudioManager::class.java)
                                 }
@@ -702,29 +766,27 @@ fun SonicMixPlayerUi(
                             }
                         }
                         bpmById[current!!.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val previewLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
-                            Column(
-                                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                    .clickable { showLyrics = true }.padding(vertical = 6.dp, horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    previewLine?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词",
-                                    color = TextMain.copy(alpha = if (previewLine == null) .58f else 1f),
-                                    fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                                if (showTranslation && !previewLine?.translatedText.isNullOrBlank()) {
-                                    Text(previewLine!!.translatedText, color = TextMain.copy(alpha = .72f),
-                                        fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val previewLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 10.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showLyrics = true
                                 }
-                            }
-                            TextButton(onClick = { showLyrics = true }) {
-                                Icon(Icons.Rounded.Lyrics, null, tint = TextMain, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("查看歌词", color = TextMain)
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                previewLine?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词",
+                                color = TextMain.copy(alpha = if (previewLine == null) .58f else 1f),
+                                fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (showTranslation && !previewLine?.translatedText.isNullOrBlank()) {
+                                Text(previewLine!!.translatedText, color = TextMain.copy(alpha = .72f),
+                                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth())
                             }
                         }
                         Spacer(Modifier.height(18.dp))
@@ -733,7 +795,10 @@ fun SonicMixPlayerUi(
                         Row(Modifier.fillMaxWidth().height(76.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = ::skipPreviousWithFeedback, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
                                 FilledIconButton(
-                                    onClick = onTogglePlayback,
+                                    onClick = {
+                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onTogglePlayback()
+                                    },
                                     modifier = Modifier.size(68.dp).shadow(16.dp, CircleShape, ambientColor = GlassShadow, spotColor = GlassShadow),
                                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = PlayButton, contentColor = OnPlayButton)
                                 ) {
@@ -1179,6 +1244,8 @@ private fun NowPlayingSeekBar(
     val displayedPosition = pendingSeekMs ?: position
     val progress = if (durationMs > 0) (displayedPosition.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val seekInteraction = remember { MutableInteractionSource() }
+    val haptic = LocalHapticFeedback.current
+    var seekHapticStarted by remember(trackId) { mutableStateOf(false) }
 
     LaunchedEffect(pendingSeekMs, position) {
         val target = pendingSeekMs ?: return@LaunchedEffect
@@ -1198,10 +1265,16 @@ private fun NowPlayingSeekBar(
         interactionSource = seekInteraction,
         onValueChange = {
             pendingSeekMs = null
+            if (!seekHapticStarted) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                seekHapticStarted = true
+            }
             seekProgress = it
             seeking = true
         },
         onValueChangeFinished = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            seekHapticStarted = false
             val targetMs = (seekProgress * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
             pendingSeekMs = targetMs
             onSeek(targetMs)
@@ -1507,6 +1580,27 @@ private fun PlaylistCoverCell(uri: android.net.Uri?, modifier: Modifier) {
 }
 
 @Composable
+private fun Modifier.liquidGlass(
+    hazeState: HazeState,
+    hazeStyle: HazeStyle,
+    shape: androidx.compose.ui.graphics.Shape,
+): Modifier {
+    val rim = Brush.linearGradient(
+        listOf(
+            Color.White.copy(alpha = 0.62f),
+            Color.White.copy(alpha = 0.10f),
+            Color.White.copy(alpha = 0.22f),
+        )
+    )
+    return this
+        .shadow(12.dp, shape, clip = false)
+        .clip(shape)
+        .hazeEffect(state = hazeState, style = hazeStyle) { blurEnabled = true }
+        .background(Color.Black.copy(alpha = 0.25f), shape)
+        .border(1.2.dp, rim, shape)
+}
+
+@Composable
 private fun LiquidGlassIconButton(
     hazeState: HazeState,
     hazeStyle: HazeStyle,
@@ -1515,31 +1609,22 @@ private fun LiquidGlassIconButton(
     onClick: () -> Unit,
     size: androidx.compose.ui.unit.Dp,
 ) {
-    val rim = Brush.linearGradient(
-        listOf(
-            Color.White.copy(alpha = 0.55f),
-            Color.White.copy(alpha = 0.12f),
-            Color.White.copy(alpha = 0.25f),
-        )
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "liquid-glass-button-press",
     )
     Box(
         modifier = Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .size(size)
-            .shadow(12.dp, CircleShape, clip = false)
-            .clip(CircleShape)
-            .hazeEffect(state = hazeState, style = hazeStyle) {
-                blurEnabled = true
-            }
-            .border(1.2.dp, rim, CircleShape)
-            .clickable(onClick = onClick),
+            .liquidGlass(hazeState, hazeStyle, CircleShape)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            icon,
-            contentDescription = contentDescription,
-            tint = TextMain,
-            modifier = Modifier.size(21.dp),
-        )
+        Icon(icon, contentDescription = contentDescription, tint = TextMain, modifier = Modifier.size(21.dp))
     }
 }
 
