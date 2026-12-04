@@ -13,6 +13,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -621,10 +622,10 @@ fun SonicMixPlayerUi(
                                     targetState = current!!.id,
                                     transitionSpec = {
                                         if (trackChangeDirection >= 0) {
-                                            (androidx.compose.animation.slideInHorizontally(tween(260)) { it / 3 } + androidx.compose.animation.fadeIn(tween(180))) with
+                                            (androidx.compose.animation.slideInHorizontally(tween(260)) { it / 3 } + androidx.compose.animation.fadeIn(tween(180))) togetherWith
                                                 (androidx.compose.animation.slideOutHorizontally(tween(220)) { -it / 3 } + androidx.compose.animation.fadeOut(tween(150)))
                                         } else {
-                                            (androidx.compose.animation.slideInHorizontally(tween(260)) { -it / 3 } + androidx.compose.animation.fadeIn(tween(180))) with
+                                            (androidx.compose.animation.slideInHorizontally(tween(260)) { -it / 3 } + androidx.compose.animation.fadeIn(tween(180))) togetherWith
                                                 (androidx.compose.animation.slideOutHorizontally(tween(220)) { it / 3 } + androidx.compose.animation.fadeOut(tween(150)))
                                         }
                                     },
