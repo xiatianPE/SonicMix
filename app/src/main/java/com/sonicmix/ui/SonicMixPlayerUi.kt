@@ -170,13 +170,23 @@ fun SonicMixPlayerUi(
     val current = currentSong
     var songTransitionDirection by remember { mutableIntStateOf(1) }
     var previousSongIndex by remember { mutableIntStateOf(currentIndex) }
-    LaunchedEffect(current?.id, currentIndex) {
+    LaunchedEffect(current?.id, currentIndex, displayOrder) {
         if (currentIndex != previousSongIndex) {
-            // 自动切歌也会经过这里；手动切歌按钮会先显式设置方向。
-            songTransitionDirection = if (currentIndex > previousSongIndex) 1 else -1
+            // 用播放队列位置判断方向，兼容队尾 -> 队首的循环切歌。
+            val oldPosition = displayOrder.indexOf(previousSongIndex)
+            val newPosition = displayOrder.indexOf(currentIndex)
+            songTransitionDirection = if (oldPosition >= 0 && newPosition >= 0 && displayOrder.size > 1) {
+                val forwardDistance = (newPosition - oldPosition + displayOrder.size) % displayOrder.size
+                if (forwardDistance <= displayOrder.size / 2) 1 else -1
+            } else if (currentIndex > previousSongIndex) 1 else -1
             previousSongIndex = currentIndex
         }
     }
+    val albumArtCornerRadius by animateDpAsState(
+        targetValue = if (showNowPlaying) 20.dp else 10.dp,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "album-art-corner-radius"
+    )
     val haptic = LocalHapticFeedback.current
     var lastHapticLyricIndex by remember { mutableIntStateOf(-1) }
     val queuePosition = displayOrder.indexOf(currentIndex)
@@ -369,7 +379,8 @@ fun SonicMixPlayerUi(
                                         sharedContentState = rememberSharedContentState(key = "album_art_${current.id}"),
                                         animatedVisibilityScope = this,
                                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
-                                    )
+                                    ),
+                                    cornerRadius = albumArtCornerRadius
                                 )
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                     Text(current.title, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
@@ -391,8 +402,8 @@ fun SonicMixPlayerUi(
 
             AnimatedVisibility(
                 visible = showNowPlaying && current != null && !showLyrics,
-                enter = androidx.compose.animation.fadeIn(tween(260)) + androidx.compose.animation.slideInVertically(tween(360)) { it / 5 },
-                exit = if (showLyrics) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(tween(180)) + androidx.compose.animation.slideOutVertically(tween(240)) { it / 6 },
+                enter = androidx.compose.animation.EnterTransition.None,
+                exit = androidx.compose.animation.ExitTransition.None,
             ) {
                 val playerCornerRadius by animateDpAsState(
                     targetValue = if (showNowPlaying) 0.dp else 28.dp,
@@ -412,7 +423,7 @@ fun SonicMixPlayerUi(
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .20f), Color(0xFF08090D).copy(alpha = .70f), Color(0xFF08090D)))))
                     val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
                     val coverScale by animateFloatAsState(
-                        targetValue = if (isPlaying && coverMotion) 1f else .97f,
+                        targetValue = if (isPlaying && coverMotion) 1f else .92f,
                         animationSpec = tween(900, easing = FastOutSlowInEasing),
                         label = "cover-breathe"
                     )
@@ -563,7 +574,8 @@ fun SonicMixPlayerUi(
                                                 sharedContentState = rememberSharedContentState(key = "album_art_${displayedTrack.id}"),
                                                 animatedVisibilityScope = this,
                                                 boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
-                                            )
+                                            ),
+                                        cornerRadius = albumArtCornerRadius
                                     )
                                 }
                             }
@@ -1116,9 +1128,14 @@ private fun SettingsSwitchRow(
 }
 
 @Composable
-private fun Cover(track: Track, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+private fun Cover(
+    track: Track,
+    size: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    cornerRadius: androidx.compose.ui.unit.Dp = 15.dp,
+) {
     Box(
-        modifier.size(size).clip(RoundedCornerShape(15.dp)).background(SurfaceHigh),
+        modifier.size(size).clip(RoundedCornerShape(cornerRadius)).background(SurfaceHigh),
         contentAlignment = Alignment.Center
     ) {
         if (track.albumArtUri != null) {
