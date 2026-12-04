@@ -1408,6 +1408,7 @@ private fun readAudioInfo(context: Context, uri: Uri): String {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NowPlayingSeekBar(
     positionMs: () -> Long,
@@ -1415,57 +1416,85 @@ private fun NowPlayingSeekBar(
     trackId: Long,
     onSeek: (Long) -> Unit,
 ) {
-    // 拖动状态收在这个小组件里，播放进度只会让它自己重组，而不是整个页面。
-    // 松手后先显示目标位置，避免等待解码/播放状态同步时闪回旧进度。
-    var seeking by remember(trackId) { mutableStateOf(false) }
-    var seekProgress by remember(trackId) { mutableFloatStateOf(0f) }
-    var pendingSeekMs by remember(trackId) { mutableStateOf<Long?>(null) }
-    val position = positionMs()
-    val displayedPosition = pendingSeekMs ?: position
-    val progress = if (durationMs > 0) (displayedPosition.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    val seekInteraction = remember { MutableInteractionSource() }
+    var isDragging by remember(trackId) { mutableStateOf(false) }
+    var dragProgress by remember(trackId) { mutableFloatStateOf(0f) }
+    var pendingSeekTarget by remember(trackId) { mutableStateOf<Float?>(null) }
+    val playerPosition = positionMs()
+    val playerProgress = if (durationMs > 0L) {
+        (playerPosition.toFloat() / durationMs).coerceIn(0f, 1f)
+    } else 0f
+    val displayProgress = when {
+        isDragging -> dragProgress
+        pendingSeekTarget != null -> pendingSeekTarget!!
+        else -> playerProgress
+    }
+    val seekInteraction = remember(trackId) { MutableInteractionSource() }
+    val pressed by seekInteraction.collectIsPressedAsState()
+    val dragged by seekInteraction.collectIsDraggedAsState()
+    val showThumb = pressed || dragged
+    val thumbAlpha by animateFloatAsState(
+        targetValue = if (showThumb) 1f else 0f,
+        animationSpec = tween(if (showThumb) 90 else 110),
+        label = "seek-thumb-alpha",
+    )
+    val thumbWidth by animateDpAsState(
+        targetValue = if (showThumb) 3.dp else 0.dp,
+        animationSpec = tween(if (showThumb) 90 else 110),
+        label = "seek-thumb-width",
+    )
     val haptic = LocalHapticFeedback.current
     var seekHapticStarted by remember(trackId) { mutableStateOf(false) }
+    val latestPlayerProgress by rememberUpdatedState(playerProgress)
 
-    LaunchedEffect(pendingSeekMs, position) {
-        val target = pendingSeekMs ?: return@LaunchedEffect
-        if (kotlin.math.abs(position - target) <= 1_500L) {
-            pendingSeekMs = null
+    // Keep the optimistic target until the playback clock catches up, or for at most 500 ms.
+    LaunchedEffect(pendingSeekTarget) {
+        val target = pendingSeekTarget ?: return@LaunchedEffect
+        if (kotlin.math.abs(latestPlayerProgress - target) < 0.01f) {
+            pendingSeekTarget = null
+            return@LaunchedEffect
         }
-    }
-    LaunchedEffect(pendingSeekMs) {
-        if (pendingSeekMs != null) {
-            kotlinx.coroutines.delay(3_000L)
-            pendingSeekMs = null
+        kotlinx.coroutines.delay(500L)
+        if (kotlin.math.abs(latestPlayerProgress - target) >= 0.01f) {
+            pendingSeekTarget = null
+        } else {
+            pendingSeekTarget = null
         }
     }
 
     Slider(
-        value = if (seeking) seekProgress else progress,
+        value = displayProgress,
         interactionSource = seekInteraction,
-        onValueChange = {
-            pendingSeekMs = null
+        onValueChange = { value ->
+            if (!isDragging) {
+                pendingSeekTarget = null
+                isDragging = true
+            }
             if (!seekHapticStarted) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 seekHapticStarted = true
             }
-            seekProgress = it
-            seeking = true
+            dragProgress = value
         },
         onValueChangeFinished = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             seekHapticStarted = false
-            val targetMs = (seekProgress * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
-            pendingSeekMs = targetMs
-            onSeek(targetMs)
-            seeking = false
+            val target = dragProgress.coerceIn(0f, 1f)
+            pendingSeekTarget = target
+            onSeek((target * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L)))
+            isDragging = false
         },
         colors = SliderDefaults.colors(
             activeTrackColor = TextMain,
             inactiveTrackColor = TextMain.copy(alpha = 0.16f),
         ),
-        // 空 thumb：保留 Slider 的拖动命中区域，但不绘制滑块圆点。
-        thumb = {},
+        thumb = {
+            Box(
+                Modifier.width(thumbWidth)
+                    .height(18.dp)
+                    .graphicsLayer { alpha = thumbAlpha }
+                    .background(TextMain, RoundedCornerShape(50)),
+            )
+        },
         track = { sliderState ->
             SliderDefaults.Track(
                 sliderState = sliderState,
@@ -1476,7 +1505,8 @@ private fun NowPlayingSeekBar(
         },
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(time(if (seeking) (seekProgress * durationMs).toLong() else displayedPosition), color = Muted, fontSize = 11.sp)
+        val shownPosition = if (isDragging) (dragProgress * durationMs).toLong() else (displayProgress * durationMs).toLong()
+        Text(time(shownPosition), color = Muted, fontSize = 11.sp)
         Text(time(durationMs), color = Muted, fontSize = 11.sp)
     }
 }
