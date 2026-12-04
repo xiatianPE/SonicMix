@@ -343,7 +343,6 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     const float ga = gains_[0].load(std::memory_order_relaxed);
     const float gb = gains_[1].load(std::memory_order_relaxed);
     const float master = masterGain_.load(std::memory_order_relaxed);
-    const float userPreGain = userPreGain_.load(std::memory_order_relaxed);
     constexpr uint32_t kNormalizationRampFrames = 3840; // 80 ms at 48 kHz
     const float normalizationTargetA = normalizationTargets_[0].load(std::memory_order_relaxed);
     const float normalizationTargetB = normalizationTargets_[1].load(std::memory_order_relaxed);
@@ -371,9 +370,6 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         ? static_cast<float>(audioStream->getSampleRate()) : 48000.0f;
     const float attackCoeff = std::exp(-1.0f / (0.00025f * outputRate)); // 0.25 ms
     const float releaseCoeff = std::exp(-1.0f / (0.080f * outputRate)); // 80 ms
-    constexpr float kThreshold = 0.90f;
-    constexpr float kCeiling = 0.98f;
-    constexpr float kCompressionRatio = 4.0f;
     for (int frame = 0; frame < numFrames; ++frame) {
         const uint32_t write = limiterWrite_;
         for (int deck = 0; deck < 2; ++deck) {
@@ -385,7 +381,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
                 normalizationCurrent_[deck] = normalizationRampTarget_[deck];
             }
         }
-        limiterDelay_[write * 2u] = (a[frame * 2] * ga * normalizationCurrent_[0] + b[frame * 2] * gb * normalizationCurrent_[1]) * master * userPreGain;
+        limiterDelay_[write * 2u] = (a[frame * 2] * ga * normalizationCurrent_[0] + b[frame * 2] * gb * normalizationCurrent_[1]) * master;
         limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga * normalizationCurrent_[0] + b[frame * 2 + 1] * gb * normalizationCurrent_[1]) * master * userPreGain;
         limiterWrite_ = (limiterWrite_ + 1u) % (kLookaheadFrames + 1u);
         if (limiterCount_ < kLookaheadFrames + 1) ++limiterCount_;
@@ -420,15 +416,9 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         limiterPeakValues_[insert] = framePeak;
         ++limiterPeakCount_;
         const float peak = limiterPeakValues_[limiterPeakHead_];
-        // Below -0.92 dBFS (0.9 linear), the signal is untouched. Above it,
-        // apply a 4:1 peak-domain compression curve with a strict 0.98 ceiling.
-        float compressedPeak = peak;
-        if (peak > kThreshold) {
-            compressedPeak = std::min(kCeiling,
-                kThreshold + (peak - kThreshold) / kCompressionRatio);
-        }
-        const float targetGain = peak > 0.0f
-            ? std::min(1.0f, compressedPeak / peak) : 1.0f;
+        // Transparent safety limiter: unity gain for all peaks <= 1.0.
+        // Only peaks above full scale request attenuation; no tone curve or soft clipping.
+        const float targetGain = peak > 1.0f ? 1.0f / peak : 1.0f;
         if (targetGain < limiterGain_) {
             limiterGain_ = targetGain + (limiterGain_ - targetGain) * attackCoeff;
         } else {
