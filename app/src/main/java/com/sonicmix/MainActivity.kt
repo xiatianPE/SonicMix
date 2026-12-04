@@ -110,6 +110,8 @@ class MainActivity : ComponentActivity() {
                 targetLufs = state.targetLufs,
                 normalizationEnabled = state.normalizationEnabled,
                 onNormalizationEnabledChange = c::setNormalizationEnabled,
+                replayGainMode = state.replayGainMode,
+                onReplayGainModeChange = c::setReplayGainMode,
                 onTargetLufsChange = c::setTargetLufs,
                 currentDurationMs = state.durationMs,
                 isPlaying = state.isPlaying,
