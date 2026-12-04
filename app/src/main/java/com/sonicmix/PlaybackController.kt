@@ -659,10 +659,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private fun loadUpcoming() {
         if (tracks.size < 2) return
         val next = nextTrackIndex() ?: return
-        mixTargetDeck = 1 - activeDeck
+        val nextTrack = tracks[next]
+        val targetDeck = 1 - activeDeck
+        val target = deck(targetDeck)
+        if (target.currentUri == nextTrack.uri && target.isWorkerRunning) return
+        mixTargetDeck = targetDeck
         NativeAudio.nativeSetGain(mixTargetDeck, 0f)
-        assignDeckTrack(mixTargetDeck, tracks[next])
-        deck(mixTargetDeck).start(tracks[next].uri)
+        assignDeckTrack(mixTargetDeck, nextTrack)
+        target.start(nextTrack.uri)
     }
 
     private fun beginMix(manual: Boolean) {
