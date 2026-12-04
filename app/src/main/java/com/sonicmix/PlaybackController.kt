@@ -575,12 +575,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
             if (generation != smartQueueGeneration || !smartDJEnabled || sorted.isEmpty()) return@launch
 
-            val previousNext = nextTrackIndex()
+            val previousNextId = nextTrackIndex()?.let { tracks.getOrNull(it)?.id }
             queueOrder.clear()
             queueOrder.addAll(sorted)
             refreshQueueSnapshots()
-            val updatedNext = nextTrackIndex()
-            if (isPlaying && previousNext != updatedNext) loadUpcoming()
+            val updatedNextId = nextTrackIndex()?.let { tracks.getOrNull(it)?.id }
+            if (isPlaying && previousNextId != updatedNextId) loadUpcoming()
             smartQueueDebounceJob = null
         }
     }
