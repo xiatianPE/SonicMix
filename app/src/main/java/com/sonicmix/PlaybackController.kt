@@ -110,6 +110,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
     private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", Context.MODE_PRIVATE) }
     private val loudnessPrefs by lazy { ctx.getSharedPreferences("sonicmix_loudness_cache", Context.MODE_PRIVATE) }
+    private val sessionStore by lazy { SessionStore(ctx) }
+    private var lastSessionSaveAt = 0L
     private val pendingLoudnessTracks = ArrayDeque<Track>()
     private var loudnessGeneration = 0
     private var loudnessWorker: Job? = null
@@ -173,6 +175,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 }
                 updatePlaybackPosition()
                 lastClock = now
+                if (now - lastSessionSaveAt >= SESSION_SAVE_INTERVAL_MS) {
+                    saveSession()
+                    lastSessionSaveAt = now
+                }
                 val current = tracks[currentIndex]
                 val remaining = current.durationMs - positionMs
                 if (isMixing) {
@@ -301,6 +307,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 refreshBpmSnapshots()
                 scheduleBpmAnalysis(found)
                 scheduleLoudnessAnalysis(found)
+                restoreSessionAfterScan()
                 status = if (found.isEmpty()) {
                     "没有找到时长达到 45 秒的音乐"
                 } else {
@@ -442,6 +449,54 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         queueTracksSnapshot = queueSnapshot.mapNotNull { tracksSnapshot.getOrNull(it) }
     }
 
+    private fun restoreSessionAfterScan() {
+        val session = sessionStore.load() ?: return
+        smartDJEnabled = session.smartDjEnabled
+        autoMixEnabled = session.autoMixEnabled
+        setTransitionSeconds(session.transitionSeconds)
+
+        val indexById = tracks.indices.associateBy { tracks[it].id }
+        val restoredQueue = session.queueOrder.mapNotNull(indexById::get).distinct()
+        queueOrder.clear()
+        queueOrder.addAll(if (restoredQueue.isEmpty()) tracks.indices else restoredQueue)
+        refreshQueueSnapshots()
+
+        val restoredIndex = indexById[session.currentTrackId]
+        if (restoredIndex != null) {
+            restorePaused(restoredIndex, session.positionMs)
+        } else {
+            currentIndex = -1
+            positionMs = 0L
+            positionBaseMs = 0L
+        }
+    }
+
+    /**
+     * Restores the selected track without resuming audio. Position restoration is
+     * intentionally deferred to a future safe seek path; see restorePaused().
+     */
+    private fun restorePaused(index: Int, positionMs: Long) {
+        if (index !in tracks.indices) return
+        // The current seek path is asynchronous and tied to an already-running deck.
+        // Starting paused at zero avoids changing decoder/seek semantics during restore.
+        playIndex(index, "session-restore", startPaused = true, persistTrackChange = false)
+    }
+
+    fun saveSession() {
+        if (isPlaying && currentIndex in tracks.indices) updatePlaybackPosition()
+        val currentTrackId = tracks.getOrNull(currentIndex)?.id ?: -1L
+        sessionStore.save(
+            SessionStore.Session(
+                currentTrackId = currentTrackId,
+                positionMs = positionMs.coerceAtLeast(0L),
+                queueOrder = queueOrder.mapNotNull { tracks.getOrNull(it)?.id },
+                smartDjEnabled = smartDJEnabled,
+                autoMixEnabled = autoMixEnabled,
+                transitionSeconds = transitionSeconds
+            )
+        )
+    }
+
     private fun refreshBpmSnapshots() {
         bpmByIdSnapshot = bpmById.toMap()
         bpmAnalyzingSnapshot = bpmAnalyzing.toMap()
@@ -497,8 +552,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private fun previousTrackIndex(): Int? =
         queueManager.previousTrackIndex(tracks.size, queueOrder, currentIndex)
 
-    private fun playIndex(index: Int, source: String = "select/previous") {
+    private fun playIndex(
+        index: Int,
+        source: String = "select/previous",
+        startPaused: Boolean = false,
+        persistTrackChange: Boolean = true
+    ) {
         if (index !in tracks.indices) return
+        if (persistTrackChange && currentIndex in tracks.indices) saveSession()
         val track = tracks[index]
         if (!audioFocusManager.request()) {
             status = "无法获得音频焦点"
@@ -543,11 +604,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             positionBaseMs = 0L
             positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
             deckBPositionMs = 0L
-            lastClock = SystemClock.elapsedRealtime()
-            isPlaying = true
+            lastClock = if (startPaused) 0L else SystemClock.elapsedRealtime()
+            isPlaying = !startPaused
             onTrackChanged(track, index, source, progressOriginMs = 0L)
-            NativeAudio.nativeSetPaused(false)
-            status = "正在播放 · 下一首已加入自动队列"
+            NativeAudio.nativeSetPaused(startPaused)
+            status = if (startPaused) "已恢复上次曲目 · 暂停状态" else "正在播放 · 下一首已加入自动队列"
             loadUpcoming()
         }
     }
@@ -562,6 +623,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         playbackViewModel.onTrackChanged(track, index, progressOriginMs)
         Log.i("SonicMixTrack", "onTrackChanged reached source=$source index=$index id=${track.id} durationMs=${track.durationMs} progressReset=true")
         loadArtwork(track)
+        if (source != "session-restore") saveSession()
         syncMedia(forceState = true)
         publishPlayerState()
     }
@@ -644,6 +706,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         NativeAudio.nativeSetPaused(!isPlaying)
         lastClock = if (isPlaying) SystemClock.elapsedRealtime() else 0L
         status = if (isPlaying) "继续播放" else "已暂停"
+        if (!isPlaying) saveSession()
         syncMedia(forceState = true)
     }
 
@@ -935,6 +998,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     companion object {
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
+        private const val SESSION_SAVE_INTERVAL_MS = 10_000L
         @Volatile private var instance: PlaybackController? = null
         fun get(context: Context): PlaybackController =
             instance ?: synchronized(this) {
