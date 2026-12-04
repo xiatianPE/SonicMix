@@ -354,6 +354,11 @@ fun SonicMixPlayerUi(
                         val miniPlayerVisibilityScope = this
                         Box(
                             Modifier
+                                .sharedBounds(
+                                    sharedContentState = rememberSharedContentState(key = "player_container"),
+                                    animatedVisibilityScope = miniPlayerVisibilityScope,
+                                    boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
+                                )
                                 .width(250.dp)
                                 .height(56.dp)
                                 .shadow(
@@ -448,9 +453,11 @@ fun SonicMixPlayerUi(
                                 )
                             }
                         }
-                        LiquidGlassSearchButton(
+                        LiquidGlassIconButton(
                             hazeState = hazeState,
                             hazeStyle = capsuleHazeStyle,
+                            icon = Icons.Rounded.Search,
+                            contentDescription = "搜索",
                             onClick = { showSearch = !showSearch },
                             size = 42.dp,
                         )
@@ -461,17 +468,28 @@ fun SonicMixPlayerUi(
                 Modifier.align(Alignment.BottomStart)
                     .padding(start = 14.dp, bottom = navBottom + 8.dp)
             ) {
-                GlassIconButton(Icons.Rounded.Tune, "设置", { showSettings = true }, size = 42.dp)
+                LiquidGlassIconButton(
+                    hazeState = hazeState,
+                    hazeStyle = capsuleHazeStyle,
+                    icon = Icons.Rounded.Tune,
+                    contentDescription = "设置",
+                    onClick = { showSettings = true },
+                    size = 42.dp,
+                )
             }
 
             AnimatedVisibility(
                 visible = showNowPlaying && current != null && !showLyrics,
-                enter = androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.scaleIn(initialScale = 0.97f, animationSpec = tween(260)),
-                exit = androidx.compose.animation.fadeOut(tween(150)) + androidx.compose.animation.scaleOut(targetScale = 0.985f, animationSpec = tween(170)),
+                enter = androidx.compose.animation.EnterTransition.None,
+                exit = androidx.compose.animation.ExitTransition.None,
             ) {
                 val fullPlayerVisibilityScope = this
                 BoxWithConstraints(
-                    Modifier.fillMaxSize()
+                    Modifier.fillMaxSize().sharedBounds(
+                        sharedContentState = rememberSharedContentState(key = "player_container"),
+                        animatedVisibilityScope = fullPlayerVisibilityScope,
+                        boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
+                    )
                 ) {
                     ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion)
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .04f), Ink.copy(alpha = .40f), Ink.copy(alpha = .88f)))))
@@ -622,11 +640,19 @@ fun SonicMixPlayerUi(
                                     targetState = current!!.id,
                                     transitionSpec = {
                                         if (trackChangeDirection >= 0) {
-                                            (androidx.compose.animation.slideInHorizontally(tween(260)) { it / 3 } + androidx.compose.animation.fadeIn(tween(180))) togetherWith
-                                                (androidx.compose.animation.slideOutHorizontally(tween(220)) { -it / 3 } + androidx.compose.animation.fadeOut(tween(150)))
+                                            androidx.compose.animation.slideInHorizontally(
+                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                                            ) { it } togetherWith
+                                                androidx.compose.animation.slideOutHorizontally(
+                                                    animationSpec = tween(210, easing = FastOutSlowInEasing)
+                                                ) { -it }
                                         } else {
-                                            (androidx.compose.animation.slideInHorizontally(tween(260)) { -it / 3 } + androidx.compose.animation.fadeIn(tween(180))) togetherWith
-                                                (androidx.compose.animation.slideOutHorizontally(tween(220)) { it / 3 } + androidx.compose.animation.fadeOut(tween(150)))
+                                            androidx.compose.animation.slideInHorizontally(
+                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                                            ) { -it } togetherWith
+                                                androidx.compose.animation.slideOutHorizontally(
+                                                    animationSpec = tween(210, easing = FastOutSlowInEasing)
+                                                ) { it }
                                         }
                                     },
                                     label = "track-artwork-swipe",
@@ -647,7 +673,23 @@ fun SonicMixPlayerUi(
                         }
                         Spacer(Modifier.height(28.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            AnimatedContent(targetState = current!!.id, label = "track-metadata-swipe") { trackId ->
+                            AnimatedContent(
+                                targetState = current!!.id,
+                                transitionSpec = {
+                                    if (trackChangeDirection >= 0) {
+                                        androidx.compose.animation.slideInVertically(
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+                                        ) { it / 2 } togetherWith
+                                            androidx.compose.animation.slideOutVertically(tween(180)) { -it / 2 }
+                                    } else {
+                                        androidx.compose.animation.slideInVertically(
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
+                                        ) { -it / 2 } togetherWith
+                                            androidx.compose.animation.slideOutVertically(tween(180)) { it / 2 }
+                                    }
+                                },
+                                label = "track-metadata-swipe",
+                            ) { trackId ->
                                 val displayTrack = tracks.firstOrNull { it.id == trackId } ?: current!!
                                 Column(Modifier.weight(1f)) {
                                     Text(displayTrack.title, color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Bold,
@@ -1465,9 +1507,11 @@ private fun PlaylistCoverCell(uri: android.net.Uri?, modifier: Modifier) {
 }
 
 @Composable
-private fun LiquidGlassSearchButton(
+private fun LiquidGlassIconButton(
     hazeState: HazeState,
     hazeStyle: HazeStyle,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
     onClick: () -> Unit,
     size: androidx.compose.ui.unit.Dp,
 ) {
@@ -1491,8 +1535,8 @@ private fun LiquidGlassSearchButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            Icons.Rounded.Search,
-            contentDescription = "搜索",
+            icon,
+            contentDescription = contentDescription,
             tint = TextMain,
             modifier = Modifier.size(21.dp),
         )
