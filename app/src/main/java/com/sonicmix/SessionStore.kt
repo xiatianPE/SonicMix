@@ -47,7 +47,7 @@ internal class SessionStore(context: Context) {
 
     fun save(session: Session) {
         val queueJson = JSONArray().apply {
-            session.queueOrder.forEach(::put)
+            session.queueOrder.forEach { put(it) }
         }.toString()
 
         preferences.edit()
