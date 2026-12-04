@@ -112,7 +112,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
     private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", Context.MODE_PRIVATE) }
-    private val replayGainDatabase by lazy { com.sonicmix.library.ReplayGainDatabase(ctx) }
     private val sessionStore by lazy { SessionStore(ctx) }
     private var lastSessionSaveAt = 0L
     private var scanJob: Job? = null
