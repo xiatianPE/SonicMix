@@ -388,7 +388,7 @@ fun SonicMixPlayerUi(
                                 Cover(
                                     current, 40.dp,
                                     Modifier.sharedElement(
-                                        state = rememberSharedContentState(key = "album_art_${current.id}"),
+                                        sharedContentState = rememberSharedContentState(key = "album_art_${current.id}"),
                                         animatedVisibilityScope = miniPlayerVisibilityScope,
                                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                                     ),
@@ -591,7 +591,7 @@ fun SonicMixPlayerUi(
                                     current!!, coverSize,
                                     Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow)
                                         .sharedElement(
-                                            state = rememberSharedContentState(key = "album_art_${current!!.id}"),
+                                            sharedContentState = rememberSharedContentState(key = "album_art_${current!!.id}"),
                                             animatedVisibilityScope = fullPlayerVisibilityScope,
                                             boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                                         ),
