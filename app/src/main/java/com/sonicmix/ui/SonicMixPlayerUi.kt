@@ -300,7 +300,7 @@ fun SonicMixPlayerUi(
                     // 底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
                     contentPadding = PaddingValues(
                         start = 12.dp, end = 12.dp,
-                        bottom = navBottom + if (current != null) 92.dp else 12.dp,
+                        bottom = navBottom + 92.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
