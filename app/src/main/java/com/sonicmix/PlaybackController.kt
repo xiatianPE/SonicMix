@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,6 +77,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val pendingBpmTracks = ArrayDeque<Track>()
     private var bpmWorkers = 0
     private var bpmGeneration = 0
+    private var smartQueueGeneration = 0
+    private var smartQueueDebounceJob: Job? = null
     private val bpmWorkerJobs = mutableSetOf<Job>()
     private var tracksSnapshot: List<Track> = emptyList()
     private var queueSnapshot: List<Int> = emptyList()
@@ -331,6 +334,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun scheduleBpmAnalysis(items: List<Track>) {
         bpmGeneration++
+        smartQueueGeneration++
+        smartQueueDebounceJob?.cancel()
+        smartQueueDebounceJob = null
         bpmWorkerJobs.toList().forEach { it.cancel() }
         pendingBpmTracks.clear()
         items.forEach { track ->
@@ -434,8 +440,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         if (bpm != null) bpmById[track.id] = bpm
                         refreshBpmSnapshots()
                         if (smartDJEnabled && currentIndex in tracks.indices && !isMixing) {
-                            rebuildSmartQueue(currentIndex)
-                            if (isPlaying) loadUpcoming()
+                            rebuildSmartQueue(currentIndex, debounceMs = 800L)
                         }
                     }
                 } finally {
@@ -550,12 +555,29 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         saveSession()
     }
 
-    private fun rebuildSmartQueue(startIndex: Int) {
-        val sorted = queueManager.buildSmartQueue(tracks, bpmById, startIndex)
-        if (sorted.isEmpty()) return
-        queueOrder.clear()
-        queueOrder.addAll(sorted)
-        refreshQueueSnapshots()
+    private fun rebuildSmartQueue(startIndex: Int, debounceMs: Long = 0L) {
+        smartQueueDebounceJob?.cancel()
+        val generation = ++smartQueueGeneration
+        smartQueueDebounceJob = activityScope.launch {
+            if (debounceMs > 0L) delay(debounceMs)
+            if (generation != smartQueueGeneration || !smartDJEnabled) return@launch
+
+            val trackSnapshot = tracks.toList()
+            val bpmSnapshot = bpmById.toMap()
+            val sorted = withContext(Dispatchers.Default) {
+                queueManager.buildSmartQueue(trackSnapshot, bpmSnapshot, startIndex)
+            }
+
+            if (generation != smartQueueGeneration || sorted.isEmpty()) return@launch
+
+            val previousNext = nextTrackIndex()
+            queueOrder.clear()
+            queueOrder.addAll(sorted)
+            refreshQueueSnapshots()
+            val updatedNext = nextTrackIndex()
+            if (isPlaying && previousNext != updatedNext) loadUpcoming()
+            smartQueueDebounceJob = null
+        }
     }
 
     private fun nextTrackIndex(): Int? =
@@ -1022,6 +1044,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         scanJob?.cancel()
         scanJob = null
         bpmGeneration++
+        smartQueueGeneration++
+        smartQueueDebounceJob?.cancel()
+        smartQueueDebounceJob = null
         pendingBpmTracks.clear()
         bpmWorkerJobs.toList().forEach { it.cancel() }
         bpmWorkerJobs.clear()
