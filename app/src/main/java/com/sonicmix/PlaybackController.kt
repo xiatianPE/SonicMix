@@ -585,6 +585,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 return@launch
             }
             engineStarted = true
+            if (startPaused) NativeAudio.nativeSetPaused(true)
             isMixing = false
             manualOverrideForTrack = false
             crossfadeValue = 0f
