@@ -229,7 +229,7 @@ fun SonicMixPlayerUi(
             ?: if (lyricsLoading) "正在获取歌词…" else "暂无歌词翻译"
         "bilingual" -> listOfNotNull(
             currentLyricLine?.originalText?.takeIf { it.isNotBlank() },
-            currentLyricLine?.translatedText?.takeIf { it.isNotBlank() && showTranslation },
+            currentLyricLine?.translatedText?.takeIf { it.isNotBlank() },
         ).joinToString("\n").ifBlank { if (lyricsLoading) "正在获取歌词…" else "暂无双语歌词" }
         else -> current?.artist.orEmpty()
     }
