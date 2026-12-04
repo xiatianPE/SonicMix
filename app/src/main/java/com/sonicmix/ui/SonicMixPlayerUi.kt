@@ -150,9 +150,10 @@ fun SonicMixPlayerUi(
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
     var trackChangeDirection by remember { mutableIntStateOf(1) }
-    // HazeState 必须保持稳定：重建它会让已注册的 hazeSource 与 hazeEffect 脱节，
-    // 反而导致模糊/折射整体消失。关闭搜索时只通过 hazeGeneration 重建底部玻璃节点。
-    val hazeState = remember { HazeState() }
+    // 关闭搜索后，Haze 的数据源（流光底景 + 列表）与底部玻璃节点会一起整体重建（见下方 key(hazeGeneration)），
+    // 并配一个全新的 HazeState，效果等同于“刚启动应用”的干净状态，避免残留的失效图层。
+    val hazeState = remember(hazeGeneration) { HazeState() }
+    val libraryListState = rememberLazyListState() // 提到 key 外面，重建列表时滚动位置不丢
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
@@ -298,6 +299,7 @@ fun SonicMixPlayerUi(
         )
         Box(Modifier.fillMaxSize()) {
             // 流光底景同时作为 Haze 源：胶囊后面始终有不透明的彩色内容可供高斯模糊与折射。
+            key(hazeGeneration) {
             Box(
                 Modifier.fillMaxSize()
                     .hazeSource(state = hazeState)
@@ -310,9 +312,12 @@ fun SonicMixPlayerUi(
                         strength = 1.3f,
                     )
             )
+            }
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                key(hazeGeneration) {
                 LazyColumn(
+                    state = libraryListState,
                     modifier = Modifier.fillMaxSize().hazeSource(state = hazeState),
                     // 底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
                     contentPadding = PaddingValues(
@@ -363,6 +368,7 @@ fun SonicMixPlayerUi(
                                 color = Muted, fontSize = 10.sp)
                         }
                     }
+                }
                 }
                 // 三段式对称悬浮栏：左右圆形控制键 + 中央弹性胶囊。
             Box(
