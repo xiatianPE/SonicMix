@@ -125,7 +125,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             var channels = intValue(format, MediaFormat.KEY_CHANNEL_COUNT,
                 intValue(selectedFormat, MediaFormat.KEY_CHANNEL_COUNT, 2))
             var encoding = intValue(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-            var resampler = SincResampler(rate)
+            // Oboe requests 48 kHz, but shared-mode devices may negotiate another rate.
+            val outputRate = NativeAudio.nativeGetOutputSampleRate().takeIf { it > 0 } ?: 48_000
+            var resampler = SincResampler(rate, outputRate)
+            Log.i(TAG, "Deck $deck initial output format: pcmEncoding=$encoding (${pcmEncodingName(encoding)}), sampleRate=$rate, channels=$channels, outputRate=$outputRate, pcmEncodingKey=${format.containsKey(MediaFormat.KEY_PCM_ENCODING)}")
             var inputEos = false
             var outputEos = false
             var targetUs = startPositionMs.coerceAtMost(Long.MAX_VALUE / 1_000L) * 1_000L // discard preroll before the requested start position
@@ -148,7 +151,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 targetUs = command.positionMs * 1_000L
                 Log.i("SonicMixSeek", "restart-after-flush id=${command.requestId} deck=$deck codecState=$codecState codecName=${activeCodec.name}")
                 NativeAudio.nativeClearDeck(deck)
-                resampler = SincResampler(rate)
+                resampler = SincResampler(rate, outputRate)
                 inputEos = false
                 outputEos = false
                 Log.i("SonicMixSeek", "decode-end id=${command.requestId} deck=$deck targetMs=${command.positionMs} t=${android.os.SystemClock.elapsedRealtime()} codecState=$codecState codecName=${activeCodec.name} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
@@ -204,8 +207,11 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                         val newRate = intValue(format, MediaFormat.KEY_SAMPLE_RATE, rate)
                         channels = intValue(format, MediaFormat.KEY_CHANNEL_COUNT, channels)
                         encoding = intValue(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                        if (newRate != rate) { rate = newRate; resampler = SincResampler(rate) }
-                        Log.i(TAG, "Deck $deck format: ${rate}Hz, $channels ch, PCM=$encoding")
+                        if (newRate != rate) {
+                            rate = newRate
+                            resampler = SincResampler(rate, outputRate)
+                        }
+                        Log.i(TAG, "Deck $deck output format changed: pcmEncoding=$encoding (${pcmEncodingName(encoding)}), sampleRate=$rate, channels=$channels, outputRate=$outputRate, pcmEncodingKey=${format.containsKey(MediaFormat.KEY_PCM_ENCODING)}")
                     }
                     MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                     else -> if (index >= 0) {
@@ -283,7 +289,8 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             for (ch in 0 until channels) {
                 channelSamples[ch] = when (encoding) {
                     AudioFormat.ENCODING_PCM_16BIT -> buffer.short / 32768f
-                    AudioFormat.ENCODING_PCM_FLOAT -> buffer.float.let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
+                    // Float PCM is already normalized; preserve values without integer scaling or clipping.
+                    AudioFormat.ENCODING_PCM_FLOAT -> buffer.float.let { if (it.isFinite()) it else 0f }
                     AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
                         val b0 = buffer.get().toInt() and 255
                         val b1 = buffer.get().toInt() and 255
@@ -391,14 +398,25 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private fun intValue(f: MediaFormat, key: String, fallback: Int) =
         if (f.containsKey(key)) f.getInteger(key) else fallback
 
+    private fun pcmEncodingName(encoding: Int): String = when (encoding) {
+        AudioFormat.ENCODING_PCM_16BIT -> "PCM_16BIT"
+        AudioFormat.ENCODING_PCM_FLOAT -> "PCM_FLOAT"
+        AudioFormat.ENCODING_PCM_24BIT_PACKED -> "PCM_24BIT_PACKED"
+        AudioFormat.ENCODING_PCM_32BIT -> "PCM_32BIT"
+        else -> "UNKNOWN"
+    }
+
     /**
      * Stateful 32-tap windowed-sinc FIR. Trigonometric coefficients are calculated
      * once when the decoder is created, not for every output sample. This keeps
      * resampling predictable on slower devices and while both decks are active.
      */
-    private class SincResampler(sourceRate: Int) {
-        private val ratio = sourceRate.toDouble() / 48000.0
-        private val cutoff = min(1.0, 48000.0 / sourceRate) * 0.94
+    private class SincResampler(sourceRate: Int, outputRate: Int) {
+        private val safeSourceRate = sourceRate.coerceAtLeast(1)
+        private val safeOutputRate = outputRate.coerceAtLeast(1)
+        // Input phase advances by source frames per output frame.
+        private val ratio = safeSourceRate.toDouble() / safeOutputRate
+        private val cutoff = min(1.0, safeOutputRate.toDouble() / safeSourceRate) * 0.94
         private val half = 16
         private val tapCount = half * 2
         private val coefficients = buildCoefficientTable()
