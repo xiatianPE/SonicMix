@@ -45,6 +45,7 @@ internal class AudioFocusManager(
     private var focusWasPlaying = false
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        Log.d("SonicMixFocus", "change=$change isPlaying=${isPlaying()}")
         Log.i(TAG, "Audio focus change=$change playing=${isPlaying()} hasFocus=$hasFocus")
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
