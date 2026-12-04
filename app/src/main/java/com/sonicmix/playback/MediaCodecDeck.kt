@@ -337,7 +337,14 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                         left = c[0] + center + low + c[4] * k
                         right = c[1] + center + low + c[5] * k
                     }
-                    else -> { // 7+ channel layouts: FL, FR, FC, LFE, BL, BR, SL, SR
+                    7 -> { // 6.1: FL, FR, FC, LFE, BC, SL, SR
+                        val center = c[2] * k
+                        val low = c[3] * 0.31622777f
+                        val backCenter = c[4] * k
+                        left = c[0] + center + low + backCenter + c[5] * k
+                        right = c[1] + center + low + backCenter + c[6] * k
+                    }
+                    else -> { // 7.1: FL, FR, FC, LFE, BL, BR, SL, SR
                         val center = c[2] * k
                         val low = c[3] * 0.31622777f
                         left = c[0] + center + low + c[4] * k + c[6] * k
