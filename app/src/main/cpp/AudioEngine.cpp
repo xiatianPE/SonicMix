@@ -106,6 +106,8 @@ bool AudioEngine::openStreamLocked() {
     if (result != oboe::Result::OK || !stream_) {
         SM_LOGE("openStream failed: %s", oboe::convertToText(result));
         stream_.reset();
+        cachedSampleRate_.store(48000, std::memory_order_release);
+        cachedLatencyFrames_.store(0, std::memory_order_release);
         return false;
     }
     const auto startResult = stream_->requestStart();
@@ -113,8 +115,11 @@ bool AudioEngine::openStreamLocked() {
         SM_LOGE("requestStart failed: %s", oboe::convertToText(startResult));
         stream_->close();
         stream_.reset();
+        cachedSampleRate_.store(48000, std::memory_order_release);
+        cachedLatencyFrames_.store(0, std::memory_order_release);
         return false;
     }
+    cachedSampleRate_.store(stream_->getSampleRate(), std::memory_order_release);
     SM_LOGE("Oboe output started: rate=%d channels=%d burst=%d",
             stream_->getSampleRate(), stream_->getChannelCount(),
             stream_->getFramesPerBurst());
@@ -137,6 +142,8 @@ void AudioEngine::stop() {
         stream_->requestStop();
         stream_->close();
         stream_.reset();
+        cachedSampleRate_.store(48000, std::memory_order_release);
+        cachedLatencyFrames_.store(0, std::memory_order_release);
     }
     paused_.store(false, std::memory_order_relaxed);
 }
@@ -149,6 +156,8 @@ bool AudioEngine::restart() {
         stream_->requestStop();
         stream_->close();
         stream_.reset();
+        cachedSampleRate_.store(48000, std::memory_order_release);
+        cachedLatencyFrames_.store(0, std::memory_order_release);
     }
     const bool ok = openStreamLocked();
     if (!ok) engineEnabled_.store(false, std::memory_order_release);
@@ -167,6 +176,8 @@ bool AudioEngine::setOutputDeviceId(int32_t deviceId) {
         stream_->requestStop();
         stream_->close();
         stream_.reset();
+        cachedSampleRate_.store(48000, std::memory_order_release);
+        cachedLatencyFrames_.store(0, std::memory_order_release);
     }
     if (openStreamLocked()) return true;
 
@@ -233,23 +244,33 @@ uint64_t AudioEngine::underrunFrames(int deck) const noexcept {
 }
 
 int64_t AudioEngine::outputLatencyFrames() noexcept {
-    std::lock_guard<std::mutex> lock(streamMutex_);
-    if (!stream_) return 0;
+    std::unique_lock<std::mutex> lock(streamMutex_, std::try_to_lock);
+    if (!lock.owns_lock()) {
+        return cachedLatencyFrames_.load(std::memory_order_acquire);
+    }
+    if (!stream_) {
+        cachedLatencyFrames_.store(0, std::memory_order_release);
+        return 0;
+    }
     try {
         const auto timestamp = stream_->getTimestamp(CLOCK_MONOTONIC);
-        if (!timestamp) return 0;
+        if (!timestamp) {
+            cachedLatencyFrames_.store(0, std::memory_order_release);
+            return 0;
+        }
         const int64_t written = stream_->getFramesWritten();
         const int64_t presented = timestamp.value().position;
-        return std::max<int64_t>(0, written - presented);
+        const int64_t latencyFrames = std::max<int64_t>(0, written - presented);
+        cachedLatencyFrames_.store(latencyFrames, std::memory_order_release);
+        return latencyFrames;
     } catch (...) {
+        cachedLatencyFrames_.store(0, std::memory_order_release);
         return 0;
     }
 }
 
 int32_t AudioEngine::outputSampleRate() noexcept {
-    std::lock_guard<std::mutex> lock(streamMutex_);
-    if (!stream_) return 48000;
-    try { return stream_->getSampleRate(); } catch (...) { return 48000; }
+    return cachedSampleRate_.load(std::memory_order_acquire);
 }
 
 void AudioEngine::onErrorAfterClose(oboe::AudioStream*, oboe::Result error) {
@@ -282,6 +303,8 @@ void AudioEngine::recoveryLoop() {
                 if (stream_) {
                     stream_->close();
                     stream_.reset();
+                    cachedSampleRate_.store(48000, std::memory_order_release);
+                    cachedLatencyFrames_.store(0, std::memory_order_release);
                 }
                 opened = openStreamLocked();
             }
