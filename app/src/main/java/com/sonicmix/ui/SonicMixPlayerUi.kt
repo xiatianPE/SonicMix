@@ -354,7 +354,6 @@ fun SonicMixPlayerUi(
                     if (current != null) {
                         val capsuleShape = RoundedCornerShape(50)
                         val miniOffset = remember(current.id) { Animatable(0f) }
-                        val miniPlayerVisibilityScope = remember(this) { this }
                         AnimatedVisibility(
                             visible = !showNowPlaying,
                             modifier = Modifier.weight(1f),
@@ -389,8 +388,6 @@ fun SonicMixPlayerUi(
                                                 if (!thresholdReached && kotlin.math.abs(dragDistance) >= threshold) {
                                                     thresholdReached = true
                                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                } else if (thresholdReached && kotlin.math.abs(dragDistance) < threshold) {
-                                                    thresholdReached = false
                                                 }
                                             },
                                             onDragEnd = {
@@ -440,13 +437,13 @@ fun SonicMixPlayerUi(
                                             if (trackChangeDirection >= 0) {
                                                 androidx.compose.animation.slideInHorizontally(
                                                     spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
-                                                ) { -it } togetherWith
-                                                    androidx.compose.animation.slideOutHorizontally(tween(170)) { it }
+                                                ) { it } togetherWith
+                                                    androidx.compose.animation.slideOutHorizontally(tween(170)) { -it }
                                             } else {
                                                 androidx.compose.animation.slideInHorizontally(
                                                     spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
-                                                ) { it } togetherWith
-                                                    androidx.compose.animation.slideOutHorizontally(tween(170)) { -it }
+                                                ) { -it } togetherWith
+                                                    androidx.compose.animation.slideOutHorizontally(tween(170)) { it }
                                             }
                                         },
                                         label = "mini-track-swipe",
