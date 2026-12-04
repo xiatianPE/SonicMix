@@ -27,6 +27,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private var worker: Job? = null
+    var currentUri: Uri? = null
+        private set
+    val isWorkerRunning: Boolean
+        get() = worker?.isActive == true
     private val direct = ByteBuffer.allocateDirect(MAX_FRAMES * 2 * 4).order(ByteOrder.nativeOrder())
     // Decoder-thread-only scratch storage; reused for every MediaCodec output buffer.
     private val channelScratch = FloatArray(8)
@@ -48,6 +52,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
         onStartPositionFallback: (() -> Unit)? = null
     ) {
         worker?.cancel()
+        currentUri = uri
         worker = scope.launch {
             mutex.withLock {
                 var error: String? = null
@@ -86,7 +91,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
         return result.await()
     }
 
-    fun stop() { worker?.cancel(); worker = null }
+    fun stop() { worker?.cancel(); worker = null; currentUri = null }
     fun release() { stop(); scope.cancel() }
 
     private suspend fun decode(uri: Uri, startPositionMs: Long, onDecoderStarted: () -> Unit) {
