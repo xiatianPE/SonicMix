@@ -251,6 +251,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 lastClock = 0L
                 NativeAudio.nativeSetPaused(true)
                 status = message
+                saveSession()
                 syncMedia(forceState = true)
                 publishPlayerState()
             },
@@ -453,12 +454,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val session = sessionStore.load() ?: return
         smartDJEnabled = session.smartDjEnabled
         autoMixEnabled = session.autoMixEnabled
-        setTransitionSeconds(session.transitionSeconds)
+        transitionSeconds = session.transitionSeconds.coerceIn(2, 16).let { value -> (value / 2) * 2 }
 
         val indexById = tracks.indices.associateBy { tracks[it].id }
         val restoredQueue = session.queueOrder.mapNotNull(indexById::get).distinct()
         queueOrder.clear()
-        queueOrder.addAll(if (restoredQueue.isEmpty()) tracks.indices else restoredQueue)
+        queueOrder.addAll(if (restoredQueue.isEmpty()) tracks.indices.toList() else restoredQueue)
         refreshQueueSnapshots()
 
         val restoredIndex = indexById[session.currentTrackId]
@@ -957,6 +958,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun setTransitionSeconds(seconds: Int) {
         transitionSeconds = seconds.coerceIn(2, 16).let { value -> (value / 2) * 2 }
+        saveSession()
     }
 
     override fun onNotificationPermissionGranted() {
