@@ -90,12 +90,14 @@ internal class AudioFocusManager(
     }
 
     fun abandon() {
-        val manager = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= 26) {
-            audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
-        } else {
-            @Suppress("DEPRECATION")
-            manager.abandonAudioFocus(focusListener)
+        val manager = audioManager
+        if (manager != null) {
+            if (Build.VERSION.SDK_INT >= 26) {
+                audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                manager.abandonAudioFocus(focusListener)
+            }
         }
         hasFocus = false
         focusWasPlaying = false
