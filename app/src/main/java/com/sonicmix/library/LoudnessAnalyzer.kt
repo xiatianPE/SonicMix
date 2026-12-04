@@ -107,6 +107,7 @@ object LoudnessAnalyzer {
                                     AudioFormat.ENCODING_PCM_16BIT -> 2
                                     AudioFormat.ENCODING_PCM_FLOAT -> 4
                                     AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+                                    AudioFormat.ENCODING_PCM_32BIT -> 4
                                     else -> 0
                                 }
                                 if (bytesPerSample > 0) {
@@ -126,6 +127,7 @@ object LoudnessAnalyzer {
                                                     if (sample and 0x800000 != 0) sample = sample or -0x1000000
                                                     sample / 8388608.0
                                                 }
+                                                AudioFormat.ENCODING_PCM_32BIT -> pcm.int / 2147483648.0
                                                 else -> 0.0
                                             }
                                             peak = max(peak, kotlin.math.abs(value))
