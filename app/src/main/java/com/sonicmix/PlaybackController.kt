@@ -121,7 +121,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var scanJob: Job? = null
     private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
-    private var userMasterGainState by mutableFloatStateOf(2.0f)
+    private var userMasterGainState by mutableFloatStateOf(1.0f)
     val userMasterGain: Float get() = userMasterGainState
     private var targetLufsState by mutableFloatStateOf(-14f)
     val targetLufs: Float get() = targetLufsState
@@ -225,8 +225,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
 
     init {
-        // Temporary diagnostic override: force 4x on startup to verify the live Oboe path.
-        userMasterGainState = 4.0f
+        userMasterGainState = audioPrefs.getFloat("master_gain", 1.0f).coerceIn(1.0f, 2.0f)
         targetLufsState = audioPrefs.getFloat("target_lufs", -14f).coerceIn(-18f, -10f)
         normalizationEnabledState = audioPrefs.getBoolean("normalization_enabled", true)
         NativeAudio.nativeSetUserPreGain(userMasterGain)
@@ -1010,7 +1009,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     override fun setStatusText(text: String) { status = text }
 
     override fun setUserMasterGain(gain: Float) {
-        val value = gain.coerceIn(1f, 4f)
+        val value = gain.coerceIn(1f, 2f)
         userMasterGainState = value
         audioPrefs.edit().putFloat("master_gain", value).apply()
         NativeAudio.nativeSetUserPreGain(value)
