@@ -121,7 +121,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var scanJob: Job? = null
     private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
-    private var userMasterGainState by mutableFloatStateOf(1.6f)
+    private var userMasterGainState by mutableFloatStateOf(2.0f)
     val userMasterGain: Float get() = userMasterGainState
     private var targetLufsState by mutableFloatStateOf(-14f)
     val targetLufs: Float get() = targetLufsState
@@ -226,13 +226,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     init {
         val migratedMasterGain = if (audioPrefs.contains("master_gain")) {
-            audioPrefs.getFloat("master_gain", 1.6f)
+            audioPrefs.getFloat("master_gain", 2.0f)
         } else if (audioPrefs.contains("pre_gain_db")) {
             Math.pow(10.0, audioPrefs.getFloat("pre_gain_db", 5f).toDouble() / 20.0).toFloat()
         } else {
-            1.6f
+            2.0f
         }
-        userMasterGainState = migratedMasterGain.coerceIn(1f, 2.5f)
+        userMasterGainState = migratedMasterGain.coerceIn(1f, 3f)
         targetLufsState = audioPrefs.getFloat("target_lufs", -14f).coerceIn(-18f, -10f)
         normalizationEnabledState = audioPrefs.getBoolean("normalization_enabled", true)
         NativeAudio.nativeSetUserPreGain(userMasterGain)
@@ -1016,7 +1016,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     override fun setStatusText(text: String) { status = text }
 
     override fun setUserMasterGain(gain: Float) {
-        val value = gain.coerceIn(1f, 2.5f)
+        val value = gain.coerceIn(1f, 3f)
         userMasterGainState = value
         audioPrefs.edit().putFloat("master_gain", value).apply()
         NativeAudio.nativeSetUserPreGain(value)
