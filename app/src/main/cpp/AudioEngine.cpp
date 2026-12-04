@@ -201,7 +201,7 @@ void AudioEngine::setGain(int deck, float gain) {
 
 void AudioEngine::setNormalizationGain(int deck, float gain) noexcept {
     if (deck < 0 || deck > 1) return;
-    normalizationTargets_[deck].store(std::clamp(gain, 0.25118864f, 3.9810717f), std::memory_order_relaxed);
+    normalizationTargets_[deck].store(std::clamp(gain, 0.000001f, 64.0f), std::memory_order_relaxed);
 }
 
 void AudioEngine::clearDeck(int deck) {
