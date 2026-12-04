@@ -117,14 +117,14 @@ internal fun LyricsScreen(
     val synced = result.synced
     var userBrowsing by remember(result) { mutableStateOf(false) }
     val focus = remember(result) { Animatable(0f) }
-    var blurEnabled by remember(listState) { mutableStateOf(false) }
+    // 仅由用户手势触发；程序自动跟随歌词时不关闭模糊。
+    var userScrollInProgress by remember(listState) { mutableStateOf(false) }
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress) {
-            blurEnabled = false
-        } else {
+    LaunchedEffect(userScrollInProgress, listState.isScrollInProgress) {
+        if (userScrollInProgress && !listState.isScrollInProgress) {
+            // 手指松开后等待惯性滚动完全结束，再延迟恢复模糊。
             delay(1_200L)
-            blurEnabled = true
+            userScrollInProgress = false
         }
     }
     val lightLyricBlur = remember {
@@ -137,7 +137,14 @@ internal fun LyricsScreen(
     // 用户手指拖动歌词 → 暂停自动跟随；停手 3.5 秒后自动回到当前行
     LaunchedEffect(listState, result) {
         listState.interactionSource.interactions.collect { interaction ->
-            if (interaction is DragInteraction.Start) userBrowsing = true
+            when (interaction) {
+                is DragInteraction.Start -> {
+                    userBrowsing = true
+                    userScrollInProgress = true
+                }
+                // Stop/Cancel 不立即恢复：等待 listState 的惯性滚动结束。
+                else -> Unit
+            }
         }
     }
     LaunchedEffect(listState, result) {
@@ -262,7 +269,7 @@ internal fun LyricsScreen(
                                         val scale = if (listState.isScrollInProgress) 1f else .90f + .10f * near
                                         scaleX = scale
                                         scaleY = scale
-                                        renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurEnabled && !listState.isScrollInProgress && distance > 0.5f) {
+                                        renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !userScrollInProgress && distance > 0.5f) {
                                             if (distance < 1.5f) lightLyricBlur else mediumLyricBlur
                                         } else null
                                     } else {
