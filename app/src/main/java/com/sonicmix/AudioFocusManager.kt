@@ -21,7 +21,7 @@ internal class AudioFocusManager(
     private val setStatus: (String) -> Unit
 ) {
     private val audioManager = context.applicationContext.getSystemService(AudioManager::class.java)
-    private val audioFocusRequest: AudioFocusRequest? by lazy {
+    private val audioFocusRequestDelegate = lazy {
         if (Build.VERSION.SDK_INT >= 26) {
             AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(
@@ -37,6 +37,7 @@ internal class AudioFocusManager(
             null
         }
     }
+    private val audioFocusRequest: AudioFocusRequest? by audioFocusRequestDelegate
     @Volatile private var hasFocus = false
     private var focusWasPlaying = false
 
@@ -93,7 +94,9 @@ internal class AudioFocusManager(
         val manager = audioManager
         if (manager != null) {
             if (Build.VERSION.SDK_INT >= 26) {
-                audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
+                if (audioFocusRequestDelegate.isInitialized()) {
+                    audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
+                }
             } else {
                 @Suppress("DEPRECATION")
                 manager.abandonAudioFocus(focusListener)
