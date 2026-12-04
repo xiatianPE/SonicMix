@@ -86,8 +86,8 @@ internal const val LiquidGlassAgsl = """
         // 4) 厚度：边缘与下半部轻微压暗（预乘 alpha，直接乘 rgb 即可）
         float2 lightDir2 = normalize(float2(-0.55, -0.83));          // 光从左上来
         float facing = dot(normal, lightDir2);                       // 朝光为正，背光为负
-        float shade = 0.16 * bend * (0.55 - 0.45 * facing);
-        shade += 0.07 * smoothstep(0.35, 1.0, (p.y / halfSize.y) * 0.5 + 0.5); // 底部再暗一点
+        float shade = 0.07 * bend * (0.55 - 0.45 * facing);
+        shade += 0.025 * smoothstep(0.35, 1.0, (p.y / halfSize.y) * 0.5 + 0.5); // 底部再暗一点
         color.rgb *= half(1.0 - shade);
 
         // 2) 左上镜面高光：贴着边缘的亮带
@@ -146,7 +146,7 @@ internal fun BoxScope.LiquidGlassBackdrop(
     hazeState: HazeState,
     hazeStyle: HazeStyle,
     cornerRadius: Dp? = null,
-    refraction: Dp = 1.5.dp,
+    refraction: Dp = 1.2.dp,
 ) {
     val shader = remember { if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LiquidGlassAgsl) else null }
     Box(Modifier.matchParentSize()) {
@@ -187,9 +187,9 @@ private fun liquidGlassEffect(
     shader.setFloatUniform("cornerRadius", corner)
     shader.setFloatUniform("refraction", refraction)
     shader.setFloatUniform("edgeWidth", minOf(w, h) * 0.32f)
-    shader.setFloatUniform("dispersion", 0.006f)
-    shader.setFloatUniform("lens", 0.008f)
+    shader.setFloatUniform("dispersion", 0.004f)
+    shader.setFloatUniform("lens", 0.005f)
     shader.setFloatUniform("rimWidth", rim)
-    shader.setFloatUniform("rimIntensity", 0.38f)
+    shader.setFloatUniform("rimIntensity", 0.34f)
     return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()
 }
