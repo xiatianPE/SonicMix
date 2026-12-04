@@ -1320,7 +1320,7 @@ LiquidGlassIconButton(
                                 }
                                 Text(String.format(java.util.Locale.ROOT, "%.1fx", masterGain), color = DeckB, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
-                            Slider(value = masterGain.coerceIn(1f, 2.5f), onValueChange = onMasterGainChange, valueRange = 1f..2.5f, steps = 14, modifier = Modifier.fillMaxWidth())
+                            Slider(value = masterGain.coerceIn(1f, 3f), onValueChange = onMasterGainChange, valueRange = 1f..3f, steps = 19, modifier = Modifier.fillMaxWidth())
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("1.0x", color = Muted, fontSize = 10.sp)
                                 Text("默认 1.6x", color = Muted, fontSize = 10.sp)
