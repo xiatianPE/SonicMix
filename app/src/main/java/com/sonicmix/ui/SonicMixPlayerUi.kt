@@ -149,8 +149,7 @@ fun SonicMixPlayerUi(
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
     var trackChangeDirection by remember { mutableIntStateOf(1) }
-    // 关闭搜索后，Haze 的数据源（流光底景 + 列表）与底部玻璃节点会一起整体重建（见下方 key(hazeGeneration)），
-    // 并配一个全新的 HazeState，效果等同于“刚启动应用”的干净状态，避免残留的失效图层。
+    // HazeState 在页面生命周期内保持稳定，搜索展开/收起只改变覆盖层，不重建背景渲染树。
     val hazeState = remember { HazeState() }
     val libraryListState = rememberLazyListState() // 提到 key 外面，重建列表时滚动位置不丢
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -313,7 +312,7 @@ fun SonicMixPlayerUi(
             }
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                key(hazeGeneration) {
+                key(Unit) {
                 LazyColumn(
                     state = libraryListState,
                     modifier = Modifier.fillMaxSize().hazeSource(state = hazeState),
@@ -382,7 +381,7 @@ fun SonicMixPlayerUi(
                 )
                 // 底部悬浮栏的玻璃节点在搜索期间被淡出到 alpha=0，返回后其 Haze/AGSL 图层可能失效；
                 // 用 key 在关闭搜索时整体重建这一排（HazeState 保持不变，数据源不受影响）。
-                key(hazeGeneration) {
+                key(Unit) {
                 Row(
                     Modifier.fillMaxWidth().graphicsLayer {
                         alpha = dockContentProgress
