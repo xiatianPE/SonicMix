@@ -275,16 +275,16 @@ fun SonicMixPlayerUi(
         val capsuleHazeStyle = HazeStyle(
             backgroundColor = Color.Transparent,
             tints = emptyList(),
-            blurRadius = 2.dp,
+            blurRadius = 5.dp,
             noiseFactor = 0f,
             fallbackTint = HazeTint(Color.Transparent),
         )
         // 非均匀边缘光：只描边，不向胶囊内部铺设渐变或光晕。
         val capsuleHighlight = Brush.linearGradient(
             listOf(
-                Color.White.copy(alpha = 0.55f),
-                Color.White.copy(alpha = 0.12f),
-                Color.White.copy(alpha = 0.25f),
+                Color.White.copy(alpha = 0.38f),
+                Color.White.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.20f),
             )
         )
         Box(Modifier.fillMaxSize()) {
