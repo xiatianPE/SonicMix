@@ -472,15 +472,22 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
-    /**
-     * Restores the selected track without resuming audio. Position restoration is
-     * intentionally deferred to a future safe seek path; see restorePaused().
-     */
+    /** Restore a saved position while keeping the output paused throughout decoder startup. */
     private fun restorePaused(index: Int, positionMs: Long) {
         if (index !in tracks.indices) return
-        // The current seek path is asynchronous and tied to an already-running deck.
-        // Starting paused at zero avoids changing decoder/seek semantics during restore.
-        playIndex(index, "session-restore", startPaused = true, persistTrackChange = false)
+        val durationMs = tracks[index].durationMs.coerceAtLeast(0L)
+        val requestedPositionMs = positionMs.coerceIn(0L, durationMs)
+        val safePositionMs = if (
+            requestedPositionMs < 3_000L ||
+            durationMs - requestedPositionMs < 2_000L
+        ) 0L else requestedPositionMs
+        playIndex(
+            index,
+            "session-restore",
+            startPaused = true,
+            persistTrackChange = false,
+            startPositionMs = safePositionMs
+        )
     }
 
     fun saveSession() {
@@ -558,7 +565,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         index: Int,
         source: String = "select/previous",
         startPaused: Boolean = false,
-        persistTrackChange: Boolean = true
+        persistTrackChange: Boolean = true,
+        startPositionMs: Long = 0L
     ) {
         if (index !in tracks.indices) return
         if (persistTrackChange && currentIndex in tracks.indices) saveSession()
@@ -602,14 +610,24 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             NativeAudio.nativeSetNormalizationGain(0, 1f)
             NativeAudio.nativeSetNormalizationGain(1, 1f)
             assignDeckTrack(activeDeck, track)
-            deck(activeDeck).start(track.uri)
-            positionMs = 0L
-            positionBaseMs = 0L
+            positionMs = startPositionMs.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
+            positionBaseMs = positionMs
             positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
             deckBPositionMs = 0L
             lastClock = if (startPaused) 0L else SystemClock.elapsedRealtime()
             isPlaying = !startPaused
-            onTrackChanged(track, index, source, progressOriginMs = 0L)
+            if (startPaused) NativeAudio.nativeSetPaused(true)
+            deck(activeDeck).start(track.uri, positionMs) {
+                // A non-zero extractor start failed; the deck has restarted from zero.
+                positionMs = 0L
+                positionBaseMs = 0L
+                positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+                playbackViewModel.updateProgress(0L)
+                status = "上次进度恢复失败 · 已从头暂停"
+                syncMedia(forceState = true)
+                publishPlayerState()
+            }
+            onTrackChanged(track, index, source, progressOriginMs = positionMs)
             NativeAudio.nativeSetPaused(startPaused)
             status = if (startPaused) "已恢复上次曲目 · 暂停状态" else "正在播放 · 下一首已加入自动队列"
             loadUpcoming()
