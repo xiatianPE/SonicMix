@@ -30,7 +30,8 @@ data class PlayerState(
     val progressOriginMs: Long = 0L,
     val masterGain: Float = 1.0f,
     val targetLufs: Float = -14f,
-    val normalizationEnabled: Boolean = true
+    val normalizationEnabled: Boolean = true,
+    val replayGainMode: String = "off"
 )
 
 class PlaybackViewModel : ViewModel() {
