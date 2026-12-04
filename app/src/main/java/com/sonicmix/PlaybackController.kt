@@ -360,7 +360,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         } else null
         val replayGain = Math.pow(10.0, ((gainDb ?: 0f) + replayGainPreampState).toDouble() / 20.0).toFloat()
         val peakLimited = if (peak != null && peak.isFinite() && peak > 0f) minOf(replayGain, 1f / peak) else replayGain
-        return peakLimited.coerceIn(0.12589254f, 1.9952623f)
+        return peakLimited.coerceIn(0.000001f, 64f)
     }
 
     private fun applyDeckNormalization(deckIndex: Int, track: Track) {
@@ -370,7 +370,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private fun assignDeckTrack(deckIndex: Int, track: Track) {
         deckTrackIds[deckIndex] = track.id
         applyDeckNormalization(deckIndex, track)
-        if (replayGainModeState != "off") loadReplayGainForDeck(deckIndex, track)
     }
 
     /** Starts at most two BPM decoders; queued tracks do not each create a waiting coroutine. */
@@ -1026,10 +1025,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         pendingBpmTracks.clear()
         bpmWorkerJobs.toList().forEach { it.cancel() }
         bpmWorkerJobs.clear()
-        loudnessGeneration++
-        loudnessWorker?.cancel()
-        loudnessWorker = null
-        pendingLoudnessTracks.clear()
         activityScope.cancel()
         deckA.release()
         deckB.release()
