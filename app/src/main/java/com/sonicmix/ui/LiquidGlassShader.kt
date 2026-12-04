@@ -168,13 +168,12 @@ internal fun BoxScope.LiquidGlassBackdrop(
                 }
                 .hazeEffect(state = hazeState, style = hazeStyle) { blurEnabled = true }
         )
-        Box(Modifier.matchParentSize().background(Color(0xC9101114)))
         Box(
             Modifier.matchParentSize().background(
                 Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.075f),
-                    0.42f to Color.Transparent,
-                    1f to Color.Black.copy(alpha = 0.10f),
+                    0f to Color.White.copy(alpha = 0.055f),
+                    0.38f to Color.Transparent,
+                    1f to Color.White.copy(alpha = 0.018f),
                 )
             )
         )
