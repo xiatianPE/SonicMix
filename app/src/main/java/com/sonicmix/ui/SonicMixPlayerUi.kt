@@ -349,7 +349,7 @@ fun SonicMixPlayerUi(
                                 )
                                 .clip(capsuleShape)
                                 .sharedBounds(
-                                    state = rememberSharedContentState(key = "player_container"),
+                                    sharedContentState = rememberSharedContentState(key = "player_container"),
                                     animatedVisibilityScope = miniPlayerVisibilityScope,
                                     boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                                 )
@@ -388,7 +388,7 @@ fun SonicMixPlayerUi(
                                 Cover(
                                     current, 40.dp,
                                     Modifier.sharedElement(
-                                        sharedContentState = rememberSharedContentState(key = "album_art_${current.id}"),
+                                        state = rememberSharedContentState(key = "album_art_${current.id}"),
                                         animatedVisibilityScope = miniPlayerVisibilityScope,
                                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                                     ),
@@ -457,7 +457,7 @@ fun SonicMixPlayerUi(
                     Modifier.fillMaxSize()
                         .clip(RoundedCornerShape(0.dp))
                         .sharedBounds(
-                            state = rememberSharedContentState(key = "player_container"),
+                            sharedContentState = rememberSharedContentState(key = "player_container"),
                             animatedVisibilityScope = fullPlayerVisibilityScope,
                             boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                         )
@@ -591,7 +591,7 @@ fun SonicMixPlayerUi(
                                     current!!, coverSize,
                                     Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow)
                                         .sharedElement(
-                                            sharedContentState = rememberSharedContentState(key = "album_art_${current!!.id}"),
+                                            state = rememberSharedContentState(key = "album_art_${current!!.id}"),
                                             animatedVisibilityScope = fullPlayerVisibilityScope,
                                             boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                                         ),
