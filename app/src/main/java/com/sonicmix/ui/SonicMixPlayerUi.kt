@@ -11,6 +11,11 @@ import android.media.AudioManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.rememberSharedContentState
+import androidx.compose.animation.sharedBounds
+import androidx.compose.animation.sharedElement
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -90,7 +95,7 @@ private const val LYRIC_LOOKAHEAD_MS = 120L
 private data class ArtworkColors(val primary: Color, val secondary: Color, val tertiary: Color)
 private val DefaultArtworkColors = ArtworkColors(Color(0xFF245A70), Color(0xFF4B315F), Color(0xFF142C3A))
 
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun SonicMixPlayerUi(
     tracks: List<Track>,
@@ -224,6 +229,7 @@ fun SonicMixPlayerUi(
     }
 
     SonicTheme(themeMode) {
+        SharedTransitionLayout {
         // 纯净 Haze：不叠加白色/黑色/专辑色 Tint，让胶囊中心只显示实时模糊背景。
         val capsuleHazeStyle = HazeStyle(
             backgroundColor = Color.Transparent,
@@ -327,6 +333,12 @@ fun SonicMixPlayerUi(
                             else -> activeMiniLyric.originalText
                         }
                         val capsuleShape = RoundedCornerShape(50)
+                        AnimatedVisibility(
+                            visible = !showNowPlaying,
+                            enter = androidx.compose.animation.EnterTransition.None,
+                            exit = androidx.compose.animation.ExitTransition.None,
+                        ) {
+                        val miniPlayerVisibilityScope = this
                         Box(
                             Modifier
                                 .width(250.dp)
@@ -339,6 +351,11 @@ fun SonicMixPlayerUi(
                                     spotColor = Color.Black.copy(alpha = 0.22f),
                                 )
                                 .clip(capsuleShape)
+                                .sharedBounds(
+                                    state = rememberSharedContentState(key = "player_container"),
+                                    animatedVisibilityScope = miniPlayerVisibilityScope,
+                                    boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
+                                )
                                 .pointerInput(current?.id) {
                                     var dragDistance = 0f
                                     detectHorizontalDragGestures(
@@ -371,7 +388,15 @@ fun SonicMixPlayerUi(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                Cover(current, 40.dp, corner = 12.dp)
+                                Cover(
+                                    current, 40.dp,
+                                    Modifier.sharedElement(
+                                        state = rememberSharedContentState(key = "album_art_${current.id}"),
+                                        animatedVisibilityScope = miniPlayerVisibilityScope,
+                                        boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
+                                    ),
+                                    corner = 12.dp,
+                                )
                                 Column(
                                     Modifier.weight(1f).clickable { showNowPlaying = true },
                                     verticalArrangement = Arrangement.Center,
@@ -390,6 +415,7 @@ fun SonicMixPlayerUi(
                                     )
                                 }
                             }
+                        }
                         }
                     }
                     Column(horizontalAlignment = Alignment.End) {
@@ -426,10 +452,19 @@ fun SonicMixPlayerUi(
 
             AnimatedVisibility(
                 visible = showNowPlaying && current != null && !showLyrics,
-                enter = androidx.compose.animation.fadeIn(tween(260)) + androidx.compose.animation.slideInVertically(tween(360)) { it / 5 },
-                exit = if (showLyrics) androidx.compose.animation.ExitTransition.None else androidx.compose.animation.fadeOut(tween(180)) + androidx.compose.animation.slideOutVertically(tween(240)) { it / 6 },
+                enter = androidx.compose.animation.EnterTransition.None,
+                exit = androidx.compose.animation.ExitTransition.None,
             ) {
-                BoxWithConstraints(Modifier.fillMaxSize()) {
+                val fullPlayerVisibilityScope = this
+                BoxWithConstraints(
+                    Modifier.fillMaxSize()
+                        .clip(RoundedCornerShape(0.dp))
+                        .sharedBounds(
+                            state = rememberSharedContentState(key = "player_container"),
+                            animatedVisibilityScope = fullPlayerVisibilityScope,
+                            boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
+                        )
+                ) {
                     ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion)
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .04f), Ink.copy(alpha = .40f), Ink.copy(alpha = .88f)))))
                     val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
@@ -557,7 +592,12 @@ fun SonicMixPlayerUi(
                             Box(Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) {
                                 Cover(
                                     current!!, coverSize,
-                                    Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow),
+                                    Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow)
+                                        .sharedElement(
+                                            state = rememberSharedContentState(key = "album_art_${current!!.id}"),
+                                            animatedVisibilityScope = fullPlayerVisibilityScope,
+                                            boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
+                                        ),
                                     corner = 28.dp,
                                 )
                             }
@@ -1027,6 +1067,7 @@ fun SonicMixPlayerUi(
                     }
                 }
             }
+        }
         }
     }
 }
