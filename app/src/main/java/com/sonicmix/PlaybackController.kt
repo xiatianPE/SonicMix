@@ -612,7 +612,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             assignDeckTrack(activeDeck, track)
             positionMs = startPositionMs.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
             positionBaseMs = positionMs
-            positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+            positionAnchorFrames = NativeAudio.nativeGetOutputFrames()
             deckBPositionMs = 0L
             lastClock = if (startPaused) 0L else SystemClock.elapsedRealtime()
             isPlaying = !startPaused
@@ -621,7 +621,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 // A non-zero extractor start failed; the deck has restarted from zero.
                 positionMs = 0L
                 positionBaseMs = 0L
-                positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+                positionAnchorFrames = NativeAudio.nativeGetOutputFrames()
                 playbackViewModel.updateProgress(0L)
                 status = "上次进度恢复失败 · 已从头暂停"
                 syncMedia(forceState = true)
