@@ -275,7 +275,7 @@ fun SonicMixPlayerUi(
         val capsuleHazeStyle = HazeStyle(
             backgroundColor = Color.Transparent,
             tints = emptyList(),
-            blurRadius = 8.dp,
+            blurRadius = 2.dp,
             noiseFactor = 0f,
             fallbackTint = HazeTint(Color.Transparent),
         )
@@ -1830,7 +1830,7 @@ internal fun Modifier.liquidGlass(
         .shadow(12.dp, shape, clip = false)
         .clip(shape)
         .hazeEffect(state = hazeState, style = hazeStyle) { blurEnabled = true }
-        .background(Color.Black.copy(alpha = 0.07f), shape)
+        .background(Color.Transparent, shape)
         .border(1.2.dp, rim, shape)
 }
 
