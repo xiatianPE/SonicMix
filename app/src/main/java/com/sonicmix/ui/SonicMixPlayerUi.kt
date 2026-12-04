@@ -178,6 +178,7 @@ fun SonicMixPlayerUi(
     var miniSubtitleMode by remember {
         mutableStateOf(preferences.getString("mini_subtitle_mode", "artist") ?: "artist")
     }
+    var showSubtitleOptions by rememberSaveable { mutableStateOf(false) }
     var flowMotion by remember { mutableStateOf(preferences.getBoolean("flow_motion", true)) }
     var themeMode by remember { mutableStateOf(ThemeMode.fromName(preferences.getString("theme_mode", null))) }
     val audioPreferences = remember(context) {
@@ -226,7 +227,8 @@ fun SonicMixPlayerUi(
     val miniSubtitleText = when (miniSubtitleMode) {
         "lyrics" -> currentLyricLine?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词"
         "translation" -> currentLyricLine?.translatedText?.takeIf { it.isNotBlank() }
-            ?: if (lyricsLoading) "正在获取歌词…" else "暂无歌词翻译"
+            ?: currentLyricLine?.originalText?.takeIf { it.isNotBlank() }
+            ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词"
         "bilingual" -> listOfNotNull(
             currentLyricLine?.originalText?.takeIf { it.isNotBlank() },
             currentLyricLine?.translatedText?.takeIf { it.isNotBlank() },
@@ -432,11 +434,11 @@ fun SonicMixPlayerUi(
                                             },
                                         )
                                     }
-                                    .clickable { showNowPlaying = true },
-                                contentAlignment = Alignment.CenterStart,
+                                    contentAlignment = Alignment.CenterStart,
                             ) {
                                 Row(
                                     Modifier.fillMaxSize()
+                                        .clickable { showNowPlaying = true }
                                         .graphicsLayer {
                                             translationX = miniOffset.value
                                             alpha = (1f - kotlin.math.abs(miniOffset.value) / (size.width.toFloat() * 1.8f)).coerceIn(0.55f, 1f)
@@ -505,7 +507,23 @@ fun SonicMixPlayerUi(
                             }
                         }
                     } else {
-                        Spacer(Modifier.weight(1f).height(52.dp))
+                        val emptyShape = RoundedCornerShape(50)
+                        Row(
+                            Modifier.weight(1f).height(56.dp)
+                                .liquidGlass(hazeState, capsuleHazeStyle, emptyShape)
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(SurfaceHigh),
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Rounded.MusicNote, null, tint = Muted, modifier = Modifier.size(21.dp)) }
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text("暂无正在播放的音乐", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Text("从曲库选择一首歌曲", color = Muted, fontSize = 10.sp, maxLines = 1)
+                            }
+                            Icon(Icons.Rounded.PlayArrow, "暂无歌曲", tint = Muted.copy(alpha = .55f), modifier = Modifier.size(24.dp))
+                        }
                     }
                     Column(
                         modifier = Modifier.width(52.dp),
@@ -902,11 +920,12 @@ fun SonicMixPlayerUi(
                     primary = artworkColors.primary,
                     secondary = artworkColors.secondary,
                     tertiary = artworkColors.tertiary,
-                    showTranslation = showTranslation,
+                    showTranslation = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual",
                     flowMotion = flowMotion,
                     onToggleTranslation = {
-                        showTranslation = !showTranslation
-                        savePreference("lyrics_translation", showTranslation)
+                        val nextMode = if (miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual") "lyrics" else "bilingual"
+                        miniSubtitleMode = nextMode
+                        preferences.edit().putString("mini_subtitle_mode", nextMode).apply()
                     },
                     onBack = { showLyrics = false },
                     onReload = { lyricsReload++ },
@@ -1147,36 +1166,57 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(24.dp))
-                        Text("迷你播放器", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Text("歌词与副标题", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            Text("副标题显示", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                            Text("选择底部迷你播放器歌曲名称下方显示的内容", color = Muted, fontSize = 11.sp)
-                            Spacer(Modifier.height(8.dp))
-                            listOf(
+                            val subtitleOptions = listOf(
                                 "artist" to "显示歌手",
-                                "lyrics" to "显示歌词",
+                                "lyrics" to "显示原文",
                                 "translation" to "显示翻译",
                                 "bilingual" to "显示双语",
-                            ).forEach { (mode, label) ->
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            miniSubtitleMode = mode
-                                            preferences.edit().putString("mini_subtitle_mode", mode).apply()
+                            )
+                            val selectedLabel = subtitleOptions.firstOrNull { it.first == miniSubtitleMode }?.second ?: "显示歌手"
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                    .clickable { showSubtitleOptions = !showSubtitleOptions }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Subtitles, null, tint = DeckA, modifier = Modifier.size(22.dp))
+                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                    Text("歌词显示方式", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                    Text(selectedLabel, color = Muted, fontSize = 11.sp)
+                                }
+                                Icon(if (showSubtitleOptions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, "展开选择", tint = Muted)
+                            }
+                            AnimatedVisibility(
+                                visible = showSubtitleOptions,
+                                enter = androidx.compose.animation.expandVertically(tween(220)) + androidx.compose.animation.fadeIn(tween(180)),
+                                exit = androidx.compose.animation.shrinkVertically(tween(180)) + androidx.compose.animation.fadeOut(tween(120)),
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                    subtitleOptions.forEach { (mode, label) ->
+                                        Row(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    miniSubtitleMode = mode
+                                                    preferences.edit().putString("mini_subtitle_mode", mode).apply()
+                                                    showSubtitleOptions = false
+                                                }
+                                                .padding(vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            RadioButton(
+                                                selected = miniSubtitleMode == mode,
+                                                onClick = {
+                                                    miniSubtitleMode = mode
+                                                    preferences.edit().putString("mini_subtitle_mode", mode).apply()
+                                                    showSubtitleOptions = false
+                                                },
+                                            )
+                                            Text(label, color = TextMain, fontSize = 13.sp)
                                         }
-                                        .padding(vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    RadioButton(
-                                        selected = miniSubtitleMode == mode,
-                                        onClick = {
-                                            miniSubtitleMode = mode
-                                            preferences.edit().putString("mini_subtitle_mode", mode).apply()
-                                        },
-                                    )
-                                    Text(label, color = TextMain, fontSize = 13.sp)
+                                    }
                                 }
                             }
                         }
