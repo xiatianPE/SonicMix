@@ -789,23 +789,42 @@ fun SonicMixPlayerUi(
                         Spacer(Modifier.height(18.dp))
                         NowPlayingSeekBar(positionMs = positionMs, durationMs = currentDurationMs, trackId = current!!.id, onSeek = onSeek)
                         Spacer(Modifier.height(12.dp))
+                        val playbackInteraction = remember { MutableInteractionSource() }
+                        val playbackPressed by playbackInteraction.collectIsPressedAsState()
+                        val playbackButtonScale by animateFloatAsState(
+                            targetValue = if (playbackPressed) 0.91f else 1f,
+                            animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
+                            label = "playback-button-press",
+                        )
                         Row(Modifier.fillMaxWidth().height(76.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = ::skipPreviousWithFeedback, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
-                                FilledIconButton(
-                                    onClick = {
-                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onTogglePlayback()
-                                    },
-                                    modifier = Modifier.size(68.dp).shadow(16.dp, CircleShape, ambientColor = GlassShadow, spotColor = GlassShadow),
-                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = PlayButton, contentColor = OnPlayButton)
-                                ) {
-                                    AnimatedContent(isPlaying, label = "main-play-pause") { playing ->
-                                        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = null, modifier = Modifier.size(34.dp))
-                                    }
-                                }
-                                IconButton(onClick = ::skipNextWithFeedback, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
+                            SpringPressActionButton(
+                                onClick = ::skipPreviousWithFeedback,
+                                modifier = Modifier.size(52.dp),
+                            ) {
+                                Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp))
                             }
+                            FilledIconButton(
+                                onClick = {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onTogglePlayback()
+                                },
+                                modifier = Modifier.graphicsLayer { scaleX = playbackButtonScale; scaleY = playbackButtonScale }
+                                    .size(68.dp).shadow(16.dp, CircleShape, ambientColor = GlassShadow, spotColor = GlassShadow),
+                                interactionSource = playbackInteraction,
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = PlayButton, contentColor = OnPlayButton)
+                            ) {
+                                AnimatedContent(isPlaying, label = "main-play-pause") { playing ->
+                                    Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = null, modifier = Modifier.size(34.dp))
+                                }
+                            }
+                            SpringPressActionButton(
+                                onClick = ::skipNextWithFeedback,
+                                modifier = Modifier.size(52.dp),
+                            ) {
+                                Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(32.dp))
+                            }
+                        }
                         Spacer(Modifier.height(16.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1296,6 +1315,27 @@ private fun NowPlayingSeekBar(
         Text(time(if (seeking) (seekProgress * durationMs).toLong() else displayedPosition), color = Muted, fontSize = 11.sp)
         Text(time(durationMs), color = Muted, fontSize = 11.sp)
     }
+}
+
+@Composable
+private fun SpringPressActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
+        label = "spring-press-action",
+    )
+    Box(
+        modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
 }
 
 @Composable
