@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaExtractor
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -189,6 +190,12 @@ fun SonicMixPlayerUi(
     var showDecoderList by rememberSaveable { mutableStateOf(false) }
     var transitionSecondsUi by remember(transitionSeconds) { mutableFloatStateOf(transitionSeconds.toFloat()) }
     val current = currentSong
+    var audioInfo by remember(current?.id) { mutableStateOf("正在读取音频信息…") }
+    LaunchedEffect(current?.id, current?.uri) {
+        audioInfo = if (current == null) "暂无音频信息" else withContext(Dispatchers.IO) {
+            readAudioInfo(context, current.uri)
+        }
+    }
     val queuePosition = displayOrder.indexOf(currentIndex)
     val nextIndex = if (displayOrder.size > 1 && queuePosition >= 0) {
         displayOrder[(queuePosition + 1) % displayOrder.size]
@@ -530,38 +537,59 @@ fun SonicMixPlayerUi(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Bottom,
                     ) {
-                        AnimatedVisibility(visible = showSearch) {
-                            SurfacePanel(
-                                Modifier.width(220.dp).padding(bottom = 6.dp),
-                                shape = RoundedCornerShape(20.dp),
-                                contentPadding = 6.dp,
-                            ) {
-                                OutlinedTextField(
-                                    value = query, onValueChange = { query = it },
-                                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                                    singleLine = true, placeholder = { Text("搜索歌名或歌手", fontSize = 12.sp) },
-                                    leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(18.dp)) },
-                                    trailingIcon = { IconButton(onClick = { showSearch = false; query = "" }) { Icon(Icons.Rounded.Close, "关闭搜索", modifier = Modifier.size(18.dp)) } },
-                                    shape = CircleShape,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = DeckA.copy(alpha = .7f), unfocusedBorderColor = Color.Transparent,
-                                        focusedContainerColor = GlassSolid, unfocusedContainerColor = GlassSolid,
-                                        focusedTextColor = TextMain, unfocusedTextColor = TextMain,
-                                    ),
-                                )
-                            }
-                        }
-                        LiquidGlassIconButton(
+LiquidGlassIconButton(
                             hazeState = hazeState,
                             hazeStyle = capsuleHazeStyle,
                             icon = Icons.Rounded.Search,
                             contentDescription = "搜索",
                             onClick = {
                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showSearch = !showSearch
+                                showSearch = true
                             },
                             size = 52.dp,
                         )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = showSearch,
+                    modifier = Modifier.align(Alignment.Center),
+                    enter = androidx.compose.animation.expandHorizontally(
+                        expandFrom = Alignment.End,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                    ) + androidx.compose.animation.fadeIn(tween(150)),
+                    exit = androidx.compose.animation.shrinkHorizontally(
+                        shrinkTowards = Alignment.End,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                    ) + androidx.compose.animation.fadeOut(tween(110)),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().height(56.dp)
+                            .liquidGlass(hazeState, capsuleHazeStyle, RoundedCornerShape(50))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Search, null, tint = Muted, modifier = Modifier.padding(start = 7.dp).size(20.dp))
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            singleLine = true,
+                            placeholder = { Text("搜索歌名或歌手", fontSize = 12.sp) },
+                            shape = CircleShape,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedTextColor = TextMain,
+                                unfocusedTextColor = TextMain,
+                            ),
+                        )
+                        IconButton(onClick = {
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showSearch = false
+                            query = ""
+                        }) { Icon(Icons.Rounded.Close, "收起搜索", tint = TextMain) }
                     }
                 }
             }
@@ -791,9 +819,6 @@ fun SonicMixPlayerUi(
                                     Text(displayTrack.artist, color = Muted, fontSize = 14.sp)
                                 }
                             }
-                            Box(Modifier.glass(CircleShape, lite = true).padding(horizontal = 12.dp, vertical = 7.dp)) {
-                                Text(if (isMixing) "正在混音" else "Deck ${if (activeDeck == 0) "A" else "B"}", color = TextMain, fontSize = 11.sp)
-                            }
                         }
                         bpmById[current!!.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
                         val previewLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
@@ -819,9 +844,16 @@ fun SonicMixPlayerUi(
                                     modifier = Modifier.fillMaxWidth())
                             }
                         }
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(10.dp))
                         NowPlayingSeekBar(positionMs = positionMs, durationMs = currentDurationMs, trackId = current!!.id, onSeek = onSeek)
-                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            if (isMixing) "过渡中" else audioInfo,
+                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                            color = Muted,
+                            fontSize = 11.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(2.dp))
                         val playbackInteraction = remember { MutableInteractionSource() }
                         val playbackPressed by playbackInteraction.collectIsPressedAsState()
                         val playbackButtonScale by animateFloatAsState(
@@ -829,12 +861,12 @@ fun SonicMixPlayerUi(
                             animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
                             label = "playback-button-press",
                         )
-                        Row(Modifier.fillMaxWidth().height(76.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().height(62.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                             SpringPressActionButton(
                                 onClick = ::skipPreviousWithFeedback,
-                                modifier = Modifier.size(52.dp),
+                                modifier = Modifier.size(46.dp),
                             ) {
-                                Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp))
+                                Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(28.dp))
                             }
                             FilledIconButton(
                                 onClick = {
@@ -842,23 +874,23 @@ fun SonicMixPlayerUi(
                                     onTogglePlayback()
                                 },
                                 modifier = Modifier.graphicsLayer { scaleX = playbackButtonScale; scaleY = playbackButtonScale }
-                                    .size(68.dp).shadow(16.dp, CircleShape, ambientColor = GlassShadow, spotColor = GlassShadow),
+                                    .size(60.dp).shadow(14.dp, CircleShape, ambientColor = GlassShadow, spotColor = GlassShadow),
                                 interactionSource = playbackInteraction,
                                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = PlayButton, contentColor = OnPlayButton)
                             ) {
                                 AnimatedContent(isPlaying, label = "main-play-pause") { playing ->
                                     Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = null, modifier = Modifier.size(34.dp))
+                                        contentDescription = null, modifier = Modifier.size(30.dp))
                                 }
                             }
                             SpringPressActionButton(
                                 onClick = ::skipNextWithFeedback,
-                                modifier = Modifier.size(52.dp),
+                                modifier = Modifier.size(46.dp),
                             ) {
-                                Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(32.dp))
+                                Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(28.dp))
                             }
                         }
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
@@ -1333,6 +1365,43 @@ fun SonicMixPlayerUi(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+private fun readAudioInfo(context: Context, uri: Uri): String {
+    val extractor = MediaExtractor()
+    return try {
+        extractor.setDataSource(context, uri, null)
+        var audioFormat: android.media.MediaFormat? = null
+        for (index in 0 until extractor.trackCount) {
+            val format = extractor.getTrackFormat(index)
+            if ((format.getString(android.media.MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) {
+                audioFormat = format
+                break
+            }
+        }
+        val format = audioFormat ?: return "音频信息不可用"
+        val sampleRate = if (format.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE))
+            format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE) else 0
+        val bitDepth = when {
+            format.containsKey("bits-per-sample") -> format.getInteger("bits-per-sample")
+            format.containsKey(android.media.MediaFormat.KEY_PCM_ENCODING) -> when (format.getInteger(android.media.MediaFormat.KEY_PCM_ENCODING)) {
+                android.media.AudioFormat.ENCODING_PCM_8BIT -> 8
+                android.media.AudioFormat.ENCODING_PCM_16BIT -> 16
+                android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                android.media.AudioFormat.ENCODING_PCM_32BIT -> 32
+                android.media.AudioFormat.ENCODING_PCM_FLOAT -> 32
+                else -> 0
+            }
+            else -> 0
+        }
+        val depthText = if (bitDepth > 0) "${bitDepth}-bit" else "位深未知"
+        val rateText = if (sampleRate > 0) "${(sampleRate / 1000f).let { String.format(java.util.Locale.ROOT, "%.1f", it) }} kHz" else "采样率未知"
+        "$depthText · $rateText"
+    } catch (_: Exception) {
+        "音频信息不可用"
+    } finally {
+        extractor.release()
+    }
+}
+
 @Composable
 private fun NowPlayingSeekBar(
     positionMs: () -> Long,
