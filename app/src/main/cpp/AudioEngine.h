@@ -14,7 +14,7 @@ namespace sonicmix {
 constexpr uint32_t kCapacityFrames = 32768;
 constexpr uint32_t kRingMask = kCapacityFrames - 1;
 constexpr int kChannels = 2;
-constexpr int kLookaheadFrames = 240; // 5 ms at 48 kHz
+constexpr int kLookaheadFrames = 96; // 2 ms at 48 kHz
 
 // One decoder coroutine is the sole producer; Oboe's callback is the sole
 // consumer. The callback owns readPos; the decoder owns writePos.
@@ -68,7 +68,7 @@ public:
     }
     // User pre-gain is independent from focus ducking and applied before the limiter.
     void setUserPreGain(float gain) noexcept {
-        userPreGain_.store(std::clamp(gain, 1.0f, 4.0f), std::memory_order_relaxed);
+        userPreGain_.store(std::clamp(gain, 1.0f, 2.0f), std::memory_order_relaxed);
     }
     void setPaused(bool paused) noexcept {
         paused_.store(paused, std::memory_order_relaxed);
@@ -103,7 +103,7 @@ private:
     float normalizationRampTarget_[2]{1.0f, 1.0f};
     uint32_t normalizationRampRemaining_[2]{0, 0};
     std::atomic<float> masterGain_{1.0f};
-    std::atomic<float> userPreGain_{4.0f}; // Temporary diagnostic gain: 4.0x
+    std::atomic<float> userPreGain_{1.0f};
     std::atomic<bool> paused_{false};
     std::atomic<bool> engineEnabled_{false};
     std::atomic<int64_t> outputFrames_{0};
@@ -124,7 +124,6 @@ private:
     uint32_t limiterPeakCount_{0};
     uint64_t limiterInputFrames_{0};
     float limiterGain_{1.0f};
-    const float limiterReleaseCoeff_;
 
     std::atomic<bool> recoveryRequested_{false};
     std::atomic<bool> shuttingDown_{false};
