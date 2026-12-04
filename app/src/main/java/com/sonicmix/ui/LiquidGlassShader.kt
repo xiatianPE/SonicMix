@@ -124,7 +124,7 @@ internal fun BoxScope.LiquidGlassBackdrop(
     hazeState: HazeState,
     hazeStyle: HazeStyle,
     cornerRadius: Dp? = null,
-    refraction: Dp = 2.dp,
+    refraction: Dp = 3.dp,
 ) {
     val shader = remember { if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LiquidGlassAgsl) else null }
     Box(Modifier.matchParentSize()) {
@@ -172,9 +172,9 @@ private fun liquidGlassEffect(
     shader.setFloatUniform("resolution", w, h)
     shader.setFloatUniform("cornerRadius", corner)
     shader.setFloatUniform("refraction", refraction)
-    shader.setFloatUniform("edgeWidth", minOf(w, h) * 0.32f)
-    shader.setFloatUniform("dispersion", 0.008f)
-    shader.setFloatUniform("lens", 0.012f)
+    shader.setFloatUniform("edgeWidth", minOf(w, h) * 0.40f)
+    shader.setFloatUniform("dispersion", 0.014f)
+    shader.setFloatUniform("lens", 0.018f)
     shader.setFloatUniform("rimWidth", rim)
     shader.setFloatUniform("rimIntensity", 0.0f)
     return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()
