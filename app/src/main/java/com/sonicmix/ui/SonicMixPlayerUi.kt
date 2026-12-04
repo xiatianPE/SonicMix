@@ -242,8 +242,9 @@ fun SonicMixPlayerUi(
         ).joinToString("\n").ifBlank { if (lyricsLoading) "正在获取歌词…" else "暂无双语歌词" }
         else -> current?.artist.orEmpty()
     }
-    BackHandler(enabled = showLyrics || showSettings || showPlaylists || showNowPlaying) {
+    BackHandler(enabled = showSearch || showLyrics || showSettings || showPlaylists || showNowPlaying) {
         when {
+            showSearch -> { showSearch = false; query = "" }
             showLyrics -> showLyrics = false
             showSettings -> showSettings = false
             showPlaylists && selectedPlaylistId != null -> selectedPlaylistId = null
@@ -1364,7 +1365,6 @@ LiquidGlassIconButton(
 
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 private fun readAudioInfo(context: Context, uri: Uri): String {
     val extractor = MediaExtractor()
     return try {
