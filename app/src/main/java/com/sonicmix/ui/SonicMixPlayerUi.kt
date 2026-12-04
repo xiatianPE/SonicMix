@@ -178,11 +178,7 @@ fun SonicMixPlayerUi(
         }
     }
     val haptic = LocalHapticFeedback.current
-    LaunchedEffect(lyricIndexState.value) {
-        if (isPlaying && lyricIndexState.value >= 0) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        }
-    }
+    var lastHapticLyricIndex by remember { mutableIntStateOf(-1) }
     val queuePosition = displayOrder.indexOf(currentIndex)
     val nextIndex = if (displayOrder.size > 1 && queuePosition >= 0) {
         displayOrder[(queuePosition + 1) % displayOrder.size]
@@ -216,6 +212,13 @@ fun SonicMixPlayerUi(
                 lyricsResult.lines.activeIndexAt(positionProvider() + LYRIC_LOOKAHEAD_MS).coerceAtLeast(0)
             } else -1
         }
+    }
+    LaunchedEffect(lyricIndexState.value, isPlaying) {
+        val index = lyricIndexState.value
+        if (isPlaying && index >= 0 && lastHapticLyricIndex >= 0 && index != lastHapticLyricIndex) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        if (index >= 0) lastHapticLyricIndex = index
     }
     BackHandler(enabled = showLyrics || showSettings || showPlaylists || showNowPlaying) {
         when {
