@@ -350,6 +350,7 @@ fun SonicMixPlayerUi(
                         enter = androidx.compose.animation.EnterTransition.None,
                         exit = androidx.compose.animation.ExitTransition.None,
                     ) {
+                    val miniPlayerVisibilityScope = this
                     SurfacePanel(
                         Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(28.dp))
@@ -377,7 +378,7 @@ fun SonicMixPlayerUi(
                                     46.dp,
                                     Modifier.sharedElement(
                                         sharedContentState = rememberSharedContentState(key = "album_art_${current.id}"),
-                                        animatedVisibilityScope = this,
+                                        animatedVisibilityScope = miniPlayerVisibilityScope,
                                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                                     ),
                                     cornerRadius = albumArtCornerRadius
@@ -405,6 +406,7 @@ fun SonicMixPlayerUi(
                 enter = androidx.compose.animation.EnterTransition.None,
                 exit = androidx.compose.animation.ExitTransition.None,
             ) {
+                val fullPlayerVisibilityScope = this
                 val playerCornerRadius by animateDpAsState(
                     targetValue = if (showNowPlaying) 0.dp else 28.dp,
                     animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
@@ -572,7 +574,7 @@ fun SonicMixPlayerUi(
                                         Modifier.shadow(18.dp, RoundedCornerShape(26.dp))
                                             .sharedElement(
                                                 sharedContentState = rememberSharedContentState(key = "album_art_${displayedTrack.id}"),
-                                                animatedVisibilityScope = this,
+                                                animatedVisibilityScope = fullPlayerVisibilityScope,
                                                 boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                                             ),
                                         cornerRadius = albumArtCornerRadius
