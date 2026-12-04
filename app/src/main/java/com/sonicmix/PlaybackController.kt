@@ -47,6 +47,13 @@ import kotlin.math.sin
  * Activity 被销毁（甚至从最近任务划掉前）音乐都不会中断，Activity 只是它的一个界面。
  */
 class PlaybackController private constructor(context: Context) : PlaybackActions {
+    private companion object {
+        const val REPLAY_GAIN_TARGET_LUFS = -16f
+        const val REPLAY_GAIN_REFERENCE_LUFS = -18f
+        const val REPLAY_GAIN_TARGET_OFFSET_DB = REPLAY_GAIN_REFERENCE_LUFS - REPLAY_GAIN_TARGET_LUFS
+        const val REPLAY_GAIN_FALLBACK_DB = 3f
+    }
+
     private val ctx: Context = context.applicationContext
     val playbackViewModel = PlaybackViewModel()
     private val _playerState = MutableStateFlow(PlayerState())
@@ -355,12 +362,24 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (!replayGainEnabledState) return 1f
         val gainDb = if (replayGainModeState == "album") track.replayGainAlbumDb else track.replayGainTrackDb
         val peak = if (replayGainModeState == "album") track.replayGainAlbumPeak else track.replayGainTrackPeak
-        // A track without the selected gain tag remains at unity gain.
-        val replayGain = if (gainDb != null && gainDb.isFinite()) {
-            Math.pow(10.0, (gainDb + replayGainPreampState).toDouble() / 20.0).toFloat()
-        } else 1f
-        val peakLimited = if (peak != null && peak.isFinite() && peak > 0f) minOf(replayGain, 1f / peak) else replayGain
-        return peakLimited.coerceIn(0.000001f, 64f)
+
+        // ReplayGain tags target -18 LUFS; offset by -2 dB for the app's -16 LUFS target.
+        // Missing tags use a conservative fixed +3 dB fallback instead of live loudness analysis.
+        val sourceGainDb = if (gainDb != null && gainDb.isFinite()) {
+            gainDb + REPLAY_GAIN_TARGET_OFFSET_DB
+        } else {
+            REPLAY_GAIN_FALLBACK_DB
+        }
+        val targetGain = Math.pow(
+            10.0,
+            (sourceGainDb + replayGainPreampState).toDouble() / 20.0
+        ).toFloat()
+        val peakLimitedGain = if (peak != null && peak.isFinite() && peak > 0f) {
+            minOf(targetGain, 1f / peak)
+        } else {
+            targetGain
+        }
+        return peakLimitedGain.coerceIn(0.000001f, 64f)
     }
 
     private fun applyDeckNormalization(deckIndex: Int, track: Track) {
