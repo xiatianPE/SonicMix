@@ -268,6 +268,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             AudioFormat.ENCODING_PCM_16BIT -> 2
             AudioFormat.ENCODING_PCM_FLOAT -> 4
             AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+            AudioFormat.ENCODING_PCM_32BIT -> 4
             else -> error("Unsupported PCM encoding: $encoding")
         }
         val frames = bytes / (channels * sampleBytes)
@@ -291,6 +292,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                         if (v and 0x800000 != 0) v = v or -0x1000000
                         v / 8388608f
                     }
+                    AudioFormat.ENCODING_PCM_32BIT -> buffer.int / 2147483648f
                     else -> 0f
                 }
             }
@@ -329,7 +331,13 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                         left = c[0] + c[2] * k + c[3] * k
                         right = c[1] + c[2] * k + c[4] * k
                     }
-                    else -> { // FL, FR, FC, LFE, BL, BR, SL, SR
+                    6 -> { // 5.1: FL, FR, FC, LFE, BL, BR
+                        val center = c[2] * k
+                        val low = c[3] * 0.31622777f
+                        left = c[0] + center + low + c[4] * k
+                        right = c[1] + center + low + c[5] * k
+                    }
+                    else -> { // 7+ channel layouts: FL, FR, FC, LFE, BL, BR, SL, SR
                         val center = c[2] * k
                         val low = c[3] * 0.31622777f
                         left = c[0] + center + low + c[4] * k + c[6] * k
