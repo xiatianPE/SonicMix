@@ -41,7 +41,7 @@ internal const val LiquidGlassAgsl = """
     uniform float cornerRadius;
     uniform float refraction;     // 边缘最大位移（px），建议 16~26
     uniform float edgeWidth;      // 折射带宽度（px），建议取高度的 0.5~0.6
-    uniform float dispersion;     // 色散强度，0 关闭，建议 0.03~0.06
+    uniform float dispersion;     // RGB 通道分离距离（px），0 关闭
     uniform float lens;           // 整体放大（凸透镜），建议 0.03~0.07
     uniform float rimWidth;       // 描边光宽度（px）
     uniform float rimIntensity;   // 描边/高光整体强度，建议 0.4~0.7
@@ -74,9 +74,11 @@ internal const val LiquidGlassAgsl = """
         float2 lo = float2(0.5);
         float2 hi = resolution - float2(0.5);
         float2 base = halfSize + p * (1.0 - lens);
-        float2 pr = clamp(base - offset * (1.0 + dispersion), lo, hi);
-        float2 pg = clamp(base - offset,                      lo, hi);
-        float2 pb = clamp(base - offset * (1.0 - dispersion), lo, hi);
+        // 色散采用独立的像素级 RGB 分离，避免乘法系数过小而完全看不见。
+        float2 chromatic = normal * bend * dispersion;
+        float2 pr = clamp(base - offset - chromatic, lo, hi);
+        float2 pg = clamp(base - offset,             lo, hi);
+        float2 pb = clamp(base - offset + chromatic, lo, hi);
 
         half4 cr = composable.eval(pr);
         half4 cg = composable.eval(pg);
@@ -124,7 +126,7 @@ internal fun BoxScope.LiquidGlassBackdrop(
     hazeState: HazeState,
     hazeStyle: HazeStyle,
     cornerRadius: Dp? = null,
-    refraction: Dp = 3.dp,
+    refraction: Dp = 7.dp,
 ) {
     val shader = remember { if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LiquidGlassAgsl) else null }
     Box(Modifier.matchParentSize()) {
@@ -172,9 +174,9 @@ private fun liquidGlassEffect(
     shader.setFloatUniform("resolution", w, h)
     shader.setFloatUniform("cornerRadius", corner)
     shader.setFloatUniform("refraction", refraction)
-    shader.setFloatUniform("edgeWidth", minOf(w, h) * 0.40f)
-    shader.setFloatUniform("dispersion", 0.014f)
-    shader.setFloatUniform("lens", 0.018f)
+    shader.setFloatUniform("edgeWidth", minOf(w, h) * 0.46f)
+    shader.setFloatUniform("dispersion", 2.2f)
+    shader.setFloatUniform("lens", 0.030f)
     shader.setFloatUniform("rimWidth", rim)
     shader.setFloatUniform("rimIntensity", 0.0f)
     return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()
