@@ -522,6 +522,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun setSmartDJ(enabled: Boolean) {
         smartDJEnabled = enabled
+        saveSession()
         if (!enabled) {
             queueOrder.clear()
             queueOrder.addAll(tracks.indices)
@@ -561,7 +562,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (index !in tracks.indices) return
         if (persistTrackChange && currentIndex in tracks.indices) saveSession()
         val track = tracks[index]
-        if (!audioFocusManager.request()) {
+        if (!startPaused && !audioFocusManager.request()) {
             status = "无法获得音频焦点"
             return
         }
@@ -879,6 +880,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun setAutoMix(enabled: Boolean) {
         autoMixEnabled = enabled
+        saveSession()
         status = if (enabled) "AutoMix 已开启 · 将在曲目剩余 " + transitionSeconds + " 秒时自动衔接"
                  else "AutoMix 已关闭"
     }
@@ -955,6 +957,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun setTransitionSeconds(seconds: Int) {
         transitionSeconds = seconds.coerceIn(2, 16).let { value -> (value / 2) * 2 }
+        saveSession()
     }
 
     override fun onNotificationPermissionGranted() {
