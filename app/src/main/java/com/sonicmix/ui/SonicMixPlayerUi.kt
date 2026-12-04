@@ -398,7 +398,7 @@ fun SonicMixPlayerUi(
                                             onHorizontalDrag = { change, dragAmount ->
                                                 change.consume()
                                                 dragDistance += dragAmount
-                                                launch { miniOffset.snapTo(miniOffset.value + dragAmount * 0.72f) }
+                                                uiScope.launch { miniOffset.snapTo(miniOffset.value + dragAmount * 0.72f) }
                                                 if (!thresholdReached && kotlin.math.abs(dragDistance) >= threshold) {
                                                     thresholdReached = true
                                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -410,7 +410,7 @@ fun SonicMixPlayerUi(
                                                     dragDistance >= threshold -> 1
                                                     else -> 0
                                                 }
-                                                launch {
+                                                uiScope.launch {
                                                     if (direction == 0) {
                                                         miniOffset.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow))
                                                     } else {
@@ -427,7 +427,7 @@ fun SonicMixPlayerUi(
                                                 thresholdReached = false
                                             },
                                             onDragCancel = {
-                                                launch { miniOffset.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)) }
+                                                uiScope.launch { miniOffset.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)) }
                                                 dragDistance = 0f
                                             },
                                         )
