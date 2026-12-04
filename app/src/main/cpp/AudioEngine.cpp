@@ -369,7 +369,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     // the broadband distortion caused by an instantaneous limiter attack.
     const float outputRate = audioStream && audioStream->getSampleRate() > 0
         ? static_cast<float>(audioStream->getSampleRate()) : 48000.0f;
-    const float attackCoeff = std::exp(-1.0f / (0.0005f * outputRate)); // 0.5 ms
+    const float attackCoeff = std::exp(-1.0f / (0.00025f * outputRate)); // 0.25 ms
     const float releaseCoeff = std::exp(-1.0f / (0.080f * outputRate)); // 80 ms
     constexpr float kThreshold = 0.90f;
     constexpr float kCeiling = 0.98f;
