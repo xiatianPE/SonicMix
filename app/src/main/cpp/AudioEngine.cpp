@@ -382,7 +382,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
             }
         }
         limiterDelay_[write * 2u] = (a[frame * 2] * ga * normalizationCurrent_[0] + b[frame * 2] * gb * normalizationCurrent_[1]) * master;
-        limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga * normalizationCurrent_[0] + b[frame * 2 + 1] * gb * normalizationCurrent_[1]) * master * userPreGain;
+        limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga * normalizationCurrent_[0] + b[frame * 2 + 1] * gb * normalizationCurrent_[1]) * master;
         limiterWrite_ = (limiterWrite_ + 1u) % (kLookaheadFrames + 1u);
         if (limiterCount_ < kLookaheadFrames + 1) ++limiterCount_;
 
