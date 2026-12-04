@@ -128,7 +128,7 @@ internal fun Modifier.liquidGlassFrame(shape: Shape, elevation: Dp = 12.dp): Mod
     .border(
         1.2.dp,
         Brush.linearGradient(
-            listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.22f))
+            listOf(Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.20f))
         ),
         shape,
     )
@@ -168,7 +168,16 @@ internal fun BoxScope.LiquidGlassBackdrop(
                 }
                 .hazeEffect(state = hazeState, style = hazeStyle) { blurEnabled = true }
         )
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.25f)))
+        Box(Modifier.matchParentSize().background(Color(0xC9101114)))
+        Box(
+            Modifier.matchParentSize().background(
+                Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = 0.075f),
+                    0.42f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.10f),
+                )
+            )
+        )
     }
 }
 
