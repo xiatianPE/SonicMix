@@ -18,6 +18,7 @@ interface PlaybackActions {
     fun setAutoMix(enabled: Boolean)
     fun setUserMasterGain(gain: Float)
     fun setTargetLufs(lufs: Float)
+    fun setReplayGainMode(mode: String)
     fun setNormalizationEnabled(enabled: Boolean)
     fun hasTracks(): Boolean
     fun onNotificationPermissionGranted()
