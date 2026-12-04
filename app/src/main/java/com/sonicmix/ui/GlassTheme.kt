@@ -238,6 +238,14 @@ internal fun SonicTheme(mode: ThemeMode, content: @Composable () -> Unit) {
         val transparent = android.graphics.Color.TRANSPARENT
         val style = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent)
         activity?.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        // 透明系统栏应直接显示 Compose 背景；关闭 Android 10+ 自动添加的对比度遮罩，
+        // 否则部分 ROM 会给状态栏叠加一层偏色 scrim，导致它与播放页专辑流光背景不一致。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            activity?.window?.let { window ->
+                window.isStatusBarContrastEnforced = false
+                window.isNavigationBarContrastEnforced = false
+            }
+        }
     }
     CompositionLocalProvider(LocalSonicPalette provides palette) {
         MaterialTheme(colorScheme = palette.toColorScheme()) {
