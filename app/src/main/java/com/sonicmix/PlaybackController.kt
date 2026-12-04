@@ -118,8 +118,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var scanJob: Job? = null
     private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
-    private var preGainDbState by mutableFloatStateOf(3f)
+    private var preGainDbState by mutableFloatStateOf(5f)
     val preGainDb: Float get() = preGainDbState
+    private var targetLufsState by mutableFloatStateOf(-14f)
+    val targetLufs: Float get() = targetLufsState
     var currentIndex by mutableIntStateOf(-1)
         private set
     var isPlaying by mutableStateOf(false)
@@ -218,7 +220,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
 
     init {
-        preGainDbState = audioPrefs.getFloat("pre_gain_db", 3f).coerceIn(0f, 6f)
+        preGainDbState = audioPrefs.getFloat("pre_gain_db", 5f).coerceIn(0f, 6f)
+        targetLufsState = audioPrefs.getFloat("target_lufs", -14f).coerceIn(-18f, -10f)
         NativeAudio.nativeSetUserPreGain(Math.pow(10.0, preGainDb.toDouble() / 20.0).toFloat())
         deckA = MediaCodecDeck(ctx, 0) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
@@ -353,7 +356,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val lufs = loudnessPrefs.getFloat("$key:lufs", Float.NaN)
         val peak = loudnessPrefs.getFloat("$key:peak", 0f)
         if (!lufs.isFinite() || peak <= 0f) return 1f
-        val wantedDb = -14f - lufs
+        val wantedDb = targetLufsState - lufs
         val peakDb = 20f * kotlin.math.log10(peak.coerceAtLeast(0.000001f))
         val peakLimitedDb = minOf(wantedDb, 6f, -1f - peakDb).coerceIn(-12f, 6f)
         return Math.pow(10.0, peakLimitedDb.toDouble() / 20.0).toFloat()
@@ -911,6 +914,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val hasDeckB = hasNext()
         val progressOrigin = playbackViewModel.progressOriginMs.value
         val currentPreGainDb = preGainDb
+        val currentTargetLufs = targetLufs
         val previous = _playerState.value
 
         // The tick runs every 200 ms during playback and every 500 ms while idle.
@@ -936,7 +940,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.activeDeck == activeDeck &&
             previous.displayOrder === queueSnapshot &&
             previous.progressOriginMs == progressOrigin &&
-            previous.preGainDb == currentPreGainDb
+            previous.preGainDb == currentPreGainDb &&
+            previous.targetLufs == currentTargetLufs
         ) return
 
         _playerState.value = PlayerState(
@@ -960,7 +965,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             activeDeck = activeDeck,
             displayOrder = queueSnapshot,
             progressOriginMs = progressOrigin,
-            preGainDb = currentPreGainDb
+            preGainDb = currentPreGainDb,
+            targetLufs = currentTargetLufs
         )
     }
 
@@ -971,6 +977,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         preGainDbState = value
         audioPrefs.edit().putFloat("pre_gain_db", value).apply()
         NativeAudio.nativeSetUserPreGain(Math.pow(10.0, value.toDouble() / 20.0).toFloat())
+    }
+
+    override fun setTargetLufs(lufs: Float) {
+        val value = lufs.coerceIn(-18f, -10f)
+        targetLufsState = value
+        audioPrefs.edit().putFloat("target_lufs", value).apply()
+        deckTrackIds.forEachIndexed { deckIndex, trackId ->
+            val track = tracks.firstOrNull { it.id == trackId }
+            if (track != null) NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
+        }
     }
 
     override fun hasTracks(): Boolean = tracks.isNotEmpty()
