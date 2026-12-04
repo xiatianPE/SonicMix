@@ -28,10 +28,9 @@ data class PlayerState(
     val activeDeck: Int = 0,
     val displayOrder: List<Int> = emptyList(),
     val progressOriginMs: Long = 0L,
-    val masterGain: Float = 1.0f,
-    val targetLufs: Float = -14f,
-    val normalizationEnabled: Boolean = true,
-    val replayGainMode: String = "off"
+    val replayGainEnabled: Boolean = true,
+    val replayGainMode: String = "track",
+    val replayGainPreampDb: Float = 0f
 )
 
 class PlaybackViewModel : ViewModel() {
