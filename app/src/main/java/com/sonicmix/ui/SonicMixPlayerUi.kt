@@ -106,9 +106,11 @@ fun SonicMixPlayerUi(
     tracks: List<Track>,
     currentIndex: Int,
     currentSong: Track?,
-    preGainDb: Float,
-    onPreGainDbChange: (Float) -> Unit,
+    masterGain: Float,
+    onMasterGainChange: (Float) -> Unit,
     targetLufs: Float,
+    normalizationEnabled: Boolean,
+    onNormalizationEnabledChange: (Boolean) -> Unit,
     onTargetLufsChange: (Float) -> Unit,
     currentDurationMs: Long,
     isPlaying: Boolean,
@@ -1314,23 +1316,31 @@ LiquidGlassIconButton(
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("主增益", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text("在 Oboe 最终输出限幅前提升整体响度", color = Muted, fontSize = 11.sp)
+                                    Text("Oboe 最终输出级增益，之后由 Lookahead 限幅器保护", color = Muted, fontSize = 11.sp)
                                 }
-                                Text("+${String.format(java.util.Locale.ROOT, "%.1f", preGainDb)} dB", color = DeckB, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(String.format(java.util.Locale.ROOT, "%.1fx", masterGain), color = DeckB, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
-                            Slider(value = preGainDb.coerceIn(0f, 6f), onValueChange = onPreGainDbChange, valueRange = 0f..6f, steps = 11, modifier = Modifier.fillMaxWidth())
+                            Slider(value = masterGain.coerceIn(1f, 2.5f), onValueChange = onMasterGainChange, valueRange = 1f..2.5f, steps = 14, modifier = Modifier.fillMaxWidth())
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("0 dB", color = Muted, fontSize = 10.sp)
-                                Text("默认 +5 dB", color = Muted, fontSize = 10.sp)
-                                Text("+6 dB", color = Muted, fontSize = 10.sp)
+                                Text("1.0x", color = Muted, fontSize = 10.sp)
+                                Text("默认 1.6x", color = Muted, fontSize = 10.sp)
+                                Text("2.5x", color = Muted, fontSize = 10.sp)
                             }
                         }
                         Spacer(Modifier.height(12.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.VolumeUp,
+                                title = "音量归一化",
+                                description = "后台分析并缓存歌曲响度，播放时自动匹配目标响度",
+                                checked = normalizationEnabled,
+                                onCheckedChange = onNormalizationEnabledChange
+                            )
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("响度归一化目标", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text("按歌曲 LUFS 自动补偿，峰值由最终限幅器控制", color = Muted, fontSize = 11.sp)
+                                    Text("补偿范围 -12 dB 至 +12 dB；最终由限幅器保护峰值", color = Muted, fontSize = 11.sp)
                                 }
                                 Text("${targetLufs.toInt()} LUFS", color = DeckB, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
