@@ -537,6 +537,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     override fun setSmartDJ(enabled: Boolean) {
+        if (!enabled) {
+            smartQueueGeneration++
+            smartQueueDebounceJob?.cancel()
+            smartQueueDebounceJob = null
+        }
         smartDJEnabled = enabled
         if (!enabled) {
             queueOrder.clear()
@@ -568,7 +573,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 queueManager.buildSmartQueue(trackSnapshot, bpmSnapshot, startIndex)
             }
 
-            if (generation != smartQueueGeneration || sorted.isEmpty()) return@launch
+            if (generation != smartQueueGeneration || !smartDJEnabled || sorted.isEmpty()) return@launch
 
             val previousNext = nextTrackIndex()
             queueOrder.clear()
