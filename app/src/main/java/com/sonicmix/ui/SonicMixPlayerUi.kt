@@ -106,14 +106,12 @@ fun SonicMixPlayerUi(
     tracks: List<Track>,
     currentIndex: Int,
     currentSong: Track?,
-    masterGain: Float,
-    onMasterGainChange: (Float) -> Unit,
-    targetLufs: Float,
-    normalizationEnabled: Boolean,
-    onNormalizationEnabledChange: (Boolean) -> Unit,
+    replayGainEnabled: Boolean,
+    onReplayGainEnabledChange: (Boolean) -> Unit,
     replayGainMode: String,
     onReplayGainModeChange: (String) -> Unit,
-    onTargetLufsChange: (Float) -> Unit,
+    replayGainPreampDb: Float,
+    onReplayGainPreampChange: (Float) -> Unit,
     currentDurationMs: Long,
     isPlaying: Boolean,
     isMixing: Boolean,
@@ -1317,73 +1315,52 @@ LiquidGlassIconButton(
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("主增益", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text("Oboe 最终输出级增益，之后由 Lookahead 限幅器保护", color = Muted, fontSize = 11.sp)
+                                    Text("ReplayGain 前置增益", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text("在标签增益基础上微调；不会作为全局 master gain 叠加", color = Muted, fontSize = 11.sp)
                                 }
-                                Text(String.format(java.util.Locale.ROOT, "%.1fx", masterGain), color = DeckB, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(String.format(java.util.Locale.ROOT, "%+.1f dB", replayGainPreampDb), color = DeckB, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
-                            Slider(value = masterGain.coerceIn(1f, 2f), onValueChange = onMasterGainChange, valueRange = 1f..2f, steps = 9, modifier = Modifier.fillMaxWidth())
+                            Slider(
+                                value = replayGainPreampDb.coerceIn(-6f, 6f),
+                                onValueChange = onReplayGainPreampChange,
+                                valueRange = -6f..6f,
+                                steps = 23,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("1.0x", color = Muted, fontSize = 10.sp)
-                                Text("默认 1.0x", color = Muted, fontSize = 10.sp)
-                                Text("2.0x", color = Muted, fontSize = 10.sp)
+                                Text("-6 dB", color = Muted, fontSize = 10.sp)
+                                Text("默认 0 dB", color = Muted, fontSize = 10.sp)
+                                Text("+6 dB", color = Muted, fontSize = 10.sp)
                             }
                         }
                         Spacer(Modifier.height(12.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             SettingsSwitchRow(
                                 icon = Icons.Rounded.VolumeUp,
-                                title = "音量归一化",
-                                description = "后台分析并缓存歌曲响度，播放时自动匹配目标响度",
-                                checked = normalizationEnabled,
-                                onCheckedChange = onNormalizationEnabledChange
+                                title = "ReplayGain 音量平衡",
+                                description = "读取文件内嵌标签；无标签歌曲保持 1.0x",
+                                checked = replayGainEnabled,
+                                onCheckedChange = onReplayGainEnabledChange
                             )
                             HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("响度归一化目标", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text("补偿范围 -12 dB 至 +12 dB；最终由限幅器保护峰值", color = Muted, fontSize = 11.sp)
-                                }
-                                Text("${targetLufs.toInt()} LUFS", color = DeckB, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-                            Slider(
-                                value = targetLufs.coerceIn(-18f, -10f),
-                                onValueChange = onTargetLufsChange,
-                                valueRange = -18f..-10f,
-                                steps = 7,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("-18 LUFS", color = Muted, fontSize = 10.sp)
-                                Text("默认 -14 LUFS", color = Muted, fontSize = 10.sp)
-                                Text("-10 LUFS", color = Muted, fontSize = 10.sp)
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            Text("ReplayGain 音量平衡", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text("读取歌曲内嵌的 ReplayGain 标签；没有标签时不额外调整音量", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-                            Spacer(Modifier.height(10.dp))
+                            Text("增益模式", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             listOf(
-                                "off" to "关闭",
                                 "track" to "单曲增益（Track Gain）",
-                                "album" to "专辑增益（Album Gain）",
+                                "album" to "专辑增益（Album Gain）"
                             ).forEach { (mode, label) ->
                                 Row(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                                         .clickable { onReplayGainModeChange(mode) }
-                                        .padding(vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    RadioButton(
-                                        selected = replayGainMode == mode,
-                                        onClick = { onReplayGainModeChange(mode) },
-                                    )
+                                    RadioButton(selected = replayGainMode == mode, onClick = { onReplayGainModeChange(mode) })
                                     Text(label, color = TextMain, fontSize = 13.sp)
                                 }
                             }
-                            Text("当前读取支持 MP3（ID3）与 FLAC（Vorbis Comment）标签。切换后对当前曲目及后续曲目生效。", color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+                            Text("支持 MP3 ID3、FLAC/OGG Vorbis Comment、Opus R128 与 MP4 iTunes 自定义字段。每首歌独立应用增益和 Peak 保护。", color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
                         }
+                        Spacer(Modifier.height(12.dp))
                         Spacer(Modifier.height(18.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Text("解码器选择", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
