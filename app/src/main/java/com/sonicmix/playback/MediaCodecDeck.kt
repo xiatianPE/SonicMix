@@ -331,9 +331,16 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                         right = c[1] + center + low + c[5] * k + c[7] * k
                     }
                 }
-                // Keep a conservative fold-down headroom only for multichannel sources.
-                out[offset] = left / 2.5f
-                out[offset + 1] = right / 2.5f
+                // Power-normalize the fold-down instead of applying a fixed -8 dB cut.
+                // The final Oboe look-ahead limiter handles correlated peaks after all gains.
+                val powerNorm = when (channelCount) {
+                    3, 4 -> 1.22474487f // sqrt(1 + 0.5)
+                    5 -> 1.41421356f    // sqrt(1 + 0.5 + 0.5)
+                    6 -> 1.4491377f     // sqrt(1 + 0.5 + 0.1 + 0.5)
+                    else -> 1.61245155f // sqrt(1 + 0.5 + 0.1 + 0.5 + 0.5)
+                }
+                out[offset] = left / powerNorm
+                out[offset + 1] = right / powerNorm
             }
         }
     }
