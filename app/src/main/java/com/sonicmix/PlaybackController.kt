@@ -113,6 +113,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
     private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", Context.MODE_PRIVATE) }
     private val loudnessPrefs by lazy { ctx.getSharedPreferences("sonicmix_loudness_cache", Context.MODE_PRIVATE) }
+    private val replayGainPrefs by lazy { ctx.getSharedPreferences("sonicmix_replaygain_cache", Context.MODE_PRIVATE) }
     private val sessionStore by lazy { SessionStore(ctx) }
     private var lastSessionSaveAt = 0L
     private val pendingLoudnessTracks = ArrayDeque<Track>()
@@ -127,6 +128,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     val targetLufs: Float get() = targetLufsState
     private var normalizationEnabledState by mutableStateOf(true)
     val normalizationEnabled: Boolean get() = normalizationEnabledState
+    private var replayGainModeState by mutableStateOf("off")
+    val replayGainMode: String get() = replayGainModeState
     var currentIndex by mutableIntStateOf(-1)
         private set
     var isPlaying by mutableStateOf(false)
@@ -238,6 +241,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         targetLufsState = audioPrefs.getFloat("target_lufs", -14f).coerceIn(-18f, -10f)
         normalizationEnabledState = audioPrefs.getBoolean("normalization_enabled", true)
+        replayGainModeState = audioPrefs.getString("replaygain_mode", "off")?.takeIf { it in setOf("off", "track", "album") } ?: "off"
         NativeAudio.nativeSetUserPreGain(userMasterGain)
         deckA = MediaCodecDeck(ctx, 0) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
@@ -370,20 +374,63 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private fun loudnessCacheKey(track: Track): String =
         "v1:${track.filePath}:${track.fileSizeBytes}:${track.modifiedTimeSec}"
 
+    private fun replayGainCacheKey(track: Track): String =
+        "v1:${track.filePath}:${track.fileSizeBytes}:${track.modifiedTimeSec}"
+
     private fun normalizationGain(track: Track): Float {
         val key = loudnessCacheKey(track)
         val lufs = loudnessPrefs.getFloat("$key:lufs", Float.NaN)
         val peak = loudnessPrefs.getFloat("$key:peak", 0f)
-        if (!normalizationEnabledState || !lufs.isFinite() || peak <= 0f) return 1f
-        val wantedDb = targetLufsState - lufs
-        val peakDb = 20f * kotlin.math.log10(peak.coerceAtLeast(0.000001f))
-        val peakLimitedDb = minOf(wantedDb, 12f, -1f - peakDb).coerceIn(-12f, 12f)
-        return Math.pow(10.0, peakLimitedDb.toDouble() / 20.0).toFloat()
+        var gain = 1f
+        if (normalizationEnabledState && lufs.isFinite() && peak > 0f) {
+            val wantedDb = targetLufsState - lufs
+            val peakDb = 20f * kotlin.math.log10(peak.coerceAtLeast(0.000001f))
+            val peakLimitedDb = minOf(wantedDb, 12f, -1f - peakDb).coerceIn(-12f, 12f)
+            gain *= Math.pow(10.0, peakLimitedDb.toDouble() / 20.0).toFloat()
+        }
+
+        if (replayGainModeState != "off") {
+            val rgKey = replayGainCacheKey(track)
+            if (replayGainPrefs.getBoolean("$rgKey:read", false)) {
+                val dbKey = if (replayGainModeState == "album") "$rgKey:album_db" else "$rgKey:track_db"
+                val replayGainDb = replayGainPrefs.getFloat(dbKey, Float.NaN)
+                if (replayGainDb.isFinite()) {
+                    gain *= Math.pow(10.0, replayGainDb.coerceIn(-12f, 12f).toDouble() / 20.0).toFloat()
+                }
+            }
+        }
+        return gain.coerceIn(0.25118864f, 3.9810717f)
+    }
+
+    private fun applyDeckNormalization(deckIndex: Int, track: Track) {
+        applyDeckNormalization(deckIndex, track)
+    }
+
+    private fun loadReplayGainForDeck(deckIndex: Int, track: Track) {
+        val key = replayGainCacheKey(track)
+        if (replayGainPrefs.getBoolean("$key:read", false)) {
+            applyDeckNormalization(deckIndex, track)
+            return
+        }
+        activityScope.launch {
+            val tags = withContext(Dispatchers.IO) {
+                com.sonicmix.library.ReplayGainReader.read(ctx, track.uri)
+            }
+            if (deckTrackIds[deckIndex] != track.id) return@launch
+            replayGainPrefs.edit()
+                .putBoolean("$key:read", true)
+                .putFloat("$key:track_db", tags?.trackGainDb ?: Float.NaN)
+                .putFloat("$key:album_db", tags?.albumGainDb ?: Float.NaN)
+                .apply()
+            applyDeckNormalization(deckIndex, track)
+            Log.i("SonicMixReplayGain", "read ${track.title}: track=${tags?.trackGainDb} dB album=${tags?.albumGainDb} dB")
+        }
     }
 
     private fun assignDeckTrack(deckIndex: Int, track: Track) {
         deckTrackIds[deckIndex] = track.id
-        NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
+        applyDeckNormalization(deckIndex, track)
+        if (replayGainModeState != "off") loadReplayGainForDeck(deckIndex, track)
     }
 
     /** One background decoder at a time; never shares a live playback decoder. */
@@ -414,7 +461,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                             .apply()
                         for (deckIndex in 0..1) {
                             if (deckTrackIds[deckIndex] == track.id) {
-                                NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
+                                applyDeckNormalization(deckIndex, track)
                             }
                         }
                         Log.i("SonicMixLoudness", "cached ${track.title}: ${result.integratedLufs} LUFS peak=${result.samplePeak}")
@@ -986,7 +1033,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.progressOriginMs == progressOrigin &&
             previous.masterGain == currentMasterGain &&
             previous.targetLufs == currentTargetLufs &&
-            previous.normalizationEnabled == normalizationEnabledState
+            previous.normalizationEnabled == normalizationEnabledState &&
+            previous.replayGainMode == replayGainModeState
         ) return
 
         _playerState.value = PlayerState(
@@ -1012,7 +1060,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             progressOriginMs = progressOrigin,
             masterGain = currentMasterGain,
             targetLufs = currentTargetLufs,
-            normalizationEnabled = normalizationEnabledState
+            normalizationEnabled = normalizationEnabledState,
+            replayGainMode = replayGainModeState
         )
     }
 
@@ -1031,8 +1080,22 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         audioPrefs.edit().putFloat("target_lufs", value).apply()
         deckTrackIds.forEachIndexed { deckIndex, trackId ->
             val track = tracks.firstOrNull { it.id == trackId }
-            if (track != null) NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
+            if (track != null) applyDeckNormalization(deckIndex, track)
         }
+    }
+
+    override fun setReplayGainMode(mode: String) {
+        val value = mode.takeIf { it in setOf("off", "track", "album") } ?: "off"
+        replayGainModeState = value
+        audioPrefs.edit().putString("replaygain_mode", value).apply()
+        deckTrackIds.forEachIndexed { deckIndex, trackId ->
+            val track = tracks.firstOrNull { it.id == trackId }
+            if (track != null) {
+                if (value == "off") applyDeckNormalization(deckIndex, track)
+                else loadReplayGainForDeck(deckIndex, track)
+            }
+        }
+        publishPlayerState()
     }
 
     override fun setNormalizationEnabled(enabled: Boolean) {
@@ -1040,7 +1103,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         audioPrefs.edit().putBoolean("normalization_enabled", enabled).apply()
         deckTrackIds.forEachIndexed { deckIndex, trackId ->
             val track = tracks.firstOrNull { it.id == trackId }
-            if (track != null) NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
+            if (track != null) applyDeckNormalization(deckIndex, track)
         }
     }
 
