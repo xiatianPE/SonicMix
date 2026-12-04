@@ -187,6 +187,11 @@ fun SonicMixPlayerUi(
         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "album-art-corner-radius"
     )
+    val playerCornerRadius by animateDpAsState(
+        targetValue = if (showNowPlaying) 0.dp else 28.dp,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "player-container-corner"
+    )
     val haptic = LocalHapticFeedback.current
     var lastHapticLyricIndex by remember { mutableIntStateOf(-1) }
     val queuePosition = displayOrder.indexOf(currentIndex)
@@ -407,11 +412,6 @@ fun SonicMixPlayerUi(
                 exit = androidx.compose.animation.ExitTransition.None,
             ) {
                 val fullPlayerVisibilityScope = this
-                val playerCornerRadius by animateDpAsState(
-                    targetValue = if (showNowPlaying) 0.dp else 28.dp,
-                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                    label = "player-container-corner"
-                )
                 BoxWithConstraints(
                     Modifier.fillMaxSize()
                         .clip(RoundedCornerShape(playerCornerRadius))
