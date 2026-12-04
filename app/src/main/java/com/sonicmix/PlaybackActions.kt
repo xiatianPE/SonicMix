@@ -16,8 +16,9 @@ interface PlaybackActions {
     fun nextAction()
     fun togglePlayback()
     fun setAutoMix(enabled: Boolean)
-    fun setPreGainDb(db: Float)
+    fun setUserMasterGain(gain: Float)
     fun setTargetLufs(lufs: Float)
+    fun setNormalizationEnabled(enabled: Boolean)
     fun hasTracks(): Boolean
     fun onNotificationPermissionGranted()
     fun setStatusText(text: String)
