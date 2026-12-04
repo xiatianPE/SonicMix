@@ -107,6 +107,8 @@ private:
     std::atomic<bool> paused_{false};
     std::atomic<bool> engineEnabled_{false};
     std::atomic<int64_t> outputFrames_{0};
+    std::atomic<int32_t> cachedSampleRate_{48000};
+    std::atomic<int64_t> cachedLatencyFrames_{0};
     std::atomic<int32_t> outputDeviceId_{-1};
 
     // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
