@@ -202,7 +202,7 @@ void AudioEngine::setGain(int deck, float gain) {
 
 void AudioEngine::setNormalizationGain(int deck, float gain) noexcept {
     if (deck < 0 || deck > 1) return;
-    normalizationTargets_[deck].store(std::clamp(gain, 0.25f, 2.0f), std::memory_order_relaxed);
+    normalizationTargets_[deck].store(std::clamp(gain, 0.25118864f, 3.9810717f), std::memory_order_relaxed);
 }
 
 void AudioEngine::clearDeck(int deck) {
@@ -418,8 +418,11 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         else limiterGain_ = 1.0f - (1.0f - limiterGain_) * limiterReleaseCoeff_;
 
         const uint32_t read = limiterRead_;
-        out[frame * 2] = limiterDelay_[read * 2u] * limiterGain_;
-        out[frame * 2 + 1] = limiterDelay_[read * 2u + 1u] * limiterGain_;
+        const float limitedLeft = limiterDelay_[read * 2u] * limiterGain_;
+        const float limitedRight = limiterDelay_[read * 2u + 1u] * limiterGain_;
+        // Final safety clamp: finite output is guaranteed to stay in [-1, 1].
+        out[frame * 2] = std::isfinite(limitedLeft) ? std::clamp(limitedLeft, -1.0f, 1.0f) : 0.0f;
+        out[frame * 2 + 1] = std::isfinite(limitedRight) ? std::clamp(limitedRight, -1.0f, 1.0f) : 0.0f;
         limiterRead_ = (limiterRead_ + 1u) % (kLookaheadFrames + 1u);
         --limiterCount_;
     }
