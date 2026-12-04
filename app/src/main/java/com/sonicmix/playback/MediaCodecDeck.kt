@@ -42,14 +42,29 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
         data class Seek(val positionMs: Long, val requestId: Long, val result: CompletableDeferred<Boolean>) : DeckCommand
     }
 
-    fun start(uri: Uri) {
+    fun start(
+        uri: Uri,
+        startPositionMs: Long = 0L,
+        onStartPositionFallback: (() -> Unit)? = null
+    ) {
         worker?.cancel()
         worker = scope.launch {
             mutex.withLock {
                 var error: String? = null
                 try {
                     NativeAudio.nativeClearDeck(deck)
-                    decode(uri)
+                    val requestedPositionMs = startPositionMs.coerceAtLeast(0L)
+                    try {
+                        decode(uri, requestedPositionMs)
+                    } catch (t: Throwable) {
+                        if (t is CancellationException || requestedPositionMs <= 0L) throw t
+                        Log.w(TAG, "Deck $deck start at ${requestedPositionMs}ms failed; retrying from beginning", t)
+                        NativeAudio.nativeClearDeck(deck)
+                        withContext(Dispatchers.Main.immediate) {
+                            onStartPositionFallback?.invoke()
+                        }
+                        decode(uri, 0L)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -73,7 +88,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     fun stop() { worker?.cancel(); worker = null }
     fun release() { stop(); scope.cancel() }
 
-    private suspend fun decode(uri: Uri) {
+    private suspend fun decode(uri: Uri, startPositionMs: Long) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -89,6 +104,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             require(track >= 0) { "No supported audio track found" }
             val selectedFormat = requireNotNull(source) { "No supported audio format" }
             extractor.selectTrack(track)
+            if (startPositionMs > 0L) {
+                val targetUs = startPositionMs.coerceAtMost(Long.MAX_VALUE / 1_000L) * 1_000L
+                extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
             codec = DecoderCatalog.createStartedDecoder(app, selectedFormat)
             Log.i(TAG, "Deck $deck selected decoder=${codec.name} mime=${selectedFormat.getString(MediaFormat.KEY_MIME)} mode=${DecoderCatalog.readMode(app)}")
             // MediaCodec does not expose a public state property; track the documented lifecycle transitions here.
@@ -103,7 +122,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             var resampler = SincResampler(rate)
             var inputEos = false
             var outputEos = false
-            var targetUs = 0L // samples before this presentation time are dropped after a seek
+            var targetUs = startPositionMs.coerceAtMost(Long.MAX_VALUE / 1_000L) * 1_000L // discard preroll before the requested start position
             val info = MediaCodec.BufferInfo()
             suspend fun applySeek(command: DeckCommand.Seek) {
                 val startedAt = android.os.SystemClock.elapsedRealtime()
