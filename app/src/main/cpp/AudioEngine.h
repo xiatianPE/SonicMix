@@ -68,7 +68,7 @@ public:
     }
     // User pre-gain is independent from focus ducking and applied before the limiter.
     void setUserPreGain(float gain) noexcept {
-        userPreGain_.store(std::clamp(gain, 1.0f, 1.9952623f), std::memory_order_relaxed);
+        userPreGain_.store(std::clamp(gain, 1.0f, 2.5f), std::memory_order_relaxed);
     }
     void setPaused(bool paused) noexcept {
         paused_.store(paused, std::memory_order_relaxed);
@@ -103,7 +103,7 @@ private:
     float normalizationRampTarget_[2]{1.0f, 1.0f};
     uint32_t normalizationRampRemaining_[2]{0, 0};
     std::atomic<float> masterGain_{1.0f};
-    std::atomic<float> userPreGain_{1.7782794f}; // +5 dB default
+    std::atomic<float> userPreGain_{1.6f}; // User-configurable master gain, default 1.6x
     std::atomic<bool> paused_{false};
     std::atomic<bool> engineEnabled_{false};
     std::atomic<int64_t> outputFrames_{0};
