@@ -138,7 +138,6 @@ fun SonicMixPlayerUi(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var showSearch by rememberSaveable { mutableStateOf(false) }
-    var hazeGeneration by remember { mutableIntStateOf(0) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPlaylists by rememberSaveable { mutableStateOf(false) }
@@ -152,7 +151,7 @@ fun SonicMixPlayerUi(
     var trackChangeDirection by remember { mutableIntStateOf(1) }
     // 关闭搜索后，Haze 的数据源（流光底景 + 列表）与底部玻璃节点会一起整体重建（见下方 key(hazeGeneration)），
     // 并配一个全新的 HazeState，效果等同于“刚启动应用”的干净状态，避免残留的失效图层。
-    val hazeState = remember(hazeGeneration) { HazeState() }
+    val hazeState = remember { HazeState() }
     val libraryListState = rememberLazyListState() // 提到 key 外面，重建列表时滚动位置不丢
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
@@ -249,7 +248,6 @@ fun SonicMixPlayerUi(
     fun closeSearch() {
         showSearch = false
         query = ""
-        hazeGeneration++
     }
 
     BackHandler(enabled = showSearch || showLyrics || showSettings || showPlaylists || showNowPlaying) {
@@ -299,7 +297,7 @@ fun SonicMixPlayerUi(
         )
         Box(Modifier.fillMaxSize()) {
             // 流光底景同时作为 Haze 源：胶囊后面始终有不透明的彩色内容可供高斯模糊与折射。
-            key(hazeGeneration) {
+            key(Unit) {
             Box(
                 Modifier.fillMaxSize()
                     .hazeSource(state = hazeState)
@@ -420,7 +418,7 @@ fun SonicMixPlayerUi(
                                     .sharedBounds(
                                         sharedContentState = rememberSharedContentState(key = "player_container"),
                                         animatedVisibilityScope = visibilityScope,
-                                        boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
+                                        boundsTransform = { _, _ -> spring(dampingRatio = 0.92f, stiffness = 320f) },
                                     )
                                     .liquidGlassFrame(capsuleShape)
                                     .clipToBounds()
@@ -529,7 +527,7 @@ fun SonicMixPlayerUi(
                                     Box(
                                         Modifier.size(40.dp)
                                             .clip(CircleShape)
-                                            .background(SurfaceHigh.copy(alpha = 0.42f))
+                                            .background(Color.Transparent)
                                             .clickable {
                                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 onTogglePlayback()
@@ -590,7 +588,7 @@ LiquidGlassIconButton(
                 val searchButtonWidthPx = with(LocalDensity.current) { 52.dp.roundToPx() }
                 AnimatedVisibility(
                     visible = showSearch,
-                    modifier = Modifier.align(Alignment.CenterEnd),
+                    modifier = Modifier.align(Alignment.CenterEnd).clipToBounds(),
                     enter = androidx.compose.animation.expandHorizontally(
                         expandFrom = Alignment.End,
                         initialWidth = { searchButtonWidthPx },
@@ -602,7 +600,7 @@ LiquidGlassIconButton(
                         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
                     ) + androidx.compose.animation.fadeOut(tween(110)),
                 ) {
-                    Box(Modifier.fillMaxWidth().height(56.dp).liquidGlassFrame(RoundedCornerShape(50))) {
+                    Box(Modifier.fillMaxWidth().height(56.dp).clipToBounds().liquidGlassFrame(RoundedCornerShape(50))) {
                     LiquidGlassBackdrop(hazeState, capsuleHazeStyle)
                     Row(
                         Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
