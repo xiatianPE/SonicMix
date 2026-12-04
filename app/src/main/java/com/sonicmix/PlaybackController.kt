@@ -522,7 +522,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun setSmartDJ(enabled: Boolean) {
         smartDJEnabled = enabled
-        saveSession()
         if (!enabled) {
             queueOrder.clear()
             queueOrder.addAll(tracks.indices)
@@ -537,6 +536,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             refreshQueueSnapshots()
             status = "智能 DJ 已开启 · BPM 最近邻排序"
         }
+        saveSession()
     }
 
     private fun rebuildSmartQueue(startIndex: Int) {
@@ -957,7 +957,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun setTransitionSeconds(seconds: Int) {
         transitionSeconds = seconds.coerceIn(2, 16).let { value -> (value / 2) * 2 }
-        saveSession()
     }
 
     override fun onNotificationPermissionGranted() {
