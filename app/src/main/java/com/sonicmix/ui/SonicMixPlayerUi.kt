@@ -13,9 +13,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.rememberSharedContentState
-import androidx.compose.animation.sharedBounds
-import androidx.compose.animation.sharedElement
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -352,7 +349,7 @@ fun SonicMixPlayerUi(
                                 )
                                 .clip(capsuleShape)
                                 .sharedBounds(
-                                    state = rememberSharedContentState(key = "player_container"),
+                                    sharedContentState = rememberSharedContentState(key = "player_container"),
                                     animatedVisibilityScope = miniPlayerVisibilityScope,
                                     boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                                 )
@@ -391,7 +388,7 @@ fun SonicMixPlayerUi(
                                 Cover(
                                     current, 40.dp,
                                     Modifier.sharedElement(
-                                        state = rememberSharedContentState(key = "album_art_${current.id}"),
+                                        sharedContentState = rememberSharedContentState(key = "album_art_${current.id}"),
                                         animatedVisibilityScope = miniPlayerVisibilityScope,
                                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                                     ),
@@ -460,7 +457,7 @@ fun SonicMixPlayerUi(
                     Modifier.fillMaxSize()
                         .clip(RoundedCornerShape(0.dp))
                         .sharedBounds(
-                            state = rememberSharedContentState(key = "player_container"),
+                            sharedContentState = rememberSharedContentState(key = "player_container"),
                             animatedVisibilityScope = fullPlayerVisibilityScope,
                             boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                         )
@@ -594,7 +591,7 @@ fun SonicMixPlayerUi(
                                     current!!, coverSize,
                                     Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow)
                                         .sharedElement(
-                                            state = rememberSharedContentState(key = "album_art_${current!!.id}"),
+                                            sharedContentState = rememberSharedContentState(key = "album_art_${current!!.id}"),
                                             animatedVisibilityScope = fullPlayerVisibilityScope,
                                             boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                                         ),
