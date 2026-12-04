@@ -371,17 +371,59 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private fun intValue(f: MediaFormat, key: String, fallback: Int) =
         if (f.containsKey(key)) f.getInteger(key) else fallback
 
-    /** Stateful 32-tap windowed-sinc FIR with reusable input/output scratch buffers. */
+    /**
+     * Stateful 32-tap windowed-sinc FIR. Trigonometric coefficients are calculated
+     * once when the decoder is created, not for every output sample. This keeps
+     * resampling predictable on slower devices and while both decks are active.
+     */
     private class SincResampler(sourceRate: Int) {
         private val ratio = sourceRate.toDouble() / 48000.0
         private val cutoff = min(1.0, 48000.0 / sourceRate) * 0.94
         private val half = 16
+        private val tapCount = half * 2
+        private val coefficients = buildCoefficientTable()
         private var carry = FloatArray(half * 2)
         private var carryFrames = half
         private var phase = half.toDouble()
         private var dataScratch = FloatArray(0)
         private var outputScratch = FloatArray(0)
         private val chunk = PcmChunk()
+
+        /**
+         * A 2048-phase table with one extra endpoint allows linear interpolation
+         * between adjacent fractional phases without calling sin()/cos() in process().
+         */
+        private fun buildCoefficientTable(): FloatArray {
+            val phaseCount = PHASE_COUNT
+            val table = FloatArray((phaseCount + 1) * tapCount)
+            for (phaseIndex in 0..phaseCount) {
+                val fraction = phaseIndex.toDouble() / phaseCount
+                val row = phaseIndex * tapCount
+                var norm = 0.0
+                for (tapIndex in 0 until tapCount) {
+                    val offset = tapIndex - half + 1
+                    val d = offset - fraction
+                    val x = d / half
+                    val weight = if (abs(x) >= 1.0) {
+                        0.0
+                    } else {
+                        val window = 0.5 + 0.5 * cos(PI * x)
+                        val z = d * cutoff
+                        val sinc = if (abs(z) < 1e-9) 1.0 else sin(PI * z) / (PI * z)
+                        cutoff * sinc * window
+                    }
+                    table[row + tapIndex] = weight.toFloat()
+                    norm += weight
+                }
+                if (abs(norm) > 1e-12) {
+                    val inverseNorm = (1.0 / norm).toFloat()
+                    for (tapIndex in 0 until tapCount) {
+                        table[row + tapIndex] *= inverseNorm
+                    }
+                }
+            }
+            return table
+        }
 
         fun process(input: FloatArray, inputSampleCount: Int, eos: Boolean, inputOffset: Int = 0): PcmChunk {
             require(inputSampleCount in 0..input.size && inputOffset in 0..inputSampleCount && inputOffset % 2 == 0)
@@ -403,23 +445,25 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             var outputFrames = 0
             while (if (eos) phase < total else phase + half < total) {
                 val center = floor(phase).toInt()
-                var l = 0.0; var r = 0.0; var norm = 0.0
-                for (tap in center - half + 1..center + half) {
-                    val d = tap - phase
-                    val x = d / half
-                    if (abs(x) >= 1.0) continue
-                    val window = 0.5 + 0.5 * cos(PI * x)
-                    val z = d * cutoff
-                    val sinc = if (abs(z) < 1e-9) 1.0 else sin(PI * z) / (PI * z)
-                    val w = cutoff * sinc * window
-                    if (tap in 0 until total) {
-                        l += dataScratch[tap * 2] * w
-                        r += dataScratch[tap * 2 + 1] * w
-                    }
-                    norm += w
+                val phasePosition = (phase - center) * PHASE_COUNT
+                val phaseIndex = phasePosition.toInt().coerceIn(0, PHASE_COUNT - 1)
+                val interpolation = phasePosition - phaseIndex
+                val row0 = phaseIndex * tapCount
+                val row1 = row0 + tapCount
+                var l = 0.0
+                var r = 0.0
+                for (tapIndex in 0 until tapCount) {
+                    val tap = center - half + 1 + tapIndex
+                    if (tap !in 0 until total) continue
+                    val coefficient = (
+                        coefficients[row0 + tapIndex] * (1.0 - interpolation) +
+                            coefficients[row1 + tapIndex] * interpolation
+                        )
+                    l += dataScratch[tap * 2] * coefficient
+                    r += dataScratch[tap * 2 + 1] * coefficient
                 }
-                outputScratch[outputFrames * 2] = if (norm != 0.0) (l / norm).toFloat() else 0f
-                outputScratch[outputFrames * 2 + 1] = if (norm != 0.0) (r / norm).toFloat() else 0f
+                outputScratch[outputFrames * 2] = l.toFloat()
+                outputScratch[outputFrames * 2 + 1] = r.toFloat()
                 outputFrames++
                 phase += ratio
             }
@@ -434,6 +478,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             chunk.samples = outputScratch
             chunk.sampleCount = outputFrames * 2
             return chunk
+        }
+
+        companion object {
+            private const val PHASE_COUNT = 2048
         }
     }
 
