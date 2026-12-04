@@ -225,7 +225,17 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
 
     init {
-        userMasterGainState = audioPrefs.getFloat("master_gain", 1.0f).coerceIn(1.0f, 2.0f)
+        val savedMasterGain = audioPrefs.getFloat("master_gain", 1.0f)
+        userMasterGainState = if (savedMasterGain.isFinite() && savedMasterGain <= 2.0f) {
+            savedMasterGain.coerceIn(1.0f, 2.0f)
+        } else {
+            1.0f
+        }
+        // Discard the previous temporary diagnostic value (4x) instead of
+        // silently carrying it forward as the new 2x maximum.
+        if (!savedMasterGain.isFinite() || savedMasterGain > 2.0f) {
+            audioPrefs.edit().putFloat("master_gain", 1.0f).apply()
+        }
         targetLufsState = audioPrefs.getFloat("target_lufs", -14f).coerceIn(-18f, -10f)
         normalizationEnabledState = audioPrefs.getBoolean("normalization_enabled", true)
         NativeAudio.nativeSetUserPreGain(userMasterGain)
