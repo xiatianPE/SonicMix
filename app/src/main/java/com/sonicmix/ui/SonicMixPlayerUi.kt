@@ -175,6 +175,9 @@ fun SonicMixPlayerUi(
     }
     var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
     var showTranslation by remember { mutableStateOf(preferences.getBoolean("lyrics_translation", true)) }
+    var miniSubtitleMode by remember {
+        mutableStateOf(preferences.getString("mini_subtitle_mode", "artist") ?: "artist")
+    }
     var flowMotion by remember { mutableStateOf(preferences.getBoolean("flow_motion", true)) }
     var themeMode by remember { mutableStateOf(ThemeMode.fromName(preferences.getString("theme_mode", null))) }
     val audioPreferences = remember(context) {
@@ -218,6 +221,17 @@ fun SonicMixPlayerUi(
                 lyricsResult.lines.activeIndexAt(positionProvider() + LYRIC_LOOKAHEAD_MS).coerceAtLeast(0)
             } else -1
         }
+    }
+    val currentLyricLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
+    val miniSubtitleText = when (miniSubtitleMode) {
+        "lyrics" -> currentLyricLine?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词"
+        "translation" -> currentLyricLine?.translatedText?.takeIf { it.isNotBlank() }
+            ?: if (lyricsLoading) "正在获取歌词…" else "暂无歌词翻译"
+        "bilingual" -> listOfNotNull(
+            currentLyricLine?.originalText?.takeIf { it.isNotBlank() },
+            currentLyricLine?.translatedText?.takeIf { it.isNotBlank() && showTranslation },
+        ).joinToString("\n").ifBlank { if (lyricsLoading) "正在获取歌词…" else "暂无双语歌词" }
+        else -> current?.artist.orEmpty()
     }
     BackHandler(enabled = showLyrics || showSettings || showPlaylists || showNowPlaying) {
         when {
@@ -466,8 +480,9 @@ fun SonicMixPlayerUi(
                                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                                                 Text(displayTrack.title, color = TextMain, maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                                Text(displayTrack.artist, color = Muted, maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis, fontSize = 10.sp)
+                                                val subtitle = if (displayTrack.id == current?.id) miniSubtitleText else displayTrack.artist
+                                                Text(subtitle, color = Muted, maxLines = if (miniSubtitleMode == "bilingual" && displayTrack.id == current?.id) 2 else 1,
+                                                    overflow = TextOverflow.Ellipsis, fontSize = 10.sp, lineHeight = 11.sp)
                                             }
                                         }
                                     }
@@ -1129,6 +1144,40 @@ fun SonicMixPlayerUi(
                             ThemeModeSelector(themeMode) {
                                 themeMode = it
                                 preferences.edit().putString("theme_mode", it.name).apply()
+                            }
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        Text("迷你播放器", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        Spacer(Modifier.height(10.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Text("副标题显示", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                            Text("选择底部迷你播放器歌曲名称下方显示的内容", color = Muted, fontSize = 11.sp)
+                            Spacer(Modifier.height(8.dp))
+                            listOf(
+                                "artist" to "显示歌手",
+                                "lyrics" to "显示歌词",
+                                "translation" to "显示翻译",
+                                "bilingual" to "显示双语",
+                            ).forEach { (mode, label) ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            miniSubtitleMode = mode
+                                            preferences.edit().putString("mini_subtitle_mode", mode).apply()
+                                        }
+                                        .padding(vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(
+                                        selected = miniSubtitleMode == mode,
+                                        onClick = {
+                                            miniSubtitleMode = mode
+                                            preferences.edit().putString("mini_subtitle_mode", mode).apply()
+                                        },
+                                    )
+                                    Text(label, color = TextMain, fontSize = 13.sp)
+                                }
                             }
                         }
                         Spacer(Modifier.height(24.dp))
