@@ -1,5 +1,4 @@
 package com.sonicmix.library
-
 import android.content.Context
 import android.net.Uri
 import java.io.ByteArrayOutputStream
@@ -9,185 +8,31 @@ import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import kotlin.math.min
 
-data class ReplayGainTags(
-    val trackGainDb: Float?,
-    val albumGainDb: Float?,
-)
+data class ReplayGainTags(val trackGainDb:Float?=null,val albumGainDb:Float?=null,val trackPeak:Float?=null,val albumPeak:Float?=null)
 
-/**
- * Reads embedded ReplayGain tags without decoding audio.
- *
- * Supported containers in this first version:
- * - MP3: ID3v2 TXXX frames
- * - FLAC: Vorbis Comment metadata block
- */
 object ReplayGainReader {
-    private const val MAX_TAG_BYTES = 4 * 1024 * 1024
-
-    fun read(context: Context, uri: Uri): ReplayGainTags? {
-        val bytes = try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val output = ByteArrayOutputStream()
-                val buffer = ByteArray(16 * 1024)
-                var total = 0
-                while (total < MAX_TAG_BYTES) {
-                    val count = input.read(buffer, 0, min(buffer.size, MAX_TAG_BYTES - total))
-                    if (count <= 0) break
-                    output.write(buffer, 0, count)
-                    total += count
-                }
-                output.toByteArray()
-            }
-        } catch (_: Throwable) {
-            null
-        } ?: return null
-
-        val values = when {
-            bytes.size >= 4 && bytes[0] == 'f'.code.toByte() &&
-                bytes[1] == 'L'.code.toByte() && bytes[2] == 'a'.code.toByte() &&
-                bytes[3] == 'C'.code.toByte() -> readFlacComments(bytes)
-            bytes.size >= 3 && bytes[0] == 'I'.code.toByte() &&
-                bytes[1] == 'D'.code.toByte() && bytes[2] == '3'.code.toByte() ->
-                readId3Comments(bytes)
-            else -> emptyMap()
-        }
-
-        return ReplayGainTags(
-            trackGainDb = values["REPLAYGAIN_TRACK_GAIN"]?.toGainDb(),
-            albumGainDb = values["REPLAYGAIN_ALBUM_GAIN"]?.toGainDb(),
-        )
+    private const val MAX_BYTES=32*1024*1024
+    private val keys=setOf("REPLAYGAIN_TRACK_GAIN","REPLAYGAIN_ALBUM_GAIN","REPLAYGAIN_TRACK_PEAK","REPLAYGAIN_ALBUM_PEAK","R128_TRACK_GAIN")
+    fun read(context:Context,uri:Uri):ReplayGainTags? {
+        val bytes=try { context.contentResolver.openInputStream(uri)?.use { input ->
+            val out=ByteArrayOutputStream(); val buf=ByteArray(32768); var total=0
+            while(total<MAX_BYTES){val n=input.read(buf,0,min(buf.size,MAX_BYTES-total));if(n<=0)break;out.write(buf,0,n);total+=n};out.toByteArray()
+        }}catch(_:Throwable){null}?:return null
+        val v=when { starts(bytes,"fLaC")->flac(bytes);starts(bytes,"ID3")->id3(bytes);starts(bytes,"OggS")->ogg(bytes);else->mp4(bytes) }
+        val r128=v["R128_TRACK_GAIN"]?.toFloatOrNull()?.div(256f)?.plus(5f)
+        return ReplayGainTags(v["REPLAYGAIN_TRACK_GAIN"]?.num()?:r128,v["REPLAYGAIN_ALBUM_GAIN"]?.num(),v["REPLAYGAIN_TRACK_PEAK"]?.num(),v["REPLAYGAIN_ALBUM_PEAK"]?.num())
     }
-
-    private fun readFlacComments(data: ByteArray): Map<String, String> {
-        val result = HashMap<String, String>()
-        var offset = 4
-        while (offset + 4 <= data.size) {
-            val header = data[offset].toInt() and 0xff
-            val type = header and 0x7f
-            val last = (header and 0x80) != 0
-            val length = ((data[offset + 1].toInt() and 0xff) shl 16) or
-                ((data[offset + 2].toInt() and 0xff) shl 8) or
-                (data[offset + 3].toInt() and 0xff)
-            offset += 4
-            if (length < 0 || offset + length > data.size) break
-            if (type == 4) {
-                parseVorbisComment(data, offset, length, result)
-                break
-            }
-            offset += length
-            if (last) break
-        }
-        return result
-    }
-
-    private fun parseVorbisComment(
-        data: ByteArray,
-        start: Int,
-        length: Int,
-        output: MutableMap<String, String>,
-    ) {
-        val end = start + length
-        var offset = start
-        if (offset + 4 > end) return
-        val vendorLength = littleEndianInt(data, offset)
-        offset += 4
-        if (vendorLength < 0 || offset + vendorLength + 4 > end) return
-        offset += vendorLength
-        val count = littleEndianInt(data, offset)
-        offset += 4
-        if (count < 0 || count > 100_000) return
-        repeat(count) {
-            if (offset + 4 > end) return
-            val itemLength = littleEndianInt(data, offset)
-            offset += 4
-            if (itemLength <= 0 || offset + itemLength > end) return
-            val item = String(data, offset, itemLength, StandardCharsets.UTF_8)
-            offset += itemLength
-            val split = item.indexOf('=')
-            if (split > 0) {
-                val key = item.substring(0, split).trim().uppercase()
-                if (key == "REPLAYGAIN_TRACK_GAIN" || key == "REPLAYGAIN_ALBUM_GAIN") {
-                    output[key] = item.substring(split + 1).trim()
-                }
-            }
-        }
-    }
-
-    private fun readId3Comments(data: ByteArray): Map<String, String> {
-        val result = HashMap<String, String>()
-        if (data.size < 10) return result
-        val majorVersion = data[3].toInt() and 0xff
-        if (majorVersion !in 3..4) return result
-        val tagSize = synchsafeInt(data, 6)
-        val tagEnd = min(data.size, 10 + tagSize)
-        var offset = 10
-        while (offset + 10 <= tagEnd) {
-            val frameId = String(data, offset, 4, StandardCharsets.ISO_8859_1)
-            if (frameId.all { it == '\u0000' }) break
-            val frameSize = if (majorVersion == 4) synchsafeInt(data, offset + 4)
-                else bigEndianInt(data, offset + 4)
-            offset += 10
-            if (frameSize <= 0 || offset + frameSize > tagEnd) break
-            if (frameId == "TXXX") parseTxxx(data, offset, frameSize, result)
-            offset += frameSize
-        }
-        return result
-    }
-
-    private fun parseTxxx(
-        data: ByteArray,
-        offset: Int,
-        length: Int,
-        output: MutableMap<String, String>,
-    ) {
-        if (length < 3) return
-        val encoding = data[offset].toInt() and 0xff
-        val charset = when (encoding) {
-            1 -> Charsets.UTF_16
-            2 -> Charset.forName("UTF-16BE")
-            3 -> StandardCharsets.UTF_8
-            else -> StandardCharsets.ISO_8859_1
-        }
-        val terminatorWidth = if (encoding == 1 || encoding == 2) 2 else 1
-        var split = offset + 1
-        val end = offset + length
-        while (split < end) {
-            if (data[split] == 0.toByte() &&
-                (terminatorWidth == 1 || (split + 1 < end && data[split + 1] == 0.toByte()))) break
-            split += terminatorWidth
-        }
-        if (split >= end) return
-        val description = String(data, offset + 1, split - (offset + 1), charset)
-            .trim('\u0000', ' ', '\uFEFF').uppercase()
-        val valueStart = split + terminatorWidth
-        if (valueStart >= end) return
-        val value = String(data, valueStart, end - valueStart, charset)
-            .trim('\u0000', ' ', '\uFEFF')
-        if (description == "REPLAYGAIN_TRACK_GAIN" || description == "REPLAYGAIN_ALBUM_GAIN") {
-            output[description] = value
-        }
-    }
-
-    private fun String.toGainDb(): Float? {
-        val match = Regex("[-+]?\\d+(?:\\.\\d+)?").find(this) ?: return null
-        return match.value.toFloatOrNull()?.takeIf { it.isFinite() }
-    }
-
-    private fun synchsafeInt(data: ByteArray, offset: Int): Int {
-        if (offset + 4 > data.size) return -1
-        return ((data[offset].toInt() and 0x7f) shl 21) or
-            ((data[offset + 1].toInt() and 0x7f) shl 14) or
-            ((data[offset + 2].toInt() and 0x7f) shl 7) or
-            (data[offset + 3].toInt() and 0x7f)
-    }
-
-    private fun bigEndianInt(data: ByteArray, offset: Int): Int {
-        if (offset + 4 > data.size) return -1
-        return ByteBuffer.wrap(data, offset, 4).order(ByteOrder.BIG_ENDIAN).int
-    }
-
-    private fun littleEndianInt(data: ByteArray, offset: Int): Int {
-        if (offset + 4 > data.size) return -1
-        return ByteBuffer.wrap(data, offset, 4).order(ByteOrder.LITTLE_ENDIAN).int
-    }
+    private fun flac(d:ByteArray):Map<String,String>{val r=hashMapOf<String,String>();var p=4;while(p+4<=d.size){val h=d[p].toInt()and 255;val n=u24(d,p+1);p+=4;if(n<0||p+n>d.size)break;if(h and 127==4){comments(d,p,n,r);break};p+=n;if(h and 128!=0)break};return r}
+    private fun ogg(d:ByteArray):Map<String,String>{val packet=ByteArrayOutputStream();var p=0;while(p+27<=d.size&&starts(d,p,"OggS")){val count=d[p+26].toInt()and 255;if(p+27+count>d.size)break;val lace=p+27;var body=lace+count;for(i in 0 until count){val n=d[lace+i].toInt()and 255;if(body+n>d.size)return emptyMap();packet.write(d,body,n);body+=n;if(n<255){val b=packet.toByteArray();val r=hashMapOf<String,String>();when{starts(b,"OpusTags")->comments(b,8,b.size-8,r);b.size>7&&b[0]==3.toByte()&&String(b,1,6)=="vorbis"->comments(b,7,b.size-7,r)};if(r.isNotEmpty())return r;packet.reset()}};p=body};return emptyMap()}
+    private fun comments(d:ByteArray,start:Int,length:Int,out:MutableMap<String,String>){val end=min(d.size,start+length);var p=start;if(p+4>end)return;val vendor=le(d,p);p+=4;if(vendor<0||p+vendor+4>end)return;p+=vendor;val count=le(d,p);p+=4;if(count<0||count>100000)return;repeat(count){if(p+4>end)return;val n=le(d,p);p+=4;if(n<=0||p+n>end)return;val item=String(d,p,n,StandardCharsets.UTF_8);p+=n;val i=item.indexOf('=');if(i>0){val k=item.substring(0,i).uppercase();if(k in keys)out[k]=item.substring(i+1).trim()}}}
+    private fun id3(d:ByteArray):Map<String,String>{val r=hashMapOf<String,String>();if(d.size<10)return r;val v=d[3].toInt()and 255;if(v !in 3..4)return r;val end=min(d.size,10+syn(d,6));var p=10;while(p+10<=end){val id=String(d,p,4);if(id.all{it=='\u0000'})break;val n=if(v==4)syn(d,p+4) else be(d,p+4);p+=10;if(n<=0||p+n>end)break;if(id=="TXXX")txxx(d,p,n,r);p+=n};return r}
+    private fun txxx(d:ByteArray,p0:Int,n:Int,r:MutableMap<String,String>){if(n<3)return;val enc=d[p0].toInt()and 255;val cs:Charset=when(enc){1->Charsets.UTF_16;2->Charset.forName("UTF-16BE");3->StandardCharsets.UTF_8;else->StandardCharsets.ISO_8859_1};val w=if(enc==1||enc==2)2 else 1;var p=p0+1;val end=p0+n;while(p<end){if(d[p]==0.toByte()&&(w==1||(p+1<end&&d[p+1]==0.toByte())))break;p+=w};if(p>=end)return;val k=String(d,p0+1,p-p0-1,cs).trim('\u0000',' ','\uFEFF').uppercase();val vs=p+w;if(k in keys&&vs<end)r[k]=String(d,vs,end-vs,cs).trim('\u0000',' ','\uFEFF')}
+    private fun mp4(d:ByteArray):Map<String,String>{val r=hashMapOf<String,String>();val s=String(d,StandardCharsets.ISO_8859_1);for(k in keys.filter{it.startsWith("REPLAYGAIN_")}){var from=0;while(true){val i=s.indexOf(k,from);if(i<0)break;val a=s.indexOf("data",i+k.length);if(a>=4&&a-i<512&&a+16<=d.size){val size=be(d,a-4);if(size>=16&&a-4+size<=d.size){r[k]=String(d,a+12,a-4+size-(a+12),StandardCharsets.UTF_8).trim('\u0000',' ');break}};from=i+k.length}};return r}
+    private fun String.num():Float?=Regex("[-+]?\\d+(?:\\.\\d+)?(?:[eE][-+]?\\d+)?").find(this)?.value?.toFloatOrNull()?.takeIf{it.isFinite()}
+    private fun starts(d:ByteArray,s:String)=starts(d,0,s)
+    private fun starts(d:ByteArray,p:Int,s:String)=p>=0&&p+s.length<=d.size&&s.indices.all{d[p+it]==s[it].code.toByte()}
+    private fun u24(d:ByteArray,p:Int)=((d[p].toInt()and 255)shl 16)or((d[p+1].toInt()and 255)shl 8)or(d[p+2].toInt()and 255)
+    private fun le(d:ByteArray,p:Int)=ByteBuffer.wrap(d,p,4).order(ByteOrder.LITTLE_ENDIAN).int
+    private fun be(d:ByteArray,p:Int)=ByteBuffer.wrap(d,p,4).order(ByteOrder.BIG_ENDIAN).int
+    private fun syn(d:ByteArray,p:Int)=((d[p].toInt()and 127)shl 21)or((d[p+1].toInt()and 127)shl 14)or((d[p+2].toInt()and 127)shl 7)or(d[p+3].toInt()and 127)
 }
