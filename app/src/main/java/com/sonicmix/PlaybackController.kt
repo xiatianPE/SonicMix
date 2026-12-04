@@ -246,6 +246,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 NativeAudio.nativeSetPaused(true)
                 status = message
                 syncMedia(forceState = true)
+                publishPlayerState()
             },
             resumePlayback = {
                 isPlaying = true
@@ -257,6 +258,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 NativeAudio.nativeSetPaused(false)
                 status = "已恢复播放"
                 syncMedia(forceState = true)
+                publishPlayerState()
             },
             setMasterGain = { gain -> NativeAudio.nativeSetMasterGain(gain) },
             setStatus = { status = it }
