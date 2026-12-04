@@ -3,7 +3,13 @@ package com.sonicmix.ui
 import android.graphics.RenderEffect as PlatformRenderEffect
 import android.graphics.Shader
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -31,6 +37,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
@@ -53,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
@@ -61,9 +69,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.TransformOrigin
@@ -71,16 +82,31 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.unit.sp
 import com.sonicmix.library.LyricsResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 private val LyricTextColor: Color @Composable get() = TextMain
 
 /** 当前行在可视区域内的“焦点”位置（0 = 顶，1 = 底）。 */
 private const val FOCUS_ANCHOR = 0.36f
+
+/** 与主界面底部胶囊一致的纯净 Haze 样式（只做高斯模糊，不叠色）。 */
+private val LyricsCapsuleHazeStyle = HazeStyle(
+    backgroundColor = Color.Transparent,
+    tints = emptyList(),
+    blurRadius = 14.dp,
+    noiseFactor = 0f,
+    fallbackTint = HazeTint(Color.Transparent),
+)
 
 /**
  * 歌词页。
@@ -113,47 +139,48 @@ internal fun LyricsScreen(
     onTogglePlayback: () -> Unit,
 ) {
     val listState = rememberLazyListState()
+    // 歌词页自己的 Haze：流光背景 + 歌词列表都是模糊源，操作台就能折射它们
+    val hazeState = remember { HazeState() }
     val lines = result.lines
     val synced = result.synced
+    // userBrowsing：用户正在“浏览”歌词（暂停自动跟随，显示“回到当前”）
     var userBrowsing by remember(result) { mutableStateOf(false) }
     val focus = remember(result) { Animatable(0f) }
-    // 仅由用户手势触发；程序自动跟随歌词时不关闭模糊。
-    var userScrollInProgress by remember(listState) { mutableStateOf(false) }
+    // userScrolling：仅由用户手指拖动 / 其惯性滚动触发；程序自动跟随歌词时始终为 false，
+    // 所以自动滚动期间模糊、缩放、透明度层次都保持不变。
+    var userScrolling by remember(result) { mutableStateOf(false) }
+    var dragToken by remember(result) { mutableIntStateOf(0) }
+    // 0 = 正常（有模糊/层次），1 = 浏览中（全部清晰）。动画过渡，避免突变闪烁。
+    val browse = animateFloatAsState(
+        targetValue = if (userScrolling) 1f else 0f,
+        animationSpec = tween(if (userScrolling) 220 else 480, easing = FastOutSlowInEasing),
+        label = "lyricBrowse"
+    )
+    val blurLevels = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) listOf(2f, 4f, 7f).map {
+            PlatformRenderEffect.createBlurEffect(it, it, Shader.TileMode.CLAMP).asComposeRenderEffect()
+        } else null
+    }
 
-    LaunchedEffect(userScrollInProgress, listState.isScrollInProgress) {
-        if (userScrollInProgress && !listState.isScrollInProgress) {
-            // 手指松开后等待惯性滚动完全结束，再延迟恢复模糊。
-            delay(1_200L)
-            userScrollInProgress = false
-        }
-    }
-    val lightLyricBlur = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PlatformRenderEffect.createBlurEffect(2.5f, 2.5f, Shader.TileMode.CLAMP).asComposeRenderEffect() else null
-    }
-    val mediumLyricBlur = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PlatformRenderEffect.createBlurEffect(5f, 5f, Shader.TileMode.CLAMP).asComposeRenderEffect() else null
-    }
-
-    // 用户手指拖动歌词 → 暂停自动跟随；停手 3.5 秒后自动回到当前行
+    // 只监听“手指拖动”开始；程序化 animateScrollBy 不会产生 DragInteraction。
     LaunchedEffect(listState, result) {
         listState.interactionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is DragInteraction.Start -> {
-                    userBrowsing = true
-                    userScrollInProgress = true
-                }
-                // Stop/Cancel 不立即恢复：等待 listState 的惯性滚动结束。
-                else -> Unit
+            if (interaction is DragInteraction.Start) {
+                userBrowsing = true
+                userScrolling = true
+                dragToken++
             }
         }
     }
-    LaunchedEffect(listState, result) {
-        snapshotFlow { listState.isScrollInProgress }.collectLatest { scrolling ->
-            if (!scrolling && userBrowsing) {
-                delay(3_500)
-                userBrowsing = false
-            }
-        }
+    // 每次拖动重启：等滚动（含惯性）完全停下 → 0.9s 后恢复模糊 → 再 2.6s 恢复自动跟随
+    LaunchedEffect(dragToken) {
+        if (dragToken == 0) return@LaunchedEffect
+        withTimeoutOrNull(400) { snapshotFlow { listState.isScrollInProgress }.first { it } }
+        snapshotFlow { listState.isScrollInProgress }.first { !it }
+        delay(900)
+        userScrolling = false
+        delay(2_600)
+        userBrowsing = false
     }
     // 焦点动画：整个列表共用一个连续的“当前行下标”
     LaunchedEffect(result) {
@@ -171,6 +198,7 @@ internal fun LyricsScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().hazeSource(state = hazeState)) {
         LyricsFlowBackground(primary, secondary, tertiary, flowMotion)
         Box(
             Modifier.fillMaxSize().background(
@@ -183,11 +211,15 @@ internal fun LyricsScreen(
                 )
             )
         )
+        }
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)
         ) {
             Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
-                GlassIconButton(Icons.Rounded.ArrowBack, "返回播放页", onBack, size = 40.dp)
+                LiquidGlassIconButton(
+                    hazeState, LyricsCapsuleHazeStyle, Icons.Rounded.ArrowBack, "返回播放页", onBack,
+                    size = 40.dp, iconSize = 19.dp
+                )
                 Column(
                     Modifier.weight(1f).padding(horizontal = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -198,16 +230,20 @@ internal fun LyricsScreen(
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (result.hasTranslation) {
-                    GlassIconButton(
-                        Icons.Rounded.Translate,
+                    LiquidGlassIconButton(
+                        hazeState, LyricsCapsuleHazeStyle, Icons.Rounded.Translate,
                         if (showTranslation) "隐藏译文" else "显示译文",
                         onToggleTranslation,
                         size = 40.dp,
+                        iconSize = 19.dp,
                         tint = LyricTextColor.copy(alpha = if (showTranslation) 1f else .45f),
                     )
                     Spacer(Modifier.width(8.dp))
                 }
-                GlassIconButton(Icons.Rounded.Refresh, "刷新歌词", onReload, size = 40.dp, enabled = !loading)
+                LiquidGlassIconButton(
+                    hazeState, LyricsCapsuleHazeStyle, Icons.Rounded.Refresh, "刷新歌词", onReload,
+                    size = 40.dp, iconSize = 19.dp, enabled = !loading
+                )
             }
 
             Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -221,23 +257,32 @@ internal fun LyricsScreen(
                     fontSize = 10.sp,
                     modifier = Modifier.weight(1f)
                 )
-                if (userBrowsing && synced) {
-                    TextButton(
-                        onClick = { userBrowsing = false },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                AnimatedVisibility(
+                    visible = userBrowsing && synced,
+                    enter = fadeIn(tween(200)) + scaleIn(initialScale = .85f, animationSpec = tween(200)),
+                    exit = fadeOut(tween(160)) + scaleOut(targetScale = .85f, animationSpec = tween(160))
+                ) {
+                    Row(
+                        Modifier.clip(CircleShape)
+                            .background(Color.White.copy(alpha = .14f))
+                            .clickable { userBrowsing = false; userScrolling = false }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.MyLocation, null, tint = TextMain.copy(alpha = .8f), modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("回到当前", color = TextMain.copy(alpha = .82f), fontSize = 10.sp)
+                        Icon(Icons.Rounded.MyLocation, null, tint = TextMain.copy(alpha = .9f), modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("回到当前", color = TextMain.copy(alpha = .9f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
 
+            // 歌词列表铺满，操作台悬浮在底部：歌词滚到操作台下面时会被液态玻璃折射/模糊
+            Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = DeckA)
                 }
-                lines.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                lines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Rounded.MusicOff, null, tint = Muted, modifier = Modifier.size(42.dp))
                         Spacer(Modifier.height(12.dp))
@@ -248,9 +293,22 @@ internal fun LyricsScreen(
                 }
                 else -> LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize()
+                        .hazeSource(state = hazeState)
+                        // 顶部渐隐，歌词滑入更柔和（底部由操作台承接）
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent, .07f to Color.Black,
+                                    1f to Color.Black
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        },
                     contentPadding = PaddingValues(top = 96.dp, bottom = 240.dp, start = 2.dp, end = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
                         Column(
@@ -261,19 +319,27 @@ internal fun LyricsScreen(
                                     userBrowsing = false
                                 }
                                 .graphicsLayer {
+                                    val b = browse.value
                                     if (synced) {
                                         val distance = abs(index - focus.value)
                                         val near = (1f - distance).coerceIn(0f, 1f)
-                                        val far = (distance / 4f).coerceIn(0f, 1f)
-                                        alpha = if (listState.isScrollInProgress) 1f else .62f - .30f * far + .38f * near
-                                        val scale = if (listState.isScrollInProgress) 1f else .90f + .10f * near
+                                        val far = (distance / 5f).coerceIn(0f, 1f)
+                                        val restAlpha = .52f - .24f * far + .48f * near
+                                        val restScale = .93f + .07f * near
+                                        // 浏览时平滑过渡到“全部清晰”，自动滚动时 b 恒为 0，层次保持
+                                        alpha = restAlpha + (.9f + .1f * near - restAlpha) * b
+                                        val scale = restScale + (1f - restScale) * b
                                         scaleX = scale
                                         scaleY = scale
-                                        renderEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !userScrollInProgress && distance > 0.5f) {
-                                            if (distance < 1.5f) lightLyricBlur else mediumLyricBlur
+                                        renderEffect = if (blurLevels != null && b < .5f && distance > 0.5f) {
+                                            blurLevels[when {
+                                                distance < 1.5f -> 0
+                                                distance < 3.5f -> 1
+                                                else -> 2
+                                            }]
                                         } else null
                                     } else {
-                                        alpha = if (listState.isScrollInProgress) 1f else .92f
+                                        alpha = .92f
                                         renderEffect = null
                                     }
                                     transformOrigin = TransformOrigin(0f, .5f)
@@ -283,8 +349,9 @@ internal fun LyricsScreen(
                             Text(
                                 text = line.originalText,
                                 color = TextMain,
-                                fontSize = 25.sp,
-                                lineHeight = 33.sp,
+                                fontSize = 26.sp,
+                                lineHeight = 34.sp,
+                                letterSpacing = (-0.2).sp,
                                 fontWeight = FontWeight.Bold
                             )
                             if (showTranslation && line.translatedText.isNotBlank()) {
@@ -303,12 +370,15 @@ internal fun LyricsScreen(
             }
 
             LyricsTransportControls(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                hazeState = hazeState,
                 positionMs = positionMs,
                 durationMs = durationMs,
                 isPlaying = isPlaying,
                 onSeek = onSeek,
                 onTogglePlayback = onTogglePlayback
             )
+            }
         }
     }
 }
@@ -333,6 +403,8 @@ private suspend fun LazyListState.centerOn(index: Int) {
 
 @Composable
 private fun LyricsTransportControls(
+    modifier: Modifier,
+    hazeState: HazeState,
     positionMs: () -> Long,
     durationMs: Long,
     isPlaying: Boolean,
@@ -344,9 +416,10 @@ private fun LyricsTransportControls(
     val position = positionMs()
     val progress = if (durationMs > 0L) (position.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     Box(
-        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)
-            .glass(RoundedCornerShape(26.dp), elevation = 16.dp)
+        modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)
+            .liquidGlassFrame(RoundedCornerShape(30.dp))
     ) {
+        LiquidGlassBackdrop(hazeState, LyricsCapsuleHazeStyle, cornerRadius = 30.dp)
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Slider(
                 value = if (seeking) seekProgress else progress,

@@ -1,5 +1,29 @@
 package com.sonicmix.ui
 
+import android.graphics.RuntimeShader
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.matchParentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.hazeEffect
+
 /**
  * Screen-space liquid-glass capsule (AGSL, API 33+) —— 水滴质感版。
  *
@@ -93,3 +117,80 @@ internal const val LiquidGlassAgsl = """
         return color;
     }
 """
+
+
+/**
+ * 液态玻璃的“外框”：投影 + 裁切 + 斜向高光描边（描边画在内容之上）。
+ * 与 [LiquidGlassBackdrop] 配合使用：外框负责形状，Backdrop 作为第一个子元素负责背景。
+ */
+internal fun Modifier.liquidGlassFrame(shape: Shape, elevation: Dp = 12.dp): Modifier = this
+    .shadow(elevation, shape, clip = false)
+    .clip(shape)
+    .border(
+        1.2.dp,
+        Brush.linearGradient(
+            listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.22f))
+        ),
+        shape,
+    )
+
+/**
+ * 液态玻璃的背景层：Haze 高斯模糊 → （API 33+）AGSL 水滴折射 → 轻微压暗。
+ *
+ * 折射只作用在这一层的“背景”上，不会扭曲图标 / 文字 / 封面，所以必须作为外框里的**第一个子元素**，
+ * 其余内容画在它上面。API 33 以下自动退化成纯 Haze 模糊。
+ *
+ * @param cornerRadius 外框圆角；null 表示胶囊（取短边的一半）。
+ */
+@Composable
+internal fun BoxScope.LiquidGlassBackdrop(
+    hazeState: HazeState,
+    hazeStyle: HazeStyle,
+    cornerRadius: Dp? = null,
+    refraction: Dp = 7.dp,
+) {
+    val shader = remember { if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LiquidGlassAgsl) else null }
+    Box(Modifier.matchParentSize()) {
+        Box(
+            Modifier.matchParentSize()
+                .graphicsLayer {
+                    if (shader != null && Build.VERSION.SDK_INT >= 33) {
+                        val w = size.width
+                        val h = size.height
+                        renderEffect = liquidGlassEffect(
+                            shader = shader,
+                            w = w,
+                            h = h,
+                            corner = cornerRadius?.toPx() ?: (minOf(w, h) / 2f),
+                            refraction = refraction.toPx(),
+                            rim = 2.dp.toPx(),
+                        )
+                    }
+                }
+                .hazeEffect(state = hazeState, style = hazeStyle) { blurEnabled = true }
+        )
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.25f)))
+    }
+}
+
+@RequiresApi(33)
+private fun liquidGlassEffect(
+    shader: RuntimeShader,
+    w: Float,
+    h: Float,
+    corner: Float,
+    refraction: Float,
+    rim: Float,
+): androidx.compose.ui.graphics.RenderEffect? {
+    if (w <= 1f || h <= 1f) return null
+    // RenderEffect 创建时会快照 uniform，所以必须先设置再创建
+    shader.setFloatUniform("resolution", w, h)
+    shader.setFloatUniform("cornerRadius", corner)
+    shader.setFloatUniform("refraction", refraction)
+    shader.setFloatUniform("edgeWidth", minOf(w, h) * 0.55f)
+    shader.setFloatUniform("dispersion", 0.04f)
+    shader.setFloatUniform("lens", 0.05f)
+    shader.setFloatUniform("rimWidth", rim)
+    shader.setFloatUniform("rimIntensity", 0.55f)
+    return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()
+}

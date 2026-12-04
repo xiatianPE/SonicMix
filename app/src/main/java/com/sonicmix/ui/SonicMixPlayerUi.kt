@@ -404,7 +404,7 @@ fun SonicMixPlayerUi(
                                         animatedVisibilityScope = visibilityScope,
                                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                                     )
-                                    .liquidGlass(hazeState, capsuleHazeStyle, capsuleShape)
+                                    .liquidGlassFrame(capsuleShape)
                                     .clipToBounds()
                                     .pointerInput(current.id) {
                                         var dragDistance = 0f
@@ -454,6 +454,7 @@ fun SonicMixPlayerUi(
                                     },
                                     contentAlignment = Alignment.CenterStart,
                             ) {
+                                LiquidGlassBackdrop(hazeState, capsuleHazeStyle)
                                 Row(
                                     Modifier.fillMaxSize()
                                         .clickable { showNowPlaying = true }
@@ -526,10 +527,10 @@ fun SonicMixPlayerUi(
                         }
                     } else {
                         val emptyShape = RoundedCornerShape(50)
+                        Box(Modifier.weight(1f).height(56.dp).liquidGlassFrame(emptyShape)) {
+                        LiquidGlassBackdrop(hazeState, capsuleHazeStyle)
                         Row(
-                            Modifier.weight(1f).height(56.dp)
-                                .liquidGlass(hazeState, capsuleHazeStyle, emptyShape)
-                                .padding(horizontal = 14.dp),
+                            Modifier.fillMaxSize().padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
@@ -541,6 +542,7 @@ fun SonicMixPlayerUi(
                                 Text("从曲库选择一首歌曲", color = Muted, fontSize = 10.sp, maxLines = 1)
                             }
                             Icon(Icons.Rounded.PlayArrow, "暂无歌曲", tint = Muted.copy(alpha = .55f), modifier = Modifier.size(24.dp))
+                        }
                         }
                     }
                     Column(
@@ -573,10 +575,10 @@ LiquidGlassIconButton(
                         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
                     ) + androidx.compose.animation.fadeOut(tween(110)),
                 ) {
+                    Box(Modifier.fillMaxWidth().height(56.dp).liquidGlassFrame(RoundedCornerShape(50))) {
+                    LiquidGlassBackdrop(hazeState, capsuleHazeStyle)
                     Row(
-                        Modifier.fillMaxWidth().height(56.dp)
-                            .liquidGlass(hazeState, capsuleHazeStyle, RoundedCornerShape(50))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Rounded.Search, null, tint = Muted, modifier = Modifier.padding(start = 7.dp).size(20.dp))
@@ -601,6 +603,7 @@ LiquidGlassIconButton(
                             showSearch = false
                             query = ""
                         }) { Icon(Icons.Rounded.Close, "收起搜索", tint = TextMain) }
+                    }
                     }
                 }
             }
@@ -1811,7 +1814,7 @@ private fun PlaylistCoverCell(uri: android.net.Uri?, modifier: Modifier) {
 }
 
 @Composable
-private fun Modifier.liquidGlass(
+internal fun Modifier.liquidGlass(
     hazeState: HazeState,
     hazeStyle: HazeStyle,
     shape: androidx.compose.ui.graphics.Shape,
@@ -1832,13 +1835,17 @@ private fun Modifier.liquidGlass(
 }
 
 @Composable
-private fun LiquidGlassIconButton(
+internal fun LiquidGlassIconButton(
     hazeState: HazeState,
     hazeStyle: HazeStyle,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     size: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    tint: Color = Color.Unspecified,
+    enabled: Boolean = true,
+    iconSize: androidx.compose.ui.unit.Dp = 21.dp,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -1847,15 +1854,22 @@ private fun LiquidGlassIconButton(
         animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
         label = "liquid-glass-button-press",
     )
+    val iconTint = if (tint == Color.Unspecified) TextMain else tint
     Box(
-        modifier = Modifier
+        modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .size(size)
-            .liquidGlass(hazeState, hazeStyle, CircleShape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .liquidGlassFrame(CircleShape)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = TextMain, modifier = Modifier.size(21.dp))
+        LiquidGlassBackdrop(hazeState, hazeStyle)
+        Icon(
+            icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) iconTint else iconTint.copy(alpha = .38f),
+            modifier = Modifier.size(iconSize),
+        )
     }
 }
 
