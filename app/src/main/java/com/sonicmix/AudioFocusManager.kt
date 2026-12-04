@@ -21,12 +21,29 @@ internal class AudioFocusManager(
     private val setStatus: (String) -> Unit
 ) {
     private val audioManager = context.applicationContext.getSystemService(AudioManager::class.java)
-    private var audioFocusRequest: AudioFocusRequest? = null
+    private val audioFocusRequest: AudioFocusRequest? by lazy {
+        if (Build.VERSION.SDK_INT >= 26) {
+            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(focusListener, handler)
+                .setAcceptsDelayedFocusGain(false)
+                .build()
+        } else {
+            null
+        }
+    }
+    @Volatile private var hasFocus = false
     private var focusWasPlaying = false
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
+                hasFocus = false
                 focusWasPlaying = false
                 if (isPlaying()) pausePlayback("音频焦点已被其他应用占用")
                 setMasterGain(1f)
@@ -55,19 +72,10 @@ internal class AudioFocusManager(
     }
 
     fun request(): Boolean {
+        if (hasFocus) return true
         val manager = audioManager ?: return false
-        return if (Build.VERSION.SDK_INT >= 26) {
-            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setOnAudioFocusChangeListener(focusListener, handler)
-                .setAcceptsDelayedFocusGain(false)
-                .build()
-            audioFocusRequest = request
+        val granted = if (Build.VERSION.SDK_INT >= 26) {
+            val request = audioFocusRequest ?: return false
             manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         } else {
             @Suppress("DEPRECATION")
@@ -77,17 +85,19 @@ internal class AudioFocusManager(
                 AudioManager.AUDIOFOCUS_GAIN
             ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
+        hasFocus = granted
+        return granted
     }
 
     fun abandon() {
         val manager = audioManager ?: return
         if (Build.VERSION.SDK_INT >= 26) {
             audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
-            audioFocusRequest = null
         } else {
             @Suppress("DEPRECATION")
             manager.abandonAudioFocus(focusListener)
         }
+        hasFocus = false
         focusWasPlaying = false
     }
 }
