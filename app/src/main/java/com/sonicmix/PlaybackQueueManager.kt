@@ -18,30 +18,48 @@ internal class PlaybackQueueManager {
     ): List<Int> {
         if (startIndex !in tracks.indices) return emptyList()
 
-        val remaining = tracks.indices.filter { it != startIndex }.toMutableList()
-        val sorted = mutableListOf(startIndex)
+        val bpmValues = IntArray(tracks.size) { index ->
+            bpmById[tracks[index].id] ?: Int.MIN_VALUE
+        }
+        val used = BooleanArray(tracks.size)
+        val sorted = ArrayList<Int>(tracks.size)
+        sorted.add(startIndex)
+        used[startIndex] = true
+        var remainingCount = tracks.size - 1
         var cursor = startIndex
 
-        while (remaining.isNotEmpty()) {
-            val currentBpm = bpmById[tracks[cursor].id]
-            val next = if (currentBpm == null) {
-                remaining.minOrNull()!!
-            } else {
-                remaining.minWithOrNull(
-                    compareBy<Int> { candidate ->
-                        val candidateBpm = bpmById[tracks[candidate].id]
-                        if (candidateBpm == null) Int.MAX_VALUE
-                        else minOf(
-                            abs(currentBpm - candidateBpm),
-                            abs(currentBpm * 2 - candidateBpm),
-                            abs(currentBpm - candidateBpm * 2)
-                        )
-                    }.thenBy { it }
-                )!!
+        while (remainingCount > 0) {
+            val currentBpm = bpmValues[cursor]
+            var bestIndex = -1
+            var bestDistance = Int.MAX_VALUE
+
+            for (candidate in tracks.indices) {
+                if (used[candidate]) continue
+
+                val candidateBpm = bpmValues[candidate]
+                val distance = if (currentBpm == Int.MIN_VALUE || candidateBpm == Int.MIN_VALUE) {
+                    if (currentBpm == Int.MIN_VALUE) candidate else Int.MAX_VALUE
+                } else {
+                    minOf(
+                        abs(currentBpm - candidateBpm),
+                        abs(currentBpm * 2 - candidateBpm),
+                        abs(currentBpm - candidateBpm * 2)
+                    )
+                }
+
+                if (bestIndex < 0 || distance < bestDistance ||
+                    (distance == bestDistance && candidate < bestIndex)
+                ) {
+                    bestIndex = candidate
+                    bestDistance = distance
+                }
             }
-            sorted += next
-            remaining.remove(next)
-            cursor = next
+
+            if (bestIndex < 0) break
+            sorted.add(bestIndex)
+            used[bestIndex] = true
+            remainingCount--
+            cursor = bestIndex
         }
 
         return sorted
