@@ -137,6 +137,7 @@ fun SonicMixPlayerUi(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var showSearch by rememberSaveable { mutableStateOf(false) }
+    var hazeGeneration by remember { mutableIntStateOf(0) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showPlaylists by rememberSaveable { mutableStateOf(false) }
@@ -148,8 +149,9 @@ fun SonicMixPlayerUi(
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
     var trackChangeDirection by remember { mutableIntStateOf(1) }
-    // Haze 状态只服务于主页曲库列表与底部悬浮胶囊。
-    val hazeState = remember { HazeState() }
+    // 搜索胶囊展开/收起会改变 Haze 源与覆盖层的层级；关闭搜索时重建状态，
+    // 避免部分设备上 Haze 缓存失效，导致返回后底部玻璃失去模糊与 AGSL 折射。
+    val hazeState = remember(hazeGeneration) { HazeState() }
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
@@ -242,9 +244,15 @@ fun SonicMixPlayerUi(
         ).joinToString("\n").ifBlank { if (lyricsLoading) "正在获取歌词…" else "暂无双语歌词" }
         else -> current?.artist.orEmpty()
     }
+    fun closeSearch() {
+        showSearch = false
+        query = ""
+        hazeGeneration++
+    }
+
     BackHandler(enabled = showSearch || showLyrics || showSettings || showPlaylists || showNowPlaying) {
         when {
-            showSearch -> { showSearch = false; query = "" }
+            showSearch -> closeSearch()
             showLyrics -> showLyrics = false
             showSettings -> showSettings = false
             showPlaylists && selectedPlaylistId != null -> selectedPlaylistId = null
@@ -603,8 +611,7 @@ LiquidGlassIconButton(
                         )
                         IconButton(onClick = {
                             hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showSearch = false
-                            query = ""
+                            closeSearch()
                         }) { Icon(Icons.Rounded.Close, "收起搜索", tint = TextMain) }
                     }
                     }
