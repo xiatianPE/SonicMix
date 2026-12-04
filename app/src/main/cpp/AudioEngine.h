@@ -103,7 +103,7 @@ private:
     float normalizationRampTarget_[2]{1.0f, 1.0f};
     uint32_t normalizationRampRemaining_[2]{0, 0};
     std::atomic<float> masterGain_{1.0f};
-    std::atomic<float> userPreGain_{1.4125375f}; // +3 dB default
+    std::atomic<float> userPreGain_{1.7782794f}; // +5 dB default
     std::atomic<bool> paused_{false};
     std::atomic<bool> engineEnabled_{false};
     std::atomic<int64_t> outputFrames_{0};
