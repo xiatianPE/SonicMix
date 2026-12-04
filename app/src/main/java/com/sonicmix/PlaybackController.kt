@@ -245,6 +245,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 lastClock = 0L
                 NativeAudio.nativeSetPaused(true)
                 status = message
+                syncMedia(forceState = true)
             },
             resumePlayback = {
                 isPlaying = true
@@ -255,6 +256,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 lastClock = SystemClock.elapsedRealtime()
                 NativeAudio.nativeSetPaused(false)
                 status = "已恢复播放"
+                syncMedia(forceState = true)
             },
             setMasterGain = { gain -> NativeAudio.nativeSetMasterGain(gain) },
             setStatus = { status = it }
