@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -139,6 +141,8 @@ fun SonicMixPlayerUi(
     var renamingPlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
     var playlistName by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
+    val hapticFeedback = LocalHapticFeedback.current
+    var trackChangeDirection by remember { mutableIntStateOf(1) }
     // Haze 状态只服务于主页曲库列表与底部悬浮胶囊。
     val hazeState = remember { HazeState() }
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -221,6 +225,18 @@ fun SonicMixPlayerUi(
         }
     }
 
+    fun skipNextWithFeedback() {
+        trackChangeDirection = 1
+        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onNext()
+    }
+
+    fun skipPreviousWithFeedback() {
+        trackChangeDirection = -1
+        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onPrevious()
+    }
+
     fun savePreference(key: String, value: Boolean) {
         preferences.edit().putBoolean(key, value).apply()
     }
@@ -277,7 +293,6 @@ fun SonicMixPlayerUi(
                                 Text("SonicMix", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextMain, letterSpacing = (-0.5).sp)
                                 Text("YOUR MUSIC, YOUR FLOW", fontSize = 9.sp, letterSpacing = 2.sp, color = Muted)
                             }
-                            GlassIconButton(Icons.Rounded.Tune, "设置", { showSettings = true }, size = 40.dp)
                         }
                     }
                     item(key = "library-count") {
@@ -348,11 +363,6 @@ fun SonicMixPlayerUi(
                                     spotColor = Color.Black.copy(alpha = 0.22f),
                                 )
                                 .clip(capsuleShape)
-                                .sharedBounds(
-                                    sharedContentState = rememberSharedContentState(key = "player_container"),
-                                    animatedVisibilityScope = miniPlayerVisibilityScope,
-                                    boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
-                                )
                                 .pointerInput(current?.id) {
                                     var dragDistance = 0f
                                     detectHorizontalDragGestures(
@@ -363,8 +373,8 @@ fun SonicMixPlayerUi(
                                         onDragEnd = {
                                             val threshold = 48.dp.toPx()
                                             when {
-                                                dragDistance <= -threshold -> onNext()
-                                                dragDistance >= threshold -> onPrevious()
+                                                dragDistance <= -threshold -> skipNextWithFeedback()
+                                                dragDistance >= threshold -> skipPreviousWithFeedback()
                                             }
                                             dragDistance = 0f
                                         },
@@ -446,21 +456,21 @@ fun SonicMixPlayerUi(
                     }
                 }
             }
+            Box(
+                Modifier.align(Alignment.BottomStart)
+                    .padding(start = 14.dp, bottom = navBottom + 8.dp)
+            ) {
+                GlassIconButton(Icons.Rounded.Tune, "设置", { showSettings = true }, size = 42.dp)
+            }
 
             AnimatedVisibility(
                 visible = showNowPlaying && current != null && !showLyrics,
-                enter = androidx.compose.animation.EnterTransition.None,
-                exit = androidx.compose.animation.ExitTransition.None,
+                enter = androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.scaleIn(initialScale = 0.97f, animationSpec = tween(260)),
+                exit = androidx.compose.animation.fadeOut(tween(150)) + androidx.compose.animation.scaleOut(targetScale = 0.985f, animationSpec = tween(170)),
             ) {
                 val fullPlayerVisibilityScope = this
                 BoxWithConstraints(
                     Modifier.fillMaxSize()
-                        .clip(RoundedCornerShape(0.dp))
-                        .sharedBounds(
-                            sharedContentState = rememberSharedContentState(key = "player_container"),
-                            animatedVisibilityScope = fullPlayerVisibilityScope,
-                            boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
-                        )
                 ) {
                     ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion)
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .04f), Ink.copy(alpha = .40f), Ink.copy(alpha = .88f)))))
@@ -585,26 +595,64 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Box(Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) {
-                                Cover(
-                                    current!!, coverSize,
-                                    Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow)
-                                        .sharedElement(
-                                            state = rememberSharedContentState(key = "album_art_${current!!.id}"),
-                                            animatedVisibilityScope = fullPlayerVisibilityScope,
-                                            boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
-                                        ),
-                                    corner = 28.dp,
+                        Box(
+                            Modifier.fillMaxWidth().pointerInput(current!!.id) {
+                                var dragDistance = 0f
+                                detectHorizontalDragGestures(
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragDistance += dragAmount
+                                    },
+                                    onDragEnd = {
+                                        val threshold = 56.dp.toPx()
+                                        when {
+                                            dragDistance <= -threshold -> skipNextWithFeedback()
+                                            dragDistance >= threshold -> skipPreviousWithFeedback()
+                                        }
+                                        dragDistance = 0f
+                                    },
+                                    onDragCancel = { dragDistance = 0f },
                                 )
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) {
+                                AnimatedContent(
+                                    targetState = current!!.id,
+                                    transitionSpec = {
+                                        if (trackChangeDirection >= 0) {
+                                            (androidx.compose.animation.slideInHorizontally(tween(260)) { it / 3 } + androidx.compose.animation.fadeIn(tween(180))) with
+                                                (androidx.compose.animation.slideOutHorizontally(tween(220)) { -it / 3 } + androidx.compose.animation.fadeOut(tween(150)))
+                                        } else {
+                                            (androidx.compose.animation.slideInHorizontally(tween(260)) { -it / 3 } + androidx.compose.animation.fadeIn(tween(180))) with
+                                                (androidx.compose.animation.slideOutHorizontally(tween(220)) { it / 3 } + androidx.compose.animation.fadeOut(tween(150)))
+                                        }
+                                    },
+                                    label = "track-artwork-swipe",
+                                ) { animatedTrackId ->
+                                    val animatedTrack = tracks.firstOrNull { it.id == animatedTrackId } ?: current!!
+                                    Cover(
+                                        animatedTrack, coverSize,
+                                        Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow)
+                                            .sharedElement(
+                                                state = rememberSharedContentState(key = "album_art_${animatedTrackId}"),
+                                                animatedVisibilityScope = fullPlayerVisibilityScope,
+                                                boundsTransform = { _, _ -> tween(300) },
+                                            ),
+                                        corner = 28.dp,
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.height(28.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(current!!.title, color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(current!!.artist, color = Muted, fontSize = 14.sp)
+                            AnimatedContent(targetState = current!!.id, label = "track-metadata-swipe") { trackId ->
+                                val displayTrack = tracks.firstOrNull { it.id == trackId } ?: current!!
+                                Column(Modifier.weight(1f)) {
+                                    Text(displayTrack.title, color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(displayTrack.artist, color = Muted, fontSize = 14.sp)
+                                }
                             }
                             Box(Modifier.glass(CircleShape, lite = true).padding(horizontal = 12.dp, vertical = 7.dp)) {
                                 Text(if (isMixing) "正在混音" else "Deck ${if (activeDeck == 0) "A" else "B"}", color = TextMain, fontSize = 11.sp)
@@ -640,7 +688,7 @@ fun SonicMixPlayerUi(
                         NowPlayingSeekBar(positionMs = positionMs, durationMs = currentDurationMs, trackId = current!!.id, onSeek = onSeek)
                         Spacer(Modifier.height(12.dp))
                         Row(Modifier.fillMaxWidth().height(76.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
+                                IconButton(onClick = ::skipPreviousWithFeedback, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
                                 FilledIconButton(
                                     onClick = onTogglePlayback,
                                     modifier = Modifier.size(68.dp).shadow(16.dp, CircleShape, ambientColor = GlassShadow, spotColor = GlassShadow),
@@ -651,7 +699,7 @@ fun SonicMixPlayerUi(
                                             contentDescription = null, modifier = Modifier.size(34.dp))
                                     }
                                 }
-                                IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
+                                IconButton(onClick = ::skipNextWithFeedback, modifier = Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(32.dp)) }
                             }
                         Spacer(Modifier.height(16.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
