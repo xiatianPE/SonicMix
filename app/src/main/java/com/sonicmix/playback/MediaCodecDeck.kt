@@ -54,16 +54,17 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 try {
                     NativeAudio.nativeClearDeck(deck)
                     val requestedPositionMs = startPositionMs.coerceAtLeast(0L)
+                    var decoderStarted = false
                     try {
-                        decode(uri, requestedPositionMs)
+                        decode(uri, requestedPositionMs) { decoderStarted = true }
                     } catch (t: Throwable) {
-                        if (t is CancellationException || requestedPositionMs <= 0L) throw t
+                        if (t is CancellationException || requestedPositionMs <= 0L || decoderStarted) throw t
                         Log.w(TAG, "Deck $deck start at ${requestedPositionMs}ms failed; retrying from beginning", t)
                         NativeAudio.nativeClearDeck(deck)
                         withContext(Dispatchers.Main.immediate) {
                             onStartPositionFallback?.invoke()
                         }
-                        decode(uri, 0L)
+                        decode(uri, 0L) {}
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -88,7 +89,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     fun stop() { worker?.cancel(); worker = null }
     fun release() { stop(); scope.cancel() }
 
-    private suspend fun decode(uri: Uri, startPositionMs: Long) {
+    private suspend fun decode(uri: Uri, startPositionMs: Long, onDecoderStarted: () -> Unit) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -203,6 +204,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                     }
                     MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                     else -> if (index >= 0) {
+                        onDecoderStarted()
                         var seekAfterRelease: DeckCommand.Seek? = null
                         try {
                             val out = codec.getOutputBuffer(index)
