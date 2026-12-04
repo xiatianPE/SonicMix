@@ -4,7 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class ReplayGainDatabase(context: Context) : SQLiteOpenHelper(context.applicationContext, "sonicmix_replaygain.db", null, 1) {
+class ReplayGainDatabase(private val appContext: Context) : SQLiteOpenHelper(appContext.applicationContext, "sonicmix_replaygain.db", null, 1) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE replay_gain (file_key TEXT PRIMARY KEY NOT NULL, track_gain REAL, album_gain REAL, track_peak REAL, album_peak REAL)")
     }
@@ -14,7 +14,7 @@ class ReplayGainDatabase(context: Context) : SQLiteOpenHelper(context.applicatio
         readableDatabase.query("replay_gain", arrayOf("track_gain","album_gain","track_peak","album_peak"), "file_key=?", arrayOf(key), null,null,null).use {
             if (it.moveToFirst()) return ReplayGainTags(it.f(0),it.f(1),it.f(2),it.f(3))
         }
-        val tags = ReplayGainReader.read(context, track.uri) ?: ReplayGainTags()
+        val tags = ReplayGainReader.read(appContext, track.uri) ?: ReplayGainTags()
         val values = ContentValues().apply {
             put("file_key",key)
             putN("track_gain",tags.trackGainDb); putN("album_gain",tags.albumGainDb)
