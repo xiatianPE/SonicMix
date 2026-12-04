@@ -28,7 +28,8 @@ data class PlayerState(
     val activeDeck: Int = 0,
     val displayOrder: List<Int> = emptyList(),
     val progressOriginMs: Long = 0L,
-    val preGainDb: Float = 3f
+    val preGainDb: Float = 5f,
+    val targetLufs: Float = -14f
 )
 
 class PlaybackViewModel : ViewModel() {
