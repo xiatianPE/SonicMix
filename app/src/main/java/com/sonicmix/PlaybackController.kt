@@ -352,13 +352,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     private fun normalizationGain(track: Track): Float {
-        val gainDb = if (replayGainEnabledState) {
-            if (replayGainModeState == "album") track.replayGainAlbumDb else track.replayGainTrackDb
-        } else null
-        val peak = if (replayGainEnabledState) {
-            if (replayGainModeState == "album") track.replayGainAlbumPeak else track.replayGainTrackPeak
-        } else null
-        val replayGain = Math.pow(10.0, ((gainDb ?: 0f) + replayGainPreampState).toDouble() / 20.0).toFloat()
+        if (!replayGainEnabledState) return 1f
+        val gainDb = if (replayGainModeState == "album") track.replayGainAlbumDb else track.replayGainTrackDb
+        val peak = if (replayGainModeState == "album") track.replayGainAlbumPeak else track.replayGainTrackPeak
+        // A track without the selected gain tag remains at unity gain.
+        val replayGain = if (gainDb != null && gainDb.isFinite()) {
+            Math.pow(10.0, (gainDb + replayGainPreampState).toDouble() / 20.0).toFloat()
+        } else 1f
         val peakLimited = if (peak != null && peak.isFinite() && peak > 0f) minOf(replayGain, 1f / peak) else replayGain
         return peakLimited.coerceIn(0.000001f, 64f)
     }
