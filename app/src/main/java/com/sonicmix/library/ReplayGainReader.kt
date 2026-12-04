@@ -154,7 +154,7 @@ object ReplayGainReader {
         while (split < end) {
             if (data[split] == 0.toByte() &&
                 (terminatorWidth == 1 || (split + 1 < end && data[split + 1] == 0.toByte()))) break
-            split += 1
+            split += terminatorWidth
         }
         if (split >= end) return
         val description = String(data, offset + 1, split - (offset + 1), charset)
