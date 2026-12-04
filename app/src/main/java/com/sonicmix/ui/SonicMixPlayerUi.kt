@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
@@ -149,9 +150,9 @@ fun SonicMixPlayerUi(
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
     var trackChangeDirection by remember { mutableIntStateOf(1) }
-    // 搜索胶囊展开/收起会改变 Haze 源与覆盖层的层级；关闭搜索时重建状态，
-    // 避免部分设备上 Haze 缓存失效，导致返回后底部玻璃失去模糊与 AGSL 折射。
-    val hazeState = remember(hazeGeneration) { HazeState() }
+    // HazeState 必须保持稳定：重建它会让已注册的 hazeSource 与 hazeEffect 脱节，
+    // 反而导致模糊/折射整体消失。关闭搜索时只通过 hazeGeneration 重建底部玻璃节点。
+    val hazeState = remember { HazeState() }
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
@@ -375,6 +376,9 @@ fun SonicMixPlayerUi(
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
                     label = "dock-content-collapse",
                 )
+                // 底部悬浮栏的玻璃节点在搜索期间被淡出到 alpha=0，返回后其 Haze/AGSL 图层可能失效；
+                // 用 key 在关闭搜索时整体重建这一排（HazeState 保持不变，数据源不受影响）。
+                key(hazeGeneration) {
                 Row(
                     Modifier.fillMaxWidth().graphicsLayer {
                         alpha = dockContentProgress
@@ -574,15 +578,21 @@ LiquidGlassIconButton(
                         )
                     }
                 }
+                }
+                // 搜索胶囊锚定在右侧（与搜索按钮同一右边缘），从按钮大小(52dp)向左展开；
+                // 之前用 Alignment.Center 会让「正在变宽的容器」居中，看起来像从中间弹出。
+                val searchButtonWidthPx = with(LocalDensity.current) { 52.dp.roundToPx() }
                 AnimatedVisibility(
                     visible = showSearch,
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier.align(Alignment.CenterEnd),
                     enter = androidx.compose.animation.expandHorizontally(
                         expandFrom = Alignment.End,
+                        initialWidth = { searchButtonWidthPx },
                         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
                     ) + androidx.compose.animation.fadeIn(tween(150)),
                     exit = androidx.compose.animation.shrinkHorizontally(
                         shrinkTowards = Alignment.End,
+                        targetWidth = { searchButtonWidthPx },
                         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
                     ) + androidx.compose.animation.fadeOut(tween(110)),
                 ) {
