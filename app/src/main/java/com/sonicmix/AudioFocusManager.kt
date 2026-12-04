@@ -6,6 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
+import android.util.Log
 
 /**
  * Owns Android audio-focus requests and translates focus changes into callbacks.
@@ -32,6 +33,8 @@ internal class AudioFocusManager(
                 )
                 .setOnAudioFocusChangeListener(focusListener, handler)
                 .setAcceptsDelayedFocusGain(false)
+                // Handle ducking in SonicMix so its master-gain policy is applied consistently.
+                .setWillPauseWhenDucked(true)
                 .build()
         } else {
             null
@@ -42,6 +45,7 @@ internal class AudioFocusManager(
     private var focusWasPlaying = false
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        Log.i(TAG, "Audio focus change=$change playing=${isPlaying()} hasFocus=$hasFocus")
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 hasFocus = false
@@ -87,6 +91,7 @@ internal class AudioFocusManager(
             ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
         hasFocus = granted
+        Log.i(TAG, "Audio focus request granted=$granted sdk=${Build.VERSION.SDK_INT}")
         return granted
     }
 
@@ -104,5 +109,10 @@ internal class AudioFocusManager(
         }
         hasFocus = false
         focusWasPlaying = false
+        Log.i(TAG, "Audio focus abandoned")
+    }
+
+    private companion object {
+        const val TAG = "SonicMixAudioFocus"
     }
 }
