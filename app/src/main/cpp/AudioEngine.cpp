@@ -77,8 +77,7 @@ uint32_t RingBuffer::read(float* dst, uint32_t frames) noexcept {
 }
 
 AudioEngine::AudioEngine()
-    : limiterReleaseCoeff_(std::exp(-1.0f / (0.080f * 48000.0f))),
-      recoveryThread_(&AudioEngine::recoveryLoop, this) {}
+    : recoveryThread_(&AudioEngine::recoveryLoop, this) {}
 
 AudioEngine::~AudioEngine() {
     shuttingDown_.store(true, std::memory_order_release);
@@ -319,7 +318,7 @@ void AudioEngine::recoveryLoop() {
 }
 
 oboe::DataCallbackResult AudioEngine::onAudioReady(
-    oboe::AudioStream*, void* audioData, int32_t numFrames) {
+    oboe::AudioStream* audioStream, void* audioData, int32_t numFrames) {
     auto* out = static_cast<float*>(audioData);
     if (numFrames <= 0) return oboe::DataCallbackResult::Continue;
     outputFrames_.fetch_add(static_cast<int64_t>(numFrames), std::memory_order_relaxed);
@@ -366,7 +365,15 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     if (gb > 0.00001f) decks_[1].read(b.data(), static_cast<uint32_t>(numFrames));
     else std::fill(b.begin(), b.begin() + numFrames * 2, 0.0f);
 
-    constexpr float kCeiling = 0.89125094f; // -1 dBFS
+    // The delayed window provides 2 ms of lookahead. Smooth gain changes avoid
+    // the broadband distortion caused by an instantaneous limiter attack.
+    const float outputRate = audioStream && audioStream->getSampleRate() > 0
+        ? static_cast<float>(audioStream->getSampleRate()) : 48000.0f;
+    const float attackCoeff = std::exp(-1.0f / (0.0005f * outputRate)); // 0.5 ms
+    const float releaseCoeff = std::exp(-1.0f / (0.080f * outputRate)); // 80 ms
+    constexpr float kThreshold = 0.90f;
+    constexpr float kCeiling = 0.98f;
+    constexpr float kCompressionRatio = 4.0f;
     for (int frame = 0; frame < numFrames; ++frame) {
         const uint32_t write = limiterWrite_;
         for (int deck = 0; deck < 2; ++deck) {
@@ -413,9 +420,20 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         limiterPeakValues_[insert] = framePeak;
         ++limiterPeakCount_;
         const float peak = limiterPeakValues_[limiterPeakHead_];
-        const float targetGain = peak > kCeiling ? kCeiling / peak : 1.0f;
-        if (targetGain < limiterGain_) limiterGain_ = targetGain; // instant attack
-        else limiterGain_ = 1.0f - (1.0f - limiterGain_) * limiterReleaseCoeff_;
+        // Below -0.92 dBFS (0.9 linear), the signal is untouched. Above it,
+        // apply a 4:1 peak-domain compression curve with a strict 0.98 ceiling.
+        float compressedPeak = peak;
+        if (peak > kThreshold) {
+            compressedPeak = std::min(kCeiling,
+                kThreshold + (peak - kThreshold) / kCompressionRatio);
+        }
+        const float targetGain = peak > 0.0f
+            ? std::min(1.0f, compressedPeak / peak) : 1.0f;
+        if (targetGain < limiterGain_) {
+            limiterGain_ = targetGain + (limiterGain_ - targetGain) * attackCoeff;
+        } else {
+            limiterGain_ = 1.0f - (1.0f - limiterGain_) * releaseCoeff;
+        }
 
         const uint32_t read = limiterRead_;
         const float limitedLeft = limiterDelay_[read * 2u] * limiterGain_;
