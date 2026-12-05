@@ -136,6 +136,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             // Oboe requests 48 kHz, but shared-mode devices may negotiate another rate.
             val outputRate = NativeAudio.nativeGetOutputSampleRate().takeIf { it > 0 } ?: 48_000
             var resampler = SincResampler(rate, outputRate)
+            com.sonicmix.AppLog.i("解码", "Deck $deck 解码器=${codec.name} 源=${rate}Hz ${channels}ch 编码=${pcmEncodingName(encoding)} → 输出${outputRate}Hz${if (rate != outputRate) " (需重采样)" else ""}")
             Log.i(TAG, "Deck $deck initial output format: pcmEncoding=$encoding (${pcmEncodingName(encoding)}), sampleRate=$rate, channels=$channels, outputRate=$outputRate, pcmEncodingKey=${format.containsKey(MediaFormat.KEY_PCM_ENCODING)}")
             var inputEos = false
             var outputEos = false
