@@ -371,11 +371,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             else -> tuning.speakerGainDb
         }.coerceIn(0f, 12f))
         NativeAudio.nativeSetOutputRouteGain(routeGain)
-        // Normalization headroom depends on the route gain; re-apply for tracks already on a deck.
-        if (routeGainLinear != routeGain) {
-            routeGainLinear = routeGain
-            reapplyDeckNormalization()
-        }
         NativeAudio.nativeSetBluetoothOutput(isBluetoothOutput)
         if (!quiet) {
             AppLog.i("路由", "类型=$type 蓝牙=$isBluetoothOutput 有线=$isWiredHeadphoneOutput 路由增益=$routeGain 流设备=$streamDeviceId 匹配=${matched != null} | ${NativeAudio.nativeGetStreamInfo()}")
@@ -385,8 +380,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             )
         }
     }
-
-    @Volatile private var routeGainLinear = 1f
 
     /** Re-evaluate normalization for the tracks currently on the decks (route or developer tuning changed). */
     private fun reapplyDeckNormalization() {
@@ -496,32 +489,55 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      * Quiet tracks are boosted (up to the configured max boost) only while the peak stays under the
      * limiter ceiling plus the configured allowance, so the limiter never shaves more than that.
      */
-    private fun normalizationGain(track: Track): Float {
+    private class Normalization(val gain: Float, val wantedGain: Float, val capped: Boolean)
+
+    private fun normalization(track: Track): Normalization? {
         val useAlbumTag = track.replayGainTrackDb?.isFinite() != true && track.replayGainAlbumDb?.isFinite() == true
         val tagGainDb = (if (useAlbumTag) track.replayGainAlbumDb else track.replayGainTrackDb)?.takeIf { it.isFinite() }
         val measured = loudnessById[track.id]
+        val tuning = AudioTuning.values
         val gainDb: Float
         val peak: Float?
         when {
             // ReplayGain tags bring a track to -18 LUFS; shift to our target.
             tagGainDb != null -> {
-                gainDb = tagGainDb + (AudioTuning.values.targetLufs - REPLAY_GAIN_REFERENCE_LUFS)
+                gainDb = tagGainDb + (tuning.targetLufs - REPLAY_GAIN_REFERENCE_LUFS)
                 peak = (if (useAlbumTag) track.replayGainAlbumPeak else track.replayGainTrackPeak) ?: measured?.samplePeak
             }
             measured != null -> {
-                gainDb = AudioTuning.values.targetLufs - measured.integratedLufs
+                gainDb = tuning.targetLufs - measured.integratedLufs
                 peak = measured.samplePeak
             }
-            else -> return 1f // not measured yet; the urgent analysis will update this shortly
+            else -> return null // not measured yet; the urgent analysis will update this shortly
         }
-        val tuning = AudioTuning.values
-        var gain = Math.pow(10.0, gainDb.coerceIn(MIN_GAIN_DB, tuning.maxBoostDb).toDouble() / 20.0).toFloat()
-        if (peak != null && peak.isFinite() && peak > 0f) {
-            val ceiling = AudioTuning.dbToLinear(tuning.ceilingDb)
-            val allowance = AudioTuning.dbToLinear(tuning.limiterAllowanceDb)
-            gain = minOf(gain, ceiling * allowance / (peak * routeGainLinear * AudioTuning.dbToLinear(tuning.globalGainDb)))
+        val wanted = Math.pow(10.0, gainDb.coerceIn(MIN_GAIN_DB, tuning.maxBoostDb).toDouble() / 20.0).toFloat()
+        var gain = wanted
+        // Peak budget for the normalization stage only. Route/global gain are applied on top of it
+        // (and caught by the limiter), so those sliders really change the loudness.
+        if (tuning.peakAwareBoost && peak != null && peak.isFinite() && peak > 0f) {
+            val budget = AudioTuning.dbToLinear(tuning.ceilingDb) * AudioTuning.dbToLinear(tuning.limiterAllowanceDb)
+            gain = minOf(gain, budget / peak)
         }
-        return gain.coerceIn(0.000001f, 64f)
+        val wantedClamped = wanted.coerceIn(0.000001f, 64f)
+        val finalGain = gain.coerceIn(0.000001f, 64f)
+        return Normalization(finalGain, wantedClamped, finalGain < wantedClamped * 0.999f)
+    }
+
+    private fun normalizationGain(track: Track): Float = normalization(track)?.gain ?: 1f
+
+    /** One-line status for the developer screen: what normalization is doing to the current track. */
+    fun describeNormalization(): String {
+        val id = deckTrackIds[activeDeck] ?: return "当前没有曲目"
+        val track = tracksSnapshot.firstOrNull { it.id == id } ?: return "当前没有曲目"
+        val n = normalization(track) ?: return "这首歌还没测完响度"
+        fun db(x: Float) = 20.0 * Math.log10(x.toDouble())
+        val applied = String.format(java.util.Locale.US, "%+.1f", db(n.gain))
+        return if (n.capped) {
+            "归一化 $applied dB（目标需要 " + String.format(java.util.Locale.US, "%+.1f", db(n.wantedGain)) +
+                " dB，被峰值预算卡住了，调目标响度没用；关掉“按峰值限制提升”或加大限幅余量）"
+        } else {
+            "归一化 $applied dB（按目标响度，没被卡住）"
+        }
     }
 
     private fun hasReplayGainTag(track: Track): Boolean =
