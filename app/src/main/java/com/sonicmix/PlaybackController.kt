@@ -17,6 +17,7 @@ import android.util.Log
 import androidx.compose.runtime.*
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.sonicmix.audio.AudioTuning
 import com.sonicmix.audio.NativeAudio
 import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.Track
@@ -261,6 +262,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
 
     init {
+        AudioTuning.load(ctx)
+        AudioTuning.onChanged = { onAudioTuningChanged() }
         deckA = MediaCodecDeck(ctx, 0) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
@@ -331,7 +334,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      * The engine's look-ahead limiter protects against clipping. Unknown/unmatched
      * routes (including the speaker) fail closed to unity.
      */
-    private fun updateOutputRouteGain() {
+    private fun updateOutputRouteGain(quiet: Boolean = false) {
         val streamDeviceId = runCatching { NativeAudio.nativeGetOutputDeviceId() }.getOrDefault(-1)
         val devices = runCatching {
             audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
@@ -361,28 +364,42 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         val isBluetoothOutput = type in bluetoothTypes
         val isWiredHeadphoneOutput = type in wiredTypes
-        val routeGain = when {
-            isBluetoothOutput -> BLUETOOTH_OUTPUT_GAIN
-            isWiredHeadphoneOutput -> WIRED_HEADPHONE_OUTPUT_GAIN
-            else -> SPEAKER_OUTPUT_GAIN
-        }
+        val tuning = AudioTuning.values
+        val routeGain = AudioTuning.dbToLinear(when {
+            isBluetoothOutput -> tuning.bluetoothGainDb
+            isWiredHeadphoneOutput -> tuning.wiredGainDb
+            else -> tuning.speakerGainDb
+        }.coerceIn(0f, 12f))
         NativeAudio.nativeSetOutputRouteGain(routeGain)
         // Normalization headroom depends on the route gain; re-apply for tracks already on a deck.
         if (routeGainLinear != routeGain) {
             routeGainLinear = routeGain
-            deckTrackIds.forEachIndexed { deckIndex, id ->
-                if (id != null) tracksSnapshot.firstOrNull { it.id == id }?.let { applyDeckNormalization(deckIndex, it) }
-            }
+            reapplyDeckNormalization()
         }
         NativeAudio.nativeSetBluetoothOutput(isBluetoothOutput)
-        AppLog.i("路由", "类型=$type 蓝牙=$isBluetoothOutput 有线=$isWiredHeadphoneOutput 路由增益=$routeGain 流设备=$streamDeviceId 匹配=${matched != null} | ${NativeAudio.nativeGetStreamInfo()}")
-        Log.i(
-            "SonicMixRouteGain",
-            "streamDeviceId=$streamDeviceId matched=${matched != null} sinks=${sinks.map { it.type }} type=$type bluetooth=$isBluetoothOutput wired=$isWiredHeadphoneOutput gain=$routeGain"
-        )
+        if (!quiet) {
+            AppLog.i("路由", "类型=$type 蓝牙=$isBluetoothOutput 有线=$isWiredHeadphoneOutput 路由增益=$routeGain 流设备=$streamDeviceId 匹配=${matched != null} | ${NativeAudio.nativeGetStreamInfo()}")
+            Log.i(
+                "SonicMixRouteGain",
+                "streamDeviceId=$streamDeviceId matched=${matched != null} sinks=${sinks.map { it.type }} type=$type bluetooth=$isBluetoothOutput wired=$isWiredHeadphoneOutput gain=$routeGain"
+            )
+        }
     }
 
     @Volatile private var routeGainLinear = 1f
+
+    /** Re-evaluate normalization for the tracks currently on the decks (route or developer tuning changed). */
+    private fun reapplyDeckNormalization() {
+        deckTrackIds.forEachIndexed { deckIndex, id ->
+            if (id != null) tracksSnapshot.firstOrNull { it.id == id }?.let { applyDeckNormalization(deckIndex, it) }
+        }
+    }
+
+    /** Called by the developer screen after [AudioTuning.update]. */
+    fun onAudioTuningChanged() {
+        updateOutputRouteGain(quiet = true)
+        reapplyDeckNormalization()
+    }
 
     private fun deck(index: Int) = if (index == 0) deckA else deckB
 
@@ -473,11 +490,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     /**
-     * Automatic loudness normalization, target [TARGET_LUFS] (same as Spotify / YouTube Music / Tidal).
+     * Automatic loudness normalization; target, boost limit and limiter allowance come from the
+     * developer-mode [AudioTuning] values (defaults: -11 LUFS like Spotify Loud).
      * Source priority: embedded ReplayGain track gain -> measured BS.1770 loudness -> unity until measured.
-     * Quiet tracks are boosted (up to [MAX_BOOST_DB]) only while the peak stays under [PEAK_CEILING]
-     * (-1 dBFS), so the boost itself never needs the limiter; the engine's look-ahead limiter is just
-     * a safety net.
+     * Quiet tracks are boosted (up to the configured max boost) only while the peak stays under the
+     * limiter ceiling plus the configured allowance, so the limiter never shaves more than that.
      */
     private fun normalizationGain(track: Track): Float {
         val useAlbumTag = track.replayGainTrackDb?.isFinite() != true && track.replayGainAlbumDb?.isFinite() == true
@@ -488,17 +505,22 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         when {
             // ReplayGain tags bring a track to -18 LUFS; shift to our target.
             tagGainDb != null -> {
-                gainDb = tagGainDb + (TARGET_LUFS - REPLAY_GAIN_REFERENCE_LUFS)
+                gainDb = tagGainDb + (AudioTuning.values.targetLufs - REPLAY_GAIN_REFERENCE_LUFS)
                 peak = (if (useAlbumTag) track.replayGainAlbumPeak else track.replayGainTrackPeak) ?: measured?.samplePeak
             }
             measured != null -> {
-                gainDb = TARGET_LUFS - measured.integratedLufs
+                gainDb = AudioTuning.values.targetLufs - measured.integratedLufs
                 peak = measured.samplePeak
             }
             else -> return 1f // not measured yet; the urgent analysis will update this shortly
         }
-        var gain = Math.pow(10.0, gainDb.coerceIn(MIN_GAIN_DB, MAX_BOOST_DB).toDouble() / 20.0).toFloat()
-        if (peak != null && peak.isFinite() && peak > 0f) gain = minOf(gain, PEAK_CEILING * LIMITER_ALLOWANCE / (peak * routeGainLinear))
+        val tuning = AudioTuning.values
+        var gain = Math.pow(10.0, gainDb.coerceIn(MIN_GAIN_DB, tuning.maxBoostDb).toDouble() / 20.0).toFloat()
+        if (peak != null && peak.isFinite() && peak > 0f) {
+            val ceiling = AudioTuning.dbToLinear(tuning.ceilingDb)
+            val allowance = AudioTuning.dbToLinear(tuning.limiterAllowanceDb)
+            gain = minOf(gain, ceiling * allowance / (peak * routeGainLinear * AudioTuning.dbToLinear(tuning.globalGainDb)))
+        }
         return gain.coerceIn(0.000001f, 64f)
     }
 
@@ -1418,17 +1440,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     companion object {
-        // Modest route compensation: headphone routes are capped by Android's safe-volume limit.
-        // The -1 dBFS limiter catches the extra peaks; lower these if it sounds squashed.
-        private const val SPEAKER_OUTPUT_GAIN = 1.41f   // ~+3 dB
-        private const val BLUETOOTH_OUTPUT_GAIN = 1.78f // ~+5 dB
-        private const val WIRED_HEADPHONE_OUTPUT_GAIN = 1.78f
-        private const val TARGET_LUFS = com.sonicmix.library.LoudnessAnalyzer.TARGET_LUFS // -10 LUFS
         private const val REPLAY_GAIN_REFERENCE_LUFS = -18f // ReplayGain 2.0 tag reference level
-        private const val MAX_BOOST_DB = 12f
         private const val MIN_GAIN_DB = -30f
-        private const val PEAK_CEILING = com.sonicmix.library.LoudnessAnalyzer.PEAK_CEILING // -1 dBFS: boost only while peaks stay below it
-        private const val LIMITER_ALLOWANCE = 1.41f     // ~+3 dB: the limiter may shave at most ~3 dB off a track's peaks
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
         private const val SESSION_SAVE_INTERVAL_MS = 10_000L
         @Volatile private var instance: PlaybackController? = null
