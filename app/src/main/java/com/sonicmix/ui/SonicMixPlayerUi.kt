@@ -1338,6 +1338,71 @@ LiquidGlassIconButton(
                         }
                         Spacer(Modifier.height(12.dp))
                         Spacer(Modifier.height(18.dp))
+                        var outRate by remember { mutableIntStateOf(audioPreferences.getInt("out_rate", 0)) }
+                        var outFormat by remember { mutableIntStateOf(audioPreferences.getInt("out_format", 0)) }
+                        var outExclusive by remember { mutableStateOf(audioPreferences.getBoolean("out_exclusive", false)) }
+                        val outStatus by produceState("") {
+                            while (true) {
+                                val started = NativeAudio.nativeGetStreamState() == NativeAudio.STREAM_STATE_STARTED
+                                value = if (!started) "尚未开始播放" else {
+                                    val fmtName = when (NativeAudio.nativeGetOutputFormat()) {
+                                        1 -> "16 位整数"; 2 -> "24 位整数"; 3 -> "32 位整数"; else -> "32 位浮点"
+                                    }
+                                    val how = when (NativeAudio.nativeGetOutputConfigStatus()) {
+                                        1 -> "原生"; 2 -> "系统转换"; 3 -> "不支持，已回退默认"; else -> "默认"
+                                    }
+                                    "当前输出：${NativeAudio.nativeGetOutputSampleRate()} Hz · $fmtName（$how）"
+                                }
+                                kotlinx.coroutines.delay(1000)
+                            }
+                        }
+                        val applyOutput = {
+                            audioPreferences.edit().putInt("out_rate", outRate).putInt("out_format", outFormat)
+                                .putBoolean("out_exclusive", outExclusive).apply()
+                            com.sonicmix.PlaybackController.peek()?.setOutputConfig(outRate, outFormat, outExclusive)
+                            Unit
+                        }
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Text("输出格式", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("强制指定采样率和位深，系统不支持时自动回退。修改后会从当前位置重新开始播放。蓝牙的采样率和位深由耳机编码决定，此处只对有线耳机、USB 解码器和扬声器有意义。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                            Spacer(Modifier.height(10.dp))
+                            Text("采样率", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            listOf(0 to "自动（48 kHz）", 44100 to "44.1 kHz", 48000 to "48 kHz", 96000 to "96 kHz", 192000 to "192 kHz").forEach { (value, label) ->
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .clickable { if (outRate != value) { outRate = value; applyOutput() } }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(selected = outRate == value, onClick = { if (outRate != value) { outRate = value; applyOutput() } })
+                                    Text(label, color = TextMain, fontSize = 13.sp)
+                                }
+                            }
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                            Text("位深", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            listOf(0 to "32 位浮点（默认）", 1 to "16 位整数", 2 to "24 位整数", 3 to "32 位整数").forEach { (value, label) ->
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .clickable { if (outFormat != value) { outFormat = value; applyOutput() } }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(selected = outFormat == value, onClick = { if (outFormat != value) { outFormat = value; applyOutput() } })
+                                    Text(label, color = TextMain, fontSize = 13.sp)
+                                }
+                            }
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.VolumeUp,
+                                title = "独占模式",
+                                description = "绕过系统混音直连设备，适合 USB 解码器；其他 App 可能暂时无声，不支持时自动回退",
+                                checked = outExclusive,
+                                onCheckedChange = { outExclusive = it; applyOutput() }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(outStatus, color = DeckB, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.height(18.dp))
                         var showRunLog by remember { mutableStateOf(false) }
                         var runLogText by remember { mutableStateOf("") }
                         val logContext = LocalContext.current
