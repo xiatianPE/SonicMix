@@ -309,26 +309,52 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
 
     /**
-     * Apply extra headroom compensation only when the opened Oboe stream is
-     * actually routed to a Bluetooth output. Unknown/unmatched routes fail
-     * closed to unity; this never guesses from connection presence alone.
+     * Apply extra gain compensation when the opened Oboe stream is actually routed
+     * to a headphone-class output (Bluetooth, wired headphones/headset, USB headset).
+     * These routes are capped by Android's safe-volume limit and drive low-impedance
+     * loads, so they sound quieter than the built-in speaker at the same level.
+     * The engine's look-ahead limiter protects against clipping. Unknown/unmatched
+     * routes (including the speaker) fail closed to unity.
      */
     private fun updateOutputRouteGain() {
         val streamDeviceId = runCatching { NativeAudio.nativeGetOutputDeviceId() }.getOrDefault(-1)
         val devices = runCatching {
             audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
         }.getOrDefault(emptyArray())
-        val output = devices.firstOrNull { it.id == streamDeviceId && it.isSink }
-        val isBluetoothOutput = output?.type in setOf(
+        val sinks = devices.filter { it.isSink }
+        val bluetoothTypes = setOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
             AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
             AudioDeviceInfo.TYPE_BLE_HEADSET,
             AudioDeviceInfo.TYPE_BLE_SPEAKER
         )
-        NativeAudio.nativeSetOutputRouteGain(if (isBluetoothOutput) BLUETOOTH_OUTPUT_GAIN else 1.0f)
+        val wiredTypes = setOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_USB_HEADSET
+        )
+        val matched = sinks.firstOrNull { it.id == streamDeviceId }
+        // AAudio often reports an id that does not match any AudioDeviceInfo when the
+        // stream follows the system default route. In that case fall back to the
+        // system's routing priority (wired/USB headset > Bluetooth > speaker) instead
+        // of silently staying at unity, which left headphones quiet.
+        val type = when {
+            matched != null -> matched.type
+            sinks.any { it.type in wiredTypes } -> sinks.first { it.type in wiredTypes }.type
+            sinks.any { it.type in bluetoothTypes } -> sinks.first { it.type in bluetoothTypes }.type
+            else -> -1
+        }
+        val isBluetoothOutput = type in bluetoothTypes
+        val isWiredHeadphoneOutput = type in wiredTypes
+        val routeGain = when {
+            isBluetoothOutput -> BLUETOOTH_OUTPUT_GAIN
+            isWiredHeadphoneOutput -> WIRED_HEADPHONE_OUTPUT_GAIN
+            else -> 1.0f
+        }
+        NativeAudio.nativeSetOutputRouteGain(routeGain)
         Log.i(
             "SonicMixRouteGain",
-            "streamDeviceId=$streamDeviceId type=${output?.type ?: -1} bluetooth=$isBluetoothOutput gain=${if (isBluetoothOutput) BLUETOOTH_OUTPUT_GAIN else 1.0f}"
+            "streamDeviceId=$streamDeviceId matched=${matched != null} sinks=${sinks.map { it.type }} type=$type bluetooth=$isBluetoothOutput wired=$isWiredHeadphoneOutput gain=$routeGain"
         )
     }
 
@@ -402,7 +428,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      * the engine's look-ahead limiter catches the remaining peaks.
      */
     private fun normalizationGain(track: Track): Float {
-        val tagGainDb = track.replayGainTrackDb?.takeIf { it.isFinite() }
+        val useAlbumTag = track.replayGainTrackDb?.isFinite() != true && track.replayGainAlbumDb?.isFinite() == true
+        val tagGainDb = (if (useAlbumTag) track.replayGainAlbumDb else track.replayGainTrackDb)?.takeIf { it.isFinite() }
         val measured = loudnessById[track.id]
         val gainDb: Float
         val peak: Float?
@@ -410,7 +437,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             // ReplayGain tags bring a track to -18 LUFS; shift to our target.
             tagGainDb != null -> {
                 gainDb = tagGainDb + (TARGET_LUFS - REPLAY_GAIN_REFERENCE_LUFS)
-                peak = track.replayGainTrackPeak ?: measured?.samplePeak
+                peak = (if (useAlbumTag) track.replayGainAlbumPeak else track.replayGainTrackPeak) ?: measured?.samplePeak
             }
             measured != null -> {
                 gainDb = TARGET_LUFS - measured.integratedLufs
@@ -422,6 +449,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (peak != null && peak.isFinite() && peak > 0f) gain = minOf(gain, PEAK_CEILING / peak)
         return gain.coerceIn(0.000001f, 64f)
     }
+
+    private fun hasReplayGainTag(track: Track): Boolean =
+        track.replayGainTrackDb?.isFinite() == true || track.replayGainAlbumDb?.isFinite() == true
 
     private fun applyDeckNormalization(deckIndex: Int, track: Track) {
         NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
@@ -455,7 +485,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     loudnessSuccesses++
                     Log.i("LoudnessPerf", "path=" + track.filePath + " sampleRate=0 channels=0 bitDepth=0 pcmEncoding=0 decodeMs=0 computeMs=0 totalMs=0 lufs=" + cached.integratedLufs + " gain=" + normalizationGain(track) + " cacheHit=true status=ok")
                 }
-                track.replayGainTrackDb?.isFinite() == true -> loudnessSuccesses++ // embedded gain is already usable
+                hasReplayGainTag(track) -> loudnessSuccesses++ // embedded gain is already usable
                 loudnessStore.isFailed(track) -> loudnessFailures++
                 else -> { pendingLoudnessTracks.addLast(track); loudnessBatch.add(track.id) }
             }
@@ -474,7 +504,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     /** Make sure a track gets measured. Urgent = a deck is about to play it, so skip the queue. */
     private fun ensureLoudness(track: Track, urgent: Boolean) {
         if (loudnessById.containsKey(track.id)) return
-        if (track.replayGainTrackDb?.isFinite() == true) return
+        if (hasReplayGainTag(track)) return
         if (loudnessStore.isFailed(track)) return
         if (loudnessInFlight.contains(track.id)) return
         pendingLoudnessTracks.remove(track)
@@ -1331,6 +1361,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     companion object {
         private const val BLUETOOTH_OUTPUT_GAIN = 1.5f
+        private const val WIRED_HEADPHONE_OUTPUT_GAIN = 2.0f
         private const val TARGET_LUFS = -11f            // louder than streaming (-14): headphone paths are capped by Android safe-volume limits
         private const val REPLAY_GAIN_REFERENCE_LUFS = -18f // ReplayGain 2.0 tag reference level
         private const val MAX_BOOST_DB = 15f
