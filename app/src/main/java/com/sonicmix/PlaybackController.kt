@@ -464,10 +464,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     /**
-     * Automatic loudness normalization, target [TARGET_LUFS] (same as Spotify / YouTube Music).
+     * Automatic loudness normalization, target [TARGET_LUFS] (same as Spotify / YouTube Music / Tidal).
      * Source priority: embedded ReplayGain track gain -> measured BS.1770 loudness -> unity until measured.
-     * Quiet tracks are boosted (up to [MAX_BOOST_DB]) as long as the peak stays under [PEAK_CEILING];
-     * the engine's look-ahead limiter catches the remaining peaks.
+     * Quiet tracks are boosted (up to [MAX_BOOST_DB]) only while the peak stays under [PEAK_CEILING]
+     * (-1 dBFS), so the boost itself never needs the limiter; the engine's look-ahead limiter is just
+     * a safety net.
      */
     private fun normalizationGain(track: Track): Float {
         val useAlbumTag = track.replayGainTrackDb?.isFinite() != true && track.replayGainAlbumDb?.isFinite() == true
@@ -1408,14 +1409,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     companion object {
-        private const val SPEAKER_OUTPUT_GAIN = 1.6f   // built-in speaker / unknown route (~+4 dB)
-        private const val BLUETOOTH_OUTPUT_GAIN = 1.9f
-        private const val WIRED_HEADPHONE_OUTPUT_GAIN = 2.0f
-        private const val TARGET_LUFS = -11f            // louder than streaming (-14): headphone paths are capped by Android safe-volume limits
+        // Modest route compensation: headphone routes are capped by Android's safe-volume limit.
+        // The -1 dBFS limiter catches the extra peaks; lower these if it sounds squashed.
+        private const val SPEAKER_OUTPUT_GAIN = 1.26f   // ~+2 dB
+        private const val BLUETOOTH_OUTPUT_GAIN = 1.41f // ~+3 dB
+        private const val WIRED_HEADPHONE_OUTPUT_GAIN = 1.41f
+        private const val TARGET_LUFS = com.sonicmix.library.LoudnessAnalyzer.TARGET_LUFS // -12 LUFS
         private const val REPLAY_GAIN_REFERENCE_LUFS = -18f // ReplayGain 2.0 tag reference level
-        private const val MAX_BOOST_DB = 15f
+        private const val MAX_BOOST_DB = 12f
         private const val MIN_GAIN_DB = -30f
-        private const val PEAK_CEILING = 1.26f          // +2 dBFS; the soft limiter handles what's above 0 dBFS
+        private const val PEAK_CEILING = com.sonicmix.library.LoudnessAnalyzer.PEAK_CEILING // -1 dBFS: boost only while peaks stay below it
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
         private const val SESSION_SAVE_INTERVAL_MS = 10_000L
         @Volatile private var instance: PlaybackController? = null
