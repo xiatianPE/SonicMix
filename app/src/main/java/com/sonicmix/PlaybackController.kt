@@ -308,6 +308,30 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
 
+    /**
+     * Apply extra headroom compensation only when the opened Oboe stream is
+     * actually routed to a Bluetooth output. Unknown/unmatched routes fail
+     * closed to unity; this never guesses from connection presence alone.
+     */
+    private fun updateOutputRouteGain() {
+        val streamDeviceId = runCatching { NativeAudio.nativeGetOutputDeviceId() }.getOrDefault(-1)
+        val devices = runCatching {
+            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
+        }.getOrDefault(emptyArray())
+        val output = devices.firstOrNull { it.id == streamDeviceId && it.isSink }
+        val isBluetoothOutput = output?.type in setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER
+        )
+        NativeAudio.nativeSetOutputRouteGain(if (isBluetoothOutput) BLUETOOTH_OUTPUT_GAIN else 1.0f)
+        Log.i(
+            "SonicMixRouteGain",
+            "streamDeviceId=$streamDeviceId type=${output?.type ?: -1} bluetooth=$isBluetoothOutput gain=${if (isBluetoothOutput) BLUETOOTH_OUTPUT_GAIN else 1.0f}"
+        )
+    }
+
     private fun deck(index: Int) = if (index == 0) deckA else deckB
 
     override fun scanMusic() {
@@ -791,6 +815,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         // engineStarted records the requested-running intent. Native recovery keeps
         // retrying after a failed open, so release() must still stop that intent.
         engineStarted = true
+        if (ready) updateOutputRouteGain()
         return ready
     }
 
@@ -823,6 +848,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun handleOutputAvailable() {
         engineStarted = true
+        updateOutputRouteGain()
         if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS || status == "正在恢复音频输出…") {
             status = "音频输出已恢复"
         }
@@ -1166,6 +1192,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             if (!restarted) {
                 Log.w("SonicMix", "Oboe output restart failed after route change")
             } else {
+                updateOutputRouteGain()
                 positionBaseMs = heldPosition
                 positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
                 if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS || status == "正在恢复音频输出…") {
@@ -1303,6 +1330,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     companion object {
+        private const val BLUETOOTH_OUTPUT_GAIN = 1.5f
         private const val TARGET_LUFS = -11f            // louder than streaming (-14): headphone paths are capped by Android safe-volume limits
         private const val REPLAY_GAIN_REFERENCE_LUFS = -18f // ReplayGain 2.0 tag reference level
         private const val MAX_BOOST_DB = 15f
