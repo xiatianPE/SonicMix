@@ -87,6 +87,10 @@ public:
     int64_t outputFrames() const noexcept { return outputFrames_.load(std::memory_order_relaxed); }
     int64_t outputLatencyFrames() noexcept;
     int32_t outputSampleRate() noexcept;
+    int32_t outputDeviceId() const noexcept { return cachedOutputDeviceId_.load(std::memory_order_acquire); }
+    void setOutputRouteGain(float gain) noexcept {
+        outputRouteGain_.store(std::clamp(gain, 1.0f, 2.0f), std::memory_order_relaxed);
+    }
 
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream*, void* audioData, int32_t numFrames) override;
@@ -117,7 +121,9 @@ private:
     std::atomic<int64_t> outputFrames_{0};
     std::atomic<int32_t> cachedSampleRate_{48000};
     std::atomic<int64_t> cachedLatencyFrames_{0};
-    std::atomic<int32_t> outputDeviceId_{-1};
+    std::atomic<int32_t> outputDeviceId_{-1}; // Requested device id (or -1 for system default).
+    std::atomic<int32_t> cachedOutputDeviceId_{-1}; // Actual device id reported by the opened Oboe stream.
+    std::atomic<float> outputRouteGain_{1.0f};
 
     // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
     std::array<float, (kLookaheadFrames + 1) * 2> limiterDelay_{};
