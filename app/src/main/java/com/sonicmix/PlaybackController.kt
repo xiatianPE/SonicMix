@@ -391,7 +391,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private fun assignDeckTrack(deckIndex: Int, track: Track) {
         deckTrackIds[deckIndex] = track.id
         applyDeckNormalization(deckIndex, track)
-        ensureLoudness(track, urgent = true)
     }
 
     private fun scheduleLoudnessAnalysis(items: List<Track>) {
