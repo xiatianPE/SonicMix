@@ -135,6 +135,22 @@ Java_com_sonicmix_audio_NativeAudio_nativeSetOutputRouteGain(JNIEnv*, jobject, j
     gEngine.setOutputRouteGain(gain);
 }
 extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetLimiterParams(JNIEnv*, jobject, jfloat ceilingDb, jfloat kneeDb, jfloat attackMs, jfloat releaseMs) {
+    gEngine.setLimiterParams(ceilingDb, kneeDb, attackMs, releaseMs);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetGlobalGainDb(JNIEnv*, jobject, jfloat db) {
+    gEngine.setGlobalGainDb(db);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetPrimeMs(JNIEnv*, jobject, jfloat ms) {
+    gEngine.setPrimeMs(ms);
+}
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeTakeLimiterMinGain(JNIEnv*, jobject) {
+    return gEngine.takeLimiterMinGainForUi();
+}
+extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeSetBluetoothOutput(JNIEnv*, jobject, jboolean enabled) {
     gEngine.setBluetoothOutput(enabled == JNI_TRUE);
 }

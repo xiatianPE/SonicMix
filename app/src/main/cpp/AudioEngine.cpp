@@ -12,17 +12,10 @@
 
 namespace sonicmix {
 namespace {
-// Safety limiter, modelled on what streaming/OS players do: a transparent look-ahead
-// peak limiter that only catches stray peaks (crossfade sums, boosted quiet tracks),
-// with a -1 dBFS ceiling (EBU R128 / AES TD1008 -1 dBTP guidance; Spotify, Apple and
-// YouTube all keep peaks at or below this). Loudness itself is handled upstream by
-// loudness normalization, so the limiter should rarely do more than a fraction of a dB.
-constexpr float kLimiterCeiling = 0.89125094f;  // -1.0 dBFS
-constexpr float kLimiterSoftKneeStart = 0.85f;  // ~ -1.4 dBFS: narrow knee, untouched below this
-constexpr float kLimiterSoftKneeWidth = kLimiterCeiling - kLimiterSoftKneeStart;
-// No blanket digital lift: vendors leave headroom to the system volume control.
-constexpr float kGlobalMasterGainDb = 0.0f;
-const float kGlobalMasterGainLinear = std::pow(10.0f, kGlobalMasterGainDb / 20.0f);
+// Safety limiter, modelled on what streaming/OS players do: a look-ahead peak limiter with a
+// ceiling (default -1 dBFS, EBU R128 / AES TD1008 guidance), a narrow soft knee and a fast
+// release. All parameters are runtime-tunable from the developer screen (see AudioEngine.h);
+// loudness itself is handled upstream by loudness normalization.
 }
 
 bool RingBuffer::write(const float* src, uint32_t frames) noexcept {
@@ -675,7 +668,7 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
     const float ga = gains_[0].load(std::memory_order_relaxed);
     const float gb = gains_[1].load(std::memory_order_relaxed);
     const float master = masterGain_.load(std::memory_order_relaxed) *
-        outputRouteGain_.load(std::memory_order_relaxed) * kGlobalMasterGainLinear;
+        outputRouteGain_.load(std::memory_order_relaxed) * globalGain_.load(std::memory_order_relaxed);
     if (wasPaused_) {
         wasPaused_ = false;
         resumeRampTotalFrames_ = std::max<uint32_t>(
@@ -704,7 +697,7 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
     // Pre-buffer ~150 ms before a freshly started/sought deck is consumed (give up after
     // 1.5 s so very short tracks or a slow decoder still start). A preloaded deck that is
     // already full primes instantly.
-    const uint32_t primeFrames = std::max<uint32_t>(1u, static_cast<uint32_t>(outputRate * 0.150f));
+    const uint32_t primeFrames = std::max<uint32_t>(1u, static_cast<uint32_t>(outputRate * (primeMs_.load(std::memory_order_relaxed) / 1000.0f)));
     const uint32_t primeTimeout = static_cast<uint32_t>(outputRate * 1.5f);
     float* const deckOut[2] = {a.data(), b.data()};
     const float deckGain[2] = {ga, gb};
@@ -724,8 +717,11 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
 
     // The delayed window provides 2 ms of lookahead. Smooth gain changes avoid
     // the broadband distortion caused by an instantaneous limiter attack.
-    const float attackCoeff = std::exp(-1.0f / (0.0012f * outputRate)); // 1.2 ms (~8 time constants inside the 10 ms look-ahead)
-    const float releaseCoeff = std::exp(-1.0f / (0.070f * outputRate)); // 70 ms: fast release so only the peak is shaved; a longer release ducks the whole mix between beats
+    const float attackCoeff = std::exp(-1.0f / (limiterAttackMs_.load(std::memory_order_relaxed) * 0.001f * outputRate));
+    const float releaseCoeff = std::exp(-1.0f / (limiterReleaseMs_.load(std::memory_order_relaxed) * 0.001f * outputRate));
+    const float limiterCeiling = limiterCeiling_.load(std::memory_order_relaxed);
+    const float kneeStart = limiterCeiling * std::pow(10.0f, -limiterKneeDb_.load(std::memory_order_relaxed) / 20.0f);
+    const float kneeWidth = std::max(limiterCeiling - kneeStart, 1.0e-4f);
     float chunkMinGain = 1.0f;
     for (int frame = 0; frame < numFrames; ++frame) {
         const uint32_t write = limiterWrite_;
@@ -773,14 +769,12 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
         limiterPeakValues_[insert] = framePeak;
         ++limiterPeakCount_;
         const float peak = limiterPeakValues_[limiterPeakHead_];
-        // Soft knee starts at ~-1.4 dBFS; ordinary peaks below 0.85 are untouched.
-        // The rational knee has a continuous slope and asymptotically approaches the
-        // -1 dBFS ceiling, so limited output never exceeds kLimiterCeiling.
+        // Rational soft knee: untouched below kneeStart, continuous slope, and it
+        // asymptotically approaches the ceiling so limited output never exceeds it.
         float softPeak = peak;
-        if (peak > kLimiterSoftKneeStart) {
-            const float over = (peak - kLimiterSoftKneeStart) / kLimiterSoftKneeWidth;
-            softPeak = kLimiterSoftKneeStart +
-                       kLimiterSoftKneeWidth * (over / (1.0f + over));
+        if (peak > kneeStart) {
+            const float over = (peak - kneeStart) / kneeWidth;
+            softPeak = kneeStart + kneeWidth * (over / (1.0f + over));
         }
         const float targetGain = peak > 0.0f ? std::min(1.0f, softPeak / peak) : 1.0f;
         if (targetGain < limiterGain_) {
@@ -807,6 +801,9 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
     }
     if (chunkMinGain < limiterMinGain_.load(std::memory_order_relaxed)) {
         limiterMinGain_.store(chunkMinGain, std::memory_order_relaxed);
+    }
+    if (chunkMinGain < limiterMinGainUi_.load(std::memory_order_relaxed)) {
+        limiterMinGainUi_.store(chunkMinGain, std::memory_order_relaxed);
     }
 }
 } // namespace sonicmix

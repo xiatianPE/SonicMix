@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -99,6 +100,23 @@ public:
         outputRouteGain_.store(std::clamp(gain, 1.0f, 4.0f), std::memory_order_relaxed);
     }
     void setBluetoothOutput(bool enabled) noexcept;
+    // Developer tuning (all lock-free; safe to call from any thread while playing).
+    void setLimiterParams(float ceilingDb, float kneeDb, float attackMs, float releaseMs) noexcept {
+        limiterCeiling_.store(std::pow(10.0f, std::clamp(ceilingDb, -6.0f, 0.0f) / 20.0f), std::memory_order_relaxed);
+        limiterKneeDb_.store(std::clamp(kneeDb, 0.0f, 6.0f), std::memory_order_relaxed);
+        limiterAttackMs_.store(std::clamp(attackMs, 0.2f, 2.5f), std::memory_order_relaxed);
+        limiterReleaseMs_.store(std::clamp(releaseMs, 5.0f, 1000.0f), std::memory_order_relaxed);
+    }
+    void setGlobalGainDb(float db) noexcept {
+        globalGain_.store(std::pow(10.0f, std::clamp(db, -12.0f, 12.0f) / 20.0f), std::memory_order_relaxed);
+    }
+    void setPrimeMs(float ms) noexcept {
+        primeMs_.store(std::clamp(ms, 0.0f, 1000.0f), std::memory_order_relaxed);
+    }
+    // Worst (lowest) limiter gain since the last call; dedicated to the developer screen.
+    float takeLimiterMinGainForUi() noexcept {
+        return limiterMinGainUi_.exchange(1.0f, std::memory_order_relaxed);
+    }
     bool setOutputConfig(int32_t rate, int32_t format, bool exclusive, bool reopen);
     int32_t outputFormat() const noexcept { return cachedFormat_.load(std::memory_order_acquire); }
     int32_t configStatus() const noexcept { return configStatus_.load(std::memory_order_acquire); }
@@ -148,6 +166,13 @@ private:
     std::atomic<int32_t> cachedFormat_{0};
     // Diagnostics written by the RT callback (relaxed atomics only).
     std::atomic<float> limiterMinGain_{1.0f};
+    std::atomic<float> limiterMinGainUi_{1.0f};
+    std::atomic<float> limiterCeiling_{0.89125094f}; // -1 dBFS
+    std::atomic<float> limiterKneeDb_{0.4f};
+    std::atomic<float> limiterAttackMs_{1.2f};
+    std::atomic<float> limiterReleaseMs_{70.0f};
+    std::atomic<float> globalGain_{1.0f};
+    std::atomic<float> primeMs_{150.0f};
     std::atomic<int32_t> maxCallbackFrames_{0};
 
     // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
