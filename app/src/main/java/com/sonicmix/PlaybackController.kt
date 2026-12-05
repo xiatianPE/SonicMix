@@ -185,6 +185,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private lateinit var deckA: MediaCodecDeck
     private lateinit var deckB: MediaCodecDeck
     private val handler = Handler(Looper.getMainLooper())
+    private val appLogInit = AppLog.init(context.applicationContext)
     private var routeRestartInFlight = false
     private var routeRestartPending = false
     private val routeRestartRunnable = Runnable { performOutputRestartAfterRouteChange() }
@@ -200,13 +201,17 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                             val stats = NativeAudio.nativeGetDeckStats(deckIndex)
                             val available = stats.getOrNull(2) ?: -1L
                             Log.w("SonicMixAudio", "Deck $deckIndex underrun +${count - lastUnderrunFrames[deckIndex]} frames (total=$count, ringAvailable=$available)")
+                            AppLog.w("欠载", "Deck $deckIndex +${count - lastUnderrunFrames[deckIndex]} 帧 (累计 $count, 环形缓冲剩余 $available 帧) — 解码/重采样没跟上")
                             lastUnderrunFrames[deckIndex] = count
                         }
                     }
+                    val snapTrack = tracks.getOrNull(currentIndex)
+                    AppLog.i("状态", "pos=${positionMs / 1000}s deck=$activeDeck 欠载帧=${NativeAudio.nativeGetUnderrunFrames(0)}/${NativeAudio.nativeGetUnderrunFrames(1)} 环形=${NativeAudio.nativeGetDeckStats(activeDeck).getOrNull(2) ?: -1} 曲目=${snapTrack?.title ?: "?"} | ${NativeAudio.nativeGetStreamInfo()}")
                     val xRuns = NativeAudio.nativeGetXRunCount()
                     if (xRuns >= 0) {
                         if (lastOutputXRunCount >= 0 && xRuns > lastOutputXRunCount) {
                             Log.w("SonicMixAudio", "Oboe output XRun +${xRuns - lastOutputXRunCount} (total=$xRuns)")
+                            AppLog.w("XRun", "输出端 +${xRuns - lastOutputXRunCount} (累计 $xRuns) — 输出缓冲被读空")
                         }
                         lastOutputXRunCount = xRuns
                     }
@@ -363,6 +368,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         NativeAudio.nativeSetOutputRouteGain(routeGain)
         NativeAudio.nativeSetBluetoothOutput(isBluetoothOutput)
+        AppLog.i("路由", "类型=$type 蓝牙=$isBluetoothOutput 有线=$isWiredHeadphoneOutput 路由增益=$routeGain 流设备=$streamDeviceId 匹配=${matched != null} | ${NativeAudio.nativeGetStreamInfo()}")
         Log.i(
             "SonicMixRouteGain",
             "streamDeviceId=$streamDeviceId matched=${matched != null} sinks=${sinks.map { it.type }} type=$type bluetooth=$isBluetoothOutput wired=$isWiredHeadphoneOutput gain=$routeGain"
