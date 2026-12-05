@@ -18,6 +18,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.tan
@@ -191,7 +192,11 @@ object LoudnessAnalyzer {
             AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
             else -> 0
         }
-        val gain = result?.let { Math.pow(10.0, (-14.0 - it.integratedLufs) / 20.0) }
+        val gain = result?.let {
+            var value = Math.pow(10.0, (-14.0 - it.integratedLufs).coerceIn(-30.0, 12.0) / 20.0)
+            if (it.samplePeak > 0f) value = minOf(value, 1.26 / it.samplePeak)
+            value
+        }
         Log.i("LoudnessPerf", "path=" + path + " sampleRate=" + rate + " channels=" + channels + " bitDepth=" + bitDepth + " pcmEncoding=" + encoding + " decodeMs=" + decodeMs + " computeMs=" + computeMs + " totalMs=" + totalMs + " lufs=" + (result?.integratedLufs?.toString() ?: "null") + " gain=" + (gain?.toString() ?: "null") + " cacheHit=false status=" + status)
     }
 
