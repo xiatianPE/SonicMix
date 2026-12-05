@@ -367,6 +367,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             else -> SPEAKER_OUTPUT_GAIN
         }
         NativeAudio.nativeSetOutputRouteGain(routeGain)
+        // Normalization headroom depends on the route gain; re-apply for tracks already on a deck.
+        if (routeGainLinear != routeGain) {
+            routeGainLinear = routeGain
+            deckTrackIds.forEachIndexed { deckIndex, id ->
+                if (id != null) tracksSnapshot.firstOrNull { it.id == id }?.let { applyDeckNormalization(deckIndex, it) }
+            }
+        }
         NativeAudio.nativeSetBluetoothOutput(isBluetoothOutput)
         AppLog.i("路由", "类型=$type 蓝牙=$isBluetoothOutput 有线=$isWiredHeadphoneOutput 路由增益=$routeGain 流设备=$streamDeviceId 匹配=${matched != null} | ${NativeAudio.nativeGetStreamInfo()}")
         Log.i(
@@ -374,6 +381,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             "streamDeviceId=$streamDeviceId matched=${matched != null} sinks=${sinks.map { it.type }} type=$type bluetooth=$isBluetoothOutput wired=$isWiredHeadphoneOutput gain=$routeGain"
         )
     }
+
+    @Volatile private var routeGainLinear = 1f
 
     private fun deck(index: Int) = if (index == 0) deckA else deckB
 
@@ -489,7 +498,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             else -> return 1f // not measured yet; the urgent analysis will update this shortly
         }
         var gain = Math.pow(10.0, gainDb.coerceIn(MIN_GAIN_DB, MAX_BOOST_DB).toDouble() / 20.0).toFloat()
-        if (peak != null && peak.isFinite() && peak > 0f) gain = minOf(gain, PEAK_CEILING / peak)
+        if (peak != null && peak.isFinite() && peak > 0f) gain = minOf(gain, PEAK_CEILING * LIMITER_ALLOWANCE / (peak * routeGainLinear))
         return gain.coerceIn(0.000001f, 64f)
     }
 
@@ -1419,6 +1428,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private const val MAX_BOOST_DB = 12f
         private const val MIN_GAIN_DB = -30f
         private const val PEAK_CEILING = com.sonicmix.library.LoudnessAnalyzer.PEAK_CEILING // -1 dBFS: boost only while peaks stay below it
+        private const val LIMITER_ALLOWANCE = 1.12f     // ~+1 dB: the limiter may shave at most ~1 dB off a track's peaks
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
         private const val SESSION_SAVE_INTERVAL_MS = 10_000L
         @Volatile private var instance: PlaybackController? = null
