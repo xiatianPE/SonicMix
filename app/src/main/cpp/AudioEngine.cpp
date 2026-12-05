@@ -94,7 +94,16 @@ AudioEngine::~AudioEngine() {
 }
 
 bool AudioEngine::openStreamLocked() {
-    if (stream_) return true;
+    if (stream_) {
+        const auto state = stream_->getState();
+        if (state == oboe::StreamState::Starting || state == oboe::StreamState::Started) {
+            return true;
+        }
+        stream_->close();
+        stream_.reset();
+        cachedSampleRate_.store(48000, std::memory_order_release);
+        cachedLatencyFrames_.store(0, std::memory_order_release);
+    }
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
@@ -133,16 +142,26 @@ bool AudioEngine::openStreamLocked() {
 }
 
 bool AudioEngine::start() {
-    std::lock_guard<std::mutex> lock(streamMutex_);
-    engineEnabled_.store(true, std::memory_order_release);
-    const bool ok = openStreamLocked();
-    if (!ok) engineEnabled_.store(false, std::memory_order_release);
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lock(streamMutex_);
+        engineEnabled_.store(true, std::memory_order_release);
+        ok = openStreamLocked();
+    }
+    if (ok) {
+        consecutiveRecoveryFailures_.store(0, std::memory_order_release);
+        notifyRecoveryState(kRecoveryStateAvailable, 0);
+    } else {
+        notifyRecoveryState(kRecoveryStateRecovering, 0);
+        requestRecovery();
+    }
     return ok;
 }
 
 void AudioEngine::stop() {
     engineEnabled_.store(false, std::memory_order_release);
     recoveryRequested_.store(false, std::memory_order_release);
+    recoveryCv_.notify_one();
     std::lock_guard<std::mutex> lock(streamMutex_);
     if (stream_) {
         stream_->requestStop();
@@ -157,16 +176,26 @@ void AudioEngine::stop() {
 bool AudioEngine::restart() {
     engineEnabled_.store(true, std::memory_order_release);
     recoveryRequested_.store(false, std::memory_order_release);
-    std::lock_guard<std::mutex> lock(streamMutex_);
-    if (stream_) {
-        stream_->requestStop();
-        stream_->close();
-        stream_.reset();
-        cachedSampleRate_.store(48000, std::memory_order_release);
-        cachedLatencyFrames_.store(0, std::memory_order_release);
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lock(streamMutex_);
+        if (stream_) {
+            stream_->requestStop();
+            stream_->close();
+            stream_.reset();
+            cachedSampleRate_.store(48000, std::memory_order_release);
+            cachedLatencyFrames_.store(0, std::memory_order_release);
+        }
+        ok = openStreamLocked();
     }
-    const bool ok = openStreamLocked();
-    if (!ok) engineEnabled_.store(false, std::memory_order_release);
+    if (ok) {
+        consecutiveRecoveryFailures_.store(0, std::memory_order_release);
+        notifyRecoveryState(kRecoveryStateAvailable, 0);
+    } else {
+        notifyRecoveryState(kRecoveryStateRecovering,
+                            consecutiveRecoveryFailures_.load(std::memory_order_acquire));
+        requestRecovery();
+    }
     return ok;
 }
 
@@ -185,13 +214,23 @@ bool AudioEngine::setOutputDeviceId(int32_t deviceId) {
         cachedSampleRate_.store(48000, std::memory_order_release);
         cachedLatencyFrames_.store(0, std::memory_order_release);
     }
-    if (openStreamLocked()) return true;
+    if (openStreamLocked()) {
+        consecutiveRecoveryFailures_.store(0, std::memory_order_release);
+        notifyRecoveryState(kRecoveryStateAvailable, 0);
+        return true;
+    }
 
     // Keep playback usable if the selected route disappeared during switching.
     outputDeviceId_.store(previousDeviceId, std::memory_order_release);
     if (openStreamLocked()) {
+        consecutiveRecoveryFailures_.store(0, std::memory_order_release);
+        notifyRecoveryState(kRecoveryStateAvailable, 0);
         SM_LOGW("Requested output device %d unavailable; restored device %d",
                 deviceId, previousDeviceId);
+    } else {
+        notifyRecoveryState(kRecoveryStateRecovering,
+                            consecutiveRecoveryFailures_.load(std::memory_order_acquire));
+        requestRecovery();
     }
     return false;
 }
@@ -279,17 +318,34 @@ int32_t AudioEngine::outputSampleRate() noexcept {
     return cachedSampleRate_.load(std::memory_order_acquire);
 }
 
+void AudioEngine::requestRecovery() noexcept {
+    if (!engineEnabled_.load(std::memory_order_acquire) ||
+        shuttingDown_.load(std::memory_order_acquire)) return;
+    recoveryRequested_.store(true, std::memory_order_release);
+    recoveryCv_.notify_one();
+}
+
+void AudioEngine::notifyRecoveryState(int32_t state, int32_t failures) noexcept {
+    const auto callback = recoveryStateCallback_.load(std::memory_order_acquire);
+    if (callback) callback(state, failures);
+}
+
 void AudioEngine::onErrorAfterClose(oboe::AudioStream*, oboe::Result error) {
     // Oboe error callback is not the audio data callback. Do not reopen inline:
     // signal the dedicated control thread, which serializes stream lifecycle.
     if (!engineEnabled_.load(std::memory_order_acquire)) return;
     SM_LOGW("Oboe onErrorAfterClose: %s; scheduling stream recovery",
             oboe::convertToText(error));
-    recoveryRequested_.store(true, std::memory_order_release);
-    recoveryCv_.notify_one();
+    notifyRecoveryState(kRecoveryStateRecovering,
+                        consecutiveRecoveryFailures_.load(std::memory_order_acquire));
+    requestRecovery();
 }
 
 void AudioEngine::recoveryLoop() {
+    constexpr int32_t kUnavailableFailureThreshold = 5;
+    constexpr int64_t kInitialBackoffMs = 200;
+    constexpr int64_t kMaximumBackoffMs = 2000;
+
     while (!shuttingDown_.load(std::memory_order_acquire)) {
         std::unique_lock<std::mutex> waitLock(recoveryMutex_);
         recoveryCv_.wait(waitLock, [this] {
@@ -300,27 +356,60 @@ void AudioEngine::recoveryLoop() {
         if (shuttingDown_.load(std::memory_order_acquire)) break;
         if (!recoveryRequested_.exchange(false, std::memory_order_acq_rel)) continue;
 
-        bool opened = false;
-        for (int attempt = 0; attempt < 10 && !shuttingDown_.load(); ++attempt) {
-            if (!engineEnabled_.load(std::memory_order_acquire)) break;
+        int64_t backoffMs = kInitialBackoffMs;
+        while (!shuttingDown_.load(std::memory_order_acquire) &&
+               engineEnabled_.load(std::memory_order_acquire)) {
+            bool opened = false;
             {
                 std::lock_guard<std::mutex> lock(streamMutex_);
                 if (!engineEnabled_.load(std::memory_order_acquire)) break;
                 if (stream_) {
-                    stream_->close();
-                    stream_.reset();
-                    cachedSampleRate_.store(48000, std::memory_order_release);
-                    cachedLatencyFrames_.store(0, std::memory_order_release);
+                    const auto state = stream_->getState();
+                    if (state == oboe::StreamState::Starting ||
+                        state == oboe::StreamState::Started) {
+                        opened = true;
+                    } else {
+                        stream_->close();
+                        stream_.reset();
+                        cachedSampleRate_.store(48000, std::memory_order_release);
+                        cachedLatencyFrames_.store(0, std::memory_order_release);
+                    }
                 }
-                opened = openStreamLocked();
+                if (!opened) opened = openStreamLocked();
             }
+
             if (opened) {
-                SM_LOGW("Oboe stream recovered after %d attempt(s)", attempt + 1);
+                consecutiveRecoveryFailures_.store(0, std::memory_order_release);
+                notifyRecoveryState(kRecoveryStateAvailable, 0);
+                SM_LOGW("Oboe stream recovered");
                 break;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+            const int32_t failures =
+                consecutiveRecoveryFailures_.fetch_add(1, std::memory_order_acq_rel) + 1;
+            if (failures == 1) {
+                notifyRecoveryState(kRecoveryStateRecovering, failures);
+            } else if (failures == kUnavailableFailureThreshold) {
+                notifyRecoveryState(kRecoveryStateUnavailable, failures);
+            }
+
+            std::unique_lock<std::mutex> retryLock(recoveryMutex_);
+            recoveryCv_.wait_for(
+                retryLock,
+                std::chrono::milliseconds(backoffMs),
+                [this] {
+                    return shuttingDown_.load(std::memory_order_acquire) ||
+                           !engineEnabled_.load(std::memory_order_acquire) ||
+                           recoveryRequested_.load(std::memory_order_acquire);
+                });
+            if (shuttingDown_.load(std::memory_order_acquire) ||
+                !engineEnabled_.load(std::memory_order_acquire)) break;
+            if (recoveryRequested_.exchange(false, std::memory_order_acq_rel)) {
+                backoffMs = kInitialBackoffMs;
+            } else {
+                backoffMs = std::min(backoffMs * 2, kMaximumBackoffMs);
+            }
         }
-        if (!opened) SM_LOGE("Oboe recovery failed after 10 attempts");
     }
 }
 
