@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonicmix.audio.AudioTuning
+import com.sonicmix.PlaybackController
 import com.sonicmix.audio.NativeAudio
 import kotlinx.coroutines.delay
 import kotlin.math.log10
@@ -40,6 +42,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
     // 限幅器实时读数：每 0.5 秒取一次"这段时间里压得最狠的瞬间"。
     var nowDb by remember { mutableFloatStateOf(0f) }
     var worstDb by remember { mutableFloatStateOf(0f) }
+    var normText by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         val recent = ArrayDeque<Float>()
         while (true) {
@@ -49,6 +52,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
             if (recent.size > 20) recent.removeFirst() // ≈ 最近 10 秒
             nowDb = db
             worstDb = recent.fold(0f) { acc, x -> max(acc, x) }
+            normText = PlaybackController.peek()?.describeNormalization().orEmpty()
             delay(500)
         }
     }
@@ -77,6 +81,8 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                 Text("最近 10 秒最大压缩", color = Muted, fontSize = 12.sp)
                 Text("%.1f dB".format(worstDb), color = DeckA, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
+            Spacer(Modifier.height(6.dp))
+            Text(normText, color = TextMain, fontSize = 11.sp, lineHeight = 15.sp)
             Spacer(Modifier.height(4.dp))
             Text(
                 "0 dB 表示限幅器没动；越大说明被压得越狠。放歌时观察，一般想保持在 2 dB 以内。",
@@ -112,10 +118,21 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
             DevSlider("目标响度", "越大越响。−14 是主流流媒体，−11 是 Spotify 响亮模式。",
                 v.targetLufs, -20f..-6f, 0.5f, "%.1f LUFS") { set(v.copy(targetLufs = it)) }
             DevDivider()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("按峰值限制提升", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    Text(
+                        "开：峰值高的歌不会被抬过“天花板 + 限幅余量”，限幅器压得少，但这些歌调目标响度没用。关：永远按目标响度来，想多响有多响，由限幅器兜底。",
+                        color = Muted, fontSize = 10.sp, lineHeight = 14.sp
+                    )
+                }
+                Switch(checked = v.peakAwareBoost, onCheckedChange = { set(v.copy(peakAwareBoost = it)) })
+            }
+            DevDivider()
             DevSlider("最大提升", "安静的歌最多被抬高多少 dB。",
                 v.maxBoostDb, 0f..18f, 1f, "%.0f dB") { set(v.copy(maxBoostDb = it)) }
             DevDivider()
-            DevSlider("限幅余量", "允许限幅器削掉多少 dB 的峰值。越大越响，但压缩越明显；0 表示基本不让限幅器工作。",
+            DevSlider("限幅余量", "“按峰值限制提升”开启时生效：峰值高的歌最多让限幅器削掉多少 dB。越大越响，压缩越明显。",
                 v.limiterAllowanceDb, 0f..6f, 0.5f, "%.1f dB") { set(v.copy(limiterAllowanceDb = it)) }
         }
 
@@ -132,7 +149,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
             DevSlider("有线耳机增益", "有线/USB 耳机路由的额外增益。",
                 v.wiredGainDb, 0f..12f, 0.5f, "+%.1f dB") { set(v.copy(wiredGainDb = it)) }
             DevDivider()
-            DevSlider("全局增益", "对所有路由生效，在限幅器之前。",
+            DevSlider("全局增益", "对所有路由生效，叠加在归一化之后、限幅器之前，调它一定会改变音量。",
                 v.globalGainDb, -6f..6f, 0.5f, "%+.1f dB") { set(v.copy(globalGainDb = it)) }
         }
 
