@@ -100,7 +100,7 @@ void AudioEngine::applyOutputBufferSizeLocked() noexcept {
     if (burstFrames <= 0 || capacityFrames <= 0) return;
 
     const int32_t burstCount =
-        bluetoothOutput_.load(std::memory_order_acquire) ? 8 : 4;
+        bluetoothOutput_.load(std::memory_order_acquire) ? 16 : 4;
     const int32_t requestedFrames = static_cast<int32_t>(
         std::min<int64_t>(static_cast<int64_t>(burstFrames) * burstCount,
                           capacityFrames));
@@ -112,10 +112,20 @@ void AudioEngine::applyOutputBufferSizeLocked() noexcept {
 }
 
 void AudioEngine::setBluetoothOutput(bool enabled) noexcept {
-    bluetoothOutput_.store(enabled, std::memory_order_release);
+    const bool changed = bluetoothOutput_.exchange(enabled, std::memory_order_acq_rel) != enabled;
     std::lock_guard<std::mutex> lock(streamMutex_);
-    // Route classification is performed on the controller thread, never in
-    // the real-time callback. Resize the active stream without reopening it.
+    // Performance mode can only be chosen when a stream is opened, so reopen once
+    // when the route class flips (speaker <-> Bluetooth). Never from the RT callback.
+    if (changed && engineEnabled_.load(std::memory_order_acquire) && stream_) {
+        stream_->requestStop();
+        stream_->close();
+        stream_.reset();
+        cachedOutputDeviceId_.store(-1, std::memory_order_release);
+        cachedSampleRate_.store(48000, std::memory_order_release);
+        cachedLatencyFrames_.store(0, std::memory_order_release);
+        if (!openStreamLocked()) requestRecovery();
+        return;
+    }
     applyOutputBufferSizeLocked();
 }
 
@@ -133,7 +143,9 @@ bool AudioEngine::openStreamLocked() {
     }
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
-        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+        ->setPerformanceMode(bluetoothOutput_.load(std::memory_order_acquire)
+                                 ? oboe::PerformanceMode::None
+                                 : oboe::PerformanceMode::LowLatency)
         ->setSharingMode(oboe::SharingMode::Shared)
         ->setUsage(oboe::Usage::Media)
         ->setContentType(oboe::ContentType::Music)
@@ -481,7 +493,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         return oboe::DataCallbackResult::Continue;
     }
 
-    constexpr int kMaxCallbackFrames = 2048;
+    constexpr int kMaxCallbackFrames = 4096;
     if (numFrames > kMaxCallbackFrames) {
         std::fill(out, out + numFrames * 2, 0.0f);
         return oboe::DataCallbackResult::Continue;
