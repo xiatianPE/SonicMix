@@ -52,6 +52,12 @@ object NativeAudio {
     external fun nativeGetOutputDeviceId(): Int
     external fun nativeSetOutputRouteGain(gain: Float)
     external fun nativeSetBluetoothOutput(enabled: Boolean)
+    /** Developer tuning: ceiling dBFS, knee width dB, attack ms, release ms. */
+    external fun nativeSetLimiterParams(ceilingDb: Float, kneeDb: Float, attackMs: Float, releaseMs: Float)
+    external fun nativeSetGlobalGainDb(db: Float)
+    external fun nativeSetPrimeMs(ms: Float)
+    /** Lowest limiter gain (linear, 1.0 = untouched) since the previous call. */
+    external fun nativeTakeLimiterMinGain(): Float
     external fun nativeGetStreamInfo(): String
     /** rate 0 = default 48 kHz; format 0=float 1=int16 2=int24 3=int32. */
     external fun nativeSetOutputConfig(rate: Int, format: Int, exclusive: Boolean, reopen: Boolean): Boolean
