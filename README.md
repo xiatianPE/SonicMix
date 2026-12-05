@@ -27,8 +27,10 @@ No `.gitmodules` file is required. The current FIR resampler is implemented in K
 Linux / macOS:
 
 ```bash
-./gradlew --no-daemon assembleDebug
+./gradlew --no-daemon assembleDebug assembleRelease bundleRelease
 ```
+
+Before each repair commit, run the same full command; do not keep a commit whose build or CI is red.
 
 Windows:
 
@@ -55,7 +57,7 @@ git commit -m "Update Gradle wrapper"
 
 GitHub Actions workflow: `.github/workflows/android-ci.yml`.
 
-The workflow checks out the committed wrapper, installs JDK 17, Android SDK Platform 35, NDK 27.2.12479018 and CMake 3.22.1, then runs `./gradlew --no-daemon --stacktrace assembleDebug`. It does not install a separate Gradle distribution or generate a wrapper during CI. A successful run uploads the debug APK as an Actions artifact.
+The workflow checks out the committed wrapper, installs JDK 17, Android SDK Platform 35, NDK 27.2.12479018 and CMake 3.22.1, runs `python3 scripts/verify_audio_recovery.py`, then runs `./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease`. It does not install a separate Gradle distribution or generate a wrapper during CI. A successful run uploads the debug APK, release APK and AAB as Actions artifacts.
 
 ## Audio pipeline notes
 
@@ -66,7 +68,12 @@ The workflow checks out the committed wrapper, installs JDK 17, Android SDK Plat
 - A stateful 32-tap windowed-sinc FIR converts decoded PCM to 48 kHz. Its phase and history are retained between MediaCodec output buffers.
 - The output bus has a stereo-linked 5 ms look-ahead limiter with instant attack and an 80 ms release.
 - Ring-buffer underruns are counted in native code and periodically logged from the Kotlin control thread.
-- Audio focus supports pause, duck and resume. Becoming-noisy pauses playback; audio-device changes request an Oboe stream restart. Oboe `onErrorAfterClose` also signals a dedicated recovery thread.
+- Audio focus supports pause, duck and resume. Becoming-noisy pauses playback; audio-device changes request an Oboe stream restart.
+- The native `engineEnabled_` flag records expected-running intent. Only an explicit `stop()` clears it; a failed open or restart schedules recovery instead of disabling future retries.
+- The dedicated recovery thread retries indefinitely with exponential backoff from 200 ms up to 2 s. After five consecutive failures it reports output unavailable, but keeps retrying; a successful open resets the failure counter.
+- Recovery state is sent to Kotlin from the recovery thread through JNI. The recovery thread attaches to the JVM as needed and detaches afterward. The Oboe data callback never calls JNI, allocates, locks or logs.
+- Kotlin checks `nativeGetStreamState()` before play/resume. Only Oboe `Starting` and `Started` are accepted; any other state triggers a start/restart on `Dispatchers.IO`. If recovery remains unavailable, the library and full player show `音频输出不可用 · 点击重试`.
+- `scripts/verify_audio_recovery.py` is an automatically run source-level regression check for retry intent, capped backoff, JNI thread attachment, play/resume state checks, UI retry wiring, real-time callback restrictions and the RingBuffer generation handshake.
 
 ## Real-device validation checklist
 
@@ -81,3 +88,7 @@ The workflow checks out the committed wrapper, installs JDK 17, Android SDK Plat
 9. While playing, trigger another app's audio focus gain, transient loss and duck request; verify pause, resume and duck behavior.
 10. Unplug wired headphones, connect/disconnect Bluetooth and switch Bluetooth routes; verify pause on becoming-noisy and automatic Oboe stream recovery.
 11. Lock/unlock the device and background/foreground the app; verify playback and focus state remain coherent.
+12. While playing, disconnect the active output route or disable Bluetooth. Confirm playback position is held, automatic recovery retries continue, and successful recovery resumes from the held position.
+13. With output unavailable, verify the library and full player show “音频输出不可用 · 点击重试”; tap “点击重试” and confirm the existing track resumes without restarting the app.
+14. Repeat a route failure while paused; confirm recovery does not unpause playback. Stop/release during backoff and confirm the recovery thread does not reopen the stream afterward.
+15. Verify the Oboe data callback remains free of JNI, locks, logging and heap allocation; confirm RingBuffer producer/consumer ownership and generation-based clear behavior remain unchanged.

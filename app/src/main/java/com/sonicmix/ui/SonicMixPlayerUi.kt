@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
 import coil.compose.AsyncImage
+import com.sonicmix.AUDIO_OUTPUT_UNAVAILABLE_STATUS
 import com.sonicmix.audio.NativeAudio
 import com.sonicmix.library.Track
 import com.sonicmix.library.LyricLine
@@ -134,6 +135,7 @@ fun SonicMixPlayerUi(
     onCrossfadeChange: (Float) -> Unit,
     onTogglePlayback: () -> Unit,
     onAutoMixChange: (Boolean) -> Unit,
+    onRetryAudioOutput: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -336,7 +338,11 @@ fun SonicMixPlayerUi(
                     item(key = "library-count") {
                         Text("曲库 · ${filtered.size} 首", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                     }
-                    if (status.isNotBlank() && status != "已暂停") {
+                    if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
+                        item(key = "library-output-unavailable") {
+                            AudioOutputUnavailableBanner(onRetryAudioOutput)
+                        }
+                    } else if (status.isNotBlank() && status != "已暂停") {
                         item(key = "library-status") {
                             Text(status, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
@@ -962,7 +968,11 @@ LiquidGlassIconButton(
                             )
                         }
                         Spacer(Modifier.height(12.dp))
-                        if (status.isNotBlank() && status != "已暂停") Text(status, color = Muted, fontSize = 10.sp, maxLines = 2)
+                        if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
+                            AudioOutputUnavailableBanner(onRetryAudioOutput)
+                        } else if (status.isNotBlank() && status != "已暂停") {
+                            Text(status, color = Muted, fontSize = 10.sp, maxLines = 2)
+                        }
                     }
                 }
             }
@@ -1803,6 +1813,33 @@ private fun outputDeviceLabel(device: AudioDeviceInfo): String {
         AudioDeviceInfo.TYPE_HDMI_ARC,
         AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI · ${device.productName}"
         else -> device.productName?.toString()?.takeIf { it.isNotBlank() } ?: "音频设备"
+    }
+}
+
+@Composable
+private fun AudioOutputUnavailableBanner(onRetry: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x22FF6B6B))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "音频输出不可用",
+            color = Color(0xFFFFB4AB),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            "点击重试",
+            color = DeckB,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clickable(onClick = onRetry).padding(4.dp),
+        )
     }
 }
 

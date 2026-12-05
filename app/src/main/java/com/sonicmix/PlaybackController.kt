@@ -881,7 +881,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
-    fun retryAudioOutput() {
+    override fun retryAudioOutput() {
         if (outputRetryInFlight) return
         outputRetryInFlight = true
         activityScope.launch {

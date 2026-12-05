@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
                 onNext = c::nextAction,
                 onTogglePlayback = c::togglePlayback,
                 onAutoMixChange = c::setAutoMix,
+                onRetryAudioOutput = c::retryAudioOutput,
                 onRefresh = c::scanMusic,
             )
         }
