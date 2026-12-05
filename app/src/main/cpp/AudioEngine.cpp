@@ -14,7 +14,7 @@ namespace sonicmix {
 namespace {
 constexpr float kLimiterSoftKneeStart = 0.98f;
 constexpr float kLimiterSoftKneeWidth = 1.0f - kLimiterSoftKneeStart;
-constexpr float kGlobalMasterGainDb = 3.5f; // ~1.5x output gain before the look-ahead limiter.
+constexpr float kGlobalMasterGainDb = 0.0f; // Keep the built-in speaker and wired routes at unity.
 const float kGlobalMasterGainLinear = std::pow(10.0f, kGlobalMasterGainDb / 20.0f);
 }
 
@@ -137,6 +137,7 @@ bool AudioEngine::openStreamLocked() {
         return false;
     }
     cachedSampleRate_.store(stream_->getSampleRate(), std::memory_order_release);
+    cachedOutputDeviceId_.store(stream_->getDeviceId(), std::memory_order_release);
 
     // Shared-mode Bluetooth routes are more sensitive to short scheduling delays
     // than the built-in speaker. Keep a modest four-burst queue so a delayed app
@@ -462,7 +463,8 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     std::array<float, kMaxCallbackFrames * 2> b;
     const float ga = gains_[0].load(std::memory_order_relaxed);
     const float gb = gains_[1].load(std::memory_order_relaxed);
-    const float master = masterGain_.load(std::memory_order_relaxed) * kGlobalMasterGainLinear;
+    const float master = masterGain_.load(std::memory_order_relaxed) *
+        outputRouteGain_.load(std::memory_order_relaxed) * kGlobalMasterGainLinear;
     const float outputRate = audioStream && audioStream->getSampleRate() > 0
         ? static_cast<float>(audioStream->getSampleRate()) : 48000.0f;
     if (wasPaused_) {
