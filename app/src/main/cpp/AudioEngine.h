@@ -107,6 +107,7 @@ public:
         limiterAttackMs_.store(std::clamp(attackMs, 0.2f, 2.5f), std::memory_order_relaxed);
         limiterReleaseMs_.store(std::clamp(releaseMs, 5.0f, 1000.0f), std::memory_order_relaxed);
     }
+    void setLimiterEnabled(bool enabled) noexcept { limiterEnabled_.store(enabled, std::memory_order_relaxed); }
     void setGlobalGainDb(float db) noexcept {
         globalGain_.store(std::pow(10.0f, std::clamp(db, -12.0f, 12.0f) / 20.0f), std::memory_order_relaxed);
     }
@@ -171,6 +172,7 @@ private:
     std::atomic<float> limiterKneeDb_{0.4f};
     std::atomic<float> limiterAttackMs_{1.2f};
     std::atomic<float> limiterReleaseMs_{70.0f};
+    std::atomic<bool> limiterEnabled_{true};
     std::atomic<float> globalGain_{1.0f};
     std::atomic<float> primeMs_{150.0f};
     std::atomic<int32_t> maxCallbackFrames_{0};
@@ -192,6 +194,7 @@ private:
     uint32_t limiterPeakCount_{0};
     uint64_t limiterInputFrames_{0};
     float limiterGain_{1.0f};
+    float limiterAvgReduction_{0.0f}; // slow average of gain reduction; drives the auto-release
     // Callback-owned pre-buffering: after a deck is (re)started or sought, wait until the
     // decoder has queued enough PCM before reading, so track starts do not stutter or
     // register as underruns while MediaCodec/the resampler spin up.

@@ -569,6 +569,7 @@ void AudioEngine::resetLimiter() noexcept {
     limiterPeakCount_ = 0;
     limiterInputFrames_ = 0;
     limiterGain_ = 1.0f;
+    limiterAvgReduction_ = 0.0f;
 }
 
 void AudioEngine::convertToFormat(const float* src, uint8_t* dst, int samples, oboe::AudioFormat fmt) noexcept {
@@ -718,10 +719,17 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
     // The delayed window provides 2 ms of lookahead. Smooth gain changes avoid
     // the broadband distortion caused by an instantaneous limiter attack.
     const float attackCoeff = std::exp(-1.0f / (limiterAttackMs_.load(std::memory_order_relaxed) * 0.001f * outputRate));
-    const float releaseCoeff = std::exp(-1.0f / (limiterReleaseMs_.load(std::memory_order_relaxed) * 0.001f * outputRate));
+    // Program-dependent release: brief transients recover at the configured (fast) release, while
+    // sustained gain reduction recovers up to 4x slower. A fixed ~70 ms release modulates bass
+    // cycles and is what made loud music sound squashed and "pumping".
+    const float releaseMsBase = limiterReleaseMs_.load(std::memory_order_relaxed);
+    const float releaseFast = std::exp(-1.0f / (releaseMsBase * 0.001f * outputRate));
+    const float releaseSlow = std::exp(-1.0f / (releaseMsBase * 4.0f * 0.001f * outputRate));
+    const float avgCoeff = 1.0f - std::exp(-1.0f / (0.25f * outputRate));
     const float limiterCeiling = limiterCeiling_.load(std::memory_order_relaxed);
     const float kneeStart = limiterCeiling * std::pow(10.0f, -limiterKneeDb_.load(std::memory_order_relaxed) / 20.0f);
     const float kneeWidth = std::max(limiterCeiling - kneeStart, 1.0e-4f);
+    const bool limiterOn = limiterEnabled_.load(std::memory_order_relaxed);
     float chunkMinGain = 1.0f;
     for (int frame = 0; frame < numFrames; ++frame) {
         const uint32_t write = limiterWrite_;
@@ -776,12 +784,17 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
             const float over = (peak - kneeStart) / kneeWidth;
             softPeak = kneeStart + kneeWidth * (over / (1.0f + over));
         }
-        const float targetGain = peak > 0.0f ? std::min(1.0f, softPeak / peak) : 1.0f;
+        // Bypass: target unity so toggling ramps smoothly instead of clicking. The hard clamp
+        // below still prevents integer wrap-around when the signal exceeds full scale.
+        const float targetGain = (limiterOn && peak > 0.0f) ? std::min(1.0f, softPeak / peak) : 1.0f;
         if (targetGain < limiterGain_) {
             limiterGain_ = targetGain + (limiterGain_ - targetGain) * attackCoeff;
         } else {
+            const float depth = std::clamp(limiterAvgReduction_ / 0.2f, 0.0f, 1.0f);
+            const float releaseCoeff = releaseFast + (releaseSlow - releaseFast) * depth;
             limiterGain_ = 1.0f - (1.0f - limiterGain_) * releaseCoeff;
         }
+        limiterAvgReduction_ += ((1.0f - limiterGain_) - limiterAvgReduction_) * avgCoeff;
         chunkMinGain = std::min(chunkMinGain, limiterGain_);
 
         const uint32_t read = limiterRead_;

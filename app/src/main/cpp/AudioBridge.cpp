@@ -139,6 +139,10 @@ Java_com_sonicmix_audio_NativeAudio_nativeSetLimiterParams(JNIEnv*, jobject, jfl
     gEngine.setLimiterParams(ceilingDb, kneeDb, attackMs, releaseMs);
 }
 extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetLimiterEnabled(JNIEnv*, jobject, jboolean enabled) {
+    gEngine.setLimiterEnabled(enabled == JNI_TRUE);
+}
+extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeSetGlobalGainDb(JNIEnv*, jobject, jfloat db) {
     gEngine.setGlobalGainDb(db);
 }
