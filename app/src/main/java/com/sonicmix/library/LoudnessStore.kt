@@ -2,13 +2,11 @@ package com.sonicmix.library
 
 import android.content.Context
 
-/** Persistent cache for LoudnessAnalyzer results, keyed by file path + size + mtime. */
+/** Successful results persist by path + size + mtime; failures are retryable after 24 hours. */
 class LoudnessStore(context: Context) {
-    private val prefs = context.applicationContext
-        .getSharedPreferences("sonicmix_loudness_cache", Context.MODE_PRIVATE)
-
-    // Bump the prefix if the measurement algorithm ever changes; old entries are then ignored.
+    private val prefs = context.applicationContext.getSharedPreferences("sonicmix_loudness_cache", Context.MODE_PRIVATE)
     private fun key(t: Track) = "v1:${t.filePath}|${t.fileSizeBytes}|${t.modifiedTimeSec}"
+    private fun failedKey(t: Track) = "failed:${key(t)}"
 
     fun get(track: Track): LoudnessResult? {
         val parts = prefs.getString(key(track), null)?.split('|') ?: return null
@@ -19,11 +17,20 @@ class LoudnessStore(context: Context) {
     }
 
     fun put(track: Track, result: LoudnessResult) {
-        prefs.edit().putString(key(track), "${result.integratedLufs}|${result.samplePeak}").apply()
+        prefs.edit().putString(key(track), "${result.integratedLufs}|${result.samplePeak}").remove(failedKey(track)).apply()
     }
 
-    /** Undecodable / silent files: remembered so every rescan does not retry them. */
-    fun markFailed(track: Track) { prefs.edit().putString(key(track), "x").apply() }
+    fun markFailed(track: Track) { prefs.edit().putLong(failedKey(track), System.currentTimeMillis()).apply() }
 
-    fun isFailed(track: Track): Boolean = prefs.getString(key(track), null) == "x"
+    fun isFailed(track: Track): Boolean {
+        val failedAt = prefs.getLong(failedKey(track), 0L)
+        if (failedAt <= 0L) return false
+        if (System.currentTimeMillis() - failedAt >= FAILURE_TTL_MS) {
+            prefs.edit().remove(failedKey(track)).apply()
+            return false
+        }
+        return true
+    }
+
+    companion object { private const val FAILURE_TTL_MS = 24L * 60L * 60L * 1000L }
 }
