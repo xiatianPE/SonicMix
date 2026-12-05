@@ -1338,6 +1338,42 @@ LiquidGlassIconButton(
                         }
                         Spacer(Modifier.height(12.dp))
                         Spacer(Modifier.height(18.dp))
+                        var showRunLog by remember { mutableStateOf(false) }
+                        var runLogText by remember { mutableStateOf("") }
+                        val logContext = LocalContext.current
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Text("运行日志", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("记录输出路由、缓冲、欠载（卡顿）等信息。卡顿时打开查看，或复制后发给开发者排查。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { runLogText = com.sonicmix.AppLog.dump(); showRunLog = true }) { Text("查看") }
+                                TextButton(onClick = {
+                                    val cm = logContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("SonicMix log", com.sonicmix.AppLog.dump()))
+                                    android.widget.Toast.makeText(logContext, "日志已复制", android.widget.Toast.LENGTH_SHORT).show()
+                                }) { Text("复制全部") }
+                                TextButton(onClick = { com.sonicmix.AppLog.clear(); runLogText = "" }) { Text("清空") }
+                            }
+                        }
+                        if (showRunLog) {
+                            AlertDialog(
+                                onDismissRequest = { showRunLog = false },
+                                confirmButton = { TextButton(onClick = { showRunLog = false }) { Text("关闭") } },
+                                title = { Text("运行日志") },
+                                text = {
+                                    androidx.compose.foundation.text.selection.SelectionContainer {
+                                        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                                            Text(
+                                                runLogText.ifEmpty { "（暂无日志）" },
+                                                fontSize = 9.sp, lineHeight = 12.sp,
+                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                        Spacer(Modifier.height(18.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Text("解码器选择", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Text("切换后对之后新启动的解码任务生效；已开始预解码的下一首不会中途切换。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
