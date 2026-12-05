@@ -43,7 +43,7 @@ for forbidden in ("JNIEnv", "CallVoidMethod", "SM_LOG", "__android_log_print",
 assert "sole producer" in header and "sole" in header and "consumer" in header
 assert "clearGeneration_" in header and "clearAck_" in header
 assert "clearGeneration_.load" in function_body(engine, "bool RingBuffer::write")
-assert "clearAck_.store" in function_body(engine, "void RingBuffer::serviceClear")
+assert "clearAck_.store" in function_body(engine, "bool RingBuffer::serviceClear")
 
 # Failed starts/restarts retain the expected-running intent and schedule recovery.
 for signature in ("bool AudioEngine::start()", "bool AudioEngine::restart()"):
