@@ -420,7 +420,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     loudnessById[track.id] = cached
                     loudnessCacheHits++
                     loudnessSuccesses++
-                    Log.i("LoudnessPerf", "path=" + track.filePath + " sampleRate=0 channels=0 bitDepth=0 pcmEncoding=0 decodeMs=0 computeMs=0 totalMs=0 lufs=" + cached.integratedLufs + " gain=cache cacheHit=true status=ok")
+                    Log.i("LoudnessPerf", "path=" + track.filePath + " sampleRate=0 channels=0 bitDepth=0 pcmEncoding=0 decodeMs=0 computeMs=0 totalMs=0 lufs=" + cached.integratedLufs + " gain=" + normalizationGain(track) + " cacheHit=true status=ok")
                 }
                 track.replayGainTrackDb?.isFinite() == true -> loudnessSuccesses++ // embedded gain is already usable
                 loudnessStore.isFailed(track) -> loudnessFailures++
