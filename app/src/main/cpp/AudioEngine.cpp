@@ -133,7 +133,7 @@ bool AudioEngine::openStreamLocked() {
     }
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
-        ->setPerformanceMode(oboe::PerformanceMode::None)
+        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
         ->setSharingMode(oboe::SharingMode::Shared)
         ->setUsage(oboe::Usage::Media)
         ->setContentType(oboe::ContentType::Music)
@@ -303,6 +303,13 @@ int32_t AudioEngine::streamState() noexcept {
     std::lock_guard<std::mutex> lock(streamMutex_);
     if (!stream_) return -1;
     return static_cast<int32_t>(stream_->getState());
+}
+
+int32_t AudioEngine::xRunCount() noexcept {
+    std::unique_lock<std::mutex> lock(streamMutex_, std::try_to_lock);
+    if (!lock.owns_lock() || !stream_) return -1;
+    const auto result = stream_->getXRunCount();
+    return result ? result.value() : -1;
 }
 
 uint64_t AudioEngine::underrunEvents(int deck) const noexcept {

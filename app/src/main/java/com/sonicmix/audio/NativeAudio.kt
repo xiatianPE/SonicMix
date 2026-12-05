@@ -45,6 +45,7 @@ object NativeAudio {
     external fun nativeGetDeckStats(deck: Int): LongArray
     external fun nativeGetGain(deck: Int): Float
     external fun nativeGetStreamState(): Int
+    external fun nativeGetXRunCount(): Int
     external fun nativeGetOutputFrames(): Long
     external fun nativeGetOutputLatencyFrames(): Long
     external fun nativeGetOutputSampleRate(): Int

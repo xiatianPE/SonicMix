@@ -81,6 +81,7 @@ public:
     std::array<uint64_t, 3> deckStats(int deck) const noexcept;
     float gain(int deck) const noexcept;
     int32_t streamState() noexcept;
+    int32_t xRunCount() noexcept;
     void setRecoveryStateCallback(RecoveryStateCallback callback) noexcept {
         recoveryStateCallback_.store(callback, std::memory_order_release);
     }

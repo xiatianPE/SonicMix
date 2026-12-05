@@ -170,6 +170,10 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeGetStreamState(JNIEnv*, jobject) {
     return static_cast<jint>(gEngine.streamState());
 }
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetXRunCount(JNIEnv*, jobject) {
+    return static_cast<jint>(gEngine.xRunCount());
+}
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeGetUnderrunEvents(JNIEnv*, jobject, jint deck) {

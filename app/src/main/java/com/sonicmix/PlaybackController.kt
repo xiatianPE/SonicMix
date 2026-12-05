@@ -99,6 +99,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var noisyReceiverRegistered = false
     private lateinit var audioFocusManager: AudioFocusManager
     private var lastUnderrunPoll = 0L
+    private var lastOutputXRunCount = -1
     private var lastMediaSyncAt = 0L
     private val lastUnderrunFrames = LongArray(2)
     private val noisyReceiver = object : android.content.BroadcastReceiver() {
@@ -196,9 +197,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     for (deckIndex in 0..1) {
                         val count = NativeAudio.nativeGetUnderrunFrames(deckIndex)
                         if (count > lastUnderrunFrames[deckIndex]) {
-                            Log.w("SonicMixAudio", "Deck $deckIndex underrun +${count - lastUnderrunFrames[deckIndex]} frames (total=$count)")
+                            val stats = NativeAudio.nativeGetDeckStats(deckIndex)
+                            val available = stats.getOrNull(2) ?: -1L
+                            Log.w("SonicMixAudio", "Deck $deckIndex underrun +${count - lastUnderrunFrames[deckIndex]} frames (total=$count, ringAvailable=$available)")
                             lastUnderrunFrames[deckIndex] = count
                         }
+                    }
+                    val xRuns = NativeAudio.nativeGetXRunCount()
+                    if (xRuns >= 0) {
+                        if (lastOutputXRunCount >= 0 && xRuns > lastOutputXRunCount) {
+                            Log.w("SonicMixAudio", "Oboe output XRun +${xRuns - lastOutputXRunCount} (total=$xRuns)")
+                        }
+                        lastOutputXRunCount = xRuns
                     }
                 }
                 updatePlaybackPosition()
