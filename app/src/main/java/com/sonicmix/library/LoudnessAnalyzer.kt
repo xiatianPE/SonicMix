@@ -254,7 +254,7 @@ object LoudnessAnalyzer {
     }
 
     private class StreamingDecimator(private val sourceRate: Int) {
-        private val taps = 511
+        private val taps = ((sourceRate / 375.0).toInt().coerceIn(127, 510) or 1).coerceAtMost(511)
         private val coefficients = DoubleArray(taps)
         private val history = DoubleArray(taps)
         private var write = 0
