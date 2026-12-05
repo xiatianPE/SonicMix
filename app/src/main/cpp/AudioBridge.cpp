@@ -187,3 +187,8 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeIsPaused(JNIEnv*, jobject) {
     return gEngine.isPaused() ? JNI_TRUE : JNI_FALSE;
 }
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetStreamInfo(JNIEnv* env, jobject) {
+    return env->NewStringUTF(gEngine.describeStream().c_str());
+}

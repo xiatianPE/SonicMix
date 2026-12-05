@@ -324,6 +324,26 @@ int32_t AudioEngine::xRunCount() noexcept {
     return result ? result.value() : -1;
 }
 
+std::string AudioEngine::describeStream() noexcept {
+    std::unique_lock<std::mutex> lock(streamMutex_, std::try_to_lock);
+    if (!lock.owns_lock()) return "busy";
+    if (!stream_) return "no-stream";
+    const auto perf = stream_->getPerformanceMode();
+    const char* perfName = perf == oboe::PerformanceMode::LowLatency ? "LowLatency"
+        : perf == oboe::PerformanceMode::PowerSaving ? "PowerSaving" : "None";
+    const auto xr = stream_->getXRunCount();
+    return "rate=" + std::to_string(stream_->getSampleRate()) +
+        " burst=" + std::to_string(stream_->getFramesPerBurst()) +
+        " buffer=" + std::to_string(stream_->getBufferSizeInFrames()) +
+        " capacity=" + std::to_string(stream_->getBufferCapacityInFrames()) +
+        " perf=" + perfName +
+        " sharing=" + (stream_->getSharingMode() == oboe::SharingMode::Exclusive ? "Exclusive" : "Shared") +
+        " api=" + (stream_->getAudioApi() == oboe::AudioApi::AAudio ? "AAudio" : "OpenSL") +
+        " device=" + std::to_string(stream_->getDeviceId()) +
+        " bluetoothFlag=" + std::to_string(bluetoothOutput_.load(std::memory_order_relaxed) ? 1 : 0) +
+        " xruns=" + std::to_string(xr ? xr.value() : -1);
+}
+
 uint64_t AudioEngine::underrunEvents(int deck) const noexcept {
     if (deck < 0 || deck > 1) return 0;
     return decks_[deck].underrunEvents();

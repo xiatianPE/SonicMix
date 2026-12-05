@@ -9,6 +9,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <thread>
+#include <string>
 
 namespace sonicmix {
 using RecoveryStateCallback = void (*)(int32_t state, int32_t consecutiveFailures);
@@ -82,6 +83,7 @@ public:
     float gain(int deck) const noexcept;
     int32_t streamState() noexcept;
     int32_t xRunCount() noexcept;
+    std::string describeStream() noexcept;
     void setRecoveryStateCallback(RecoveryStateCallback callback) noexcept {
         recoveryStateCallback_.store(callback, std::memory_order_release);
     }
