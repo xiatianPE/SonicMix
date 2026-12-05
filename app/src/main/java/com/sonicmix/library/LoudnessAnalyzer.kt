@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Process
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.nio.ByteBuffer
@@ -164,6 +165,9 @@ object LoudnessAnalyzer {
             val result = LoudnessResult(lufs.toFloat(), meter.peak, decodeNs / 1000000L)
             logAnalysis(path, logRate, logChannels, logEncoding, decodeNs, computeNs, startedNs, result, "ok")
             return result
+        } catch (timeout: TimeoutCancellationException) {
+            logAnalysis(path, logRate, logChannels, logEncoding, decodeNs, computeNs, startedNs, null, "timeout")
+            throw timeout
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -244,6 +248,7 @@ object LoudnessAnalyzer {
     }
 
     private fun pushDecimated(left: Float, right: Float, decimator: StreamingDecimator, meter: LoudnessMeter) {
+        meter.observePeak(left, right)
         val mono = ((left + right) * 0.5f).coerceIn(-1f, 1f)
         decimator.push(mono)?.let { meter.push(it, it) }
     }
@@ -313,10 +318,14 @@ object LoudnessAnalyzer {
         var peak = 0f
             private set
 
-        fun push(l: Float, r: Float) {
+        fun observePeak(l: Float, r: Float) {
             val al = abs(l); val ar = abs(r)
             if (al > peak) peak = al
             if (ar > peak) peak = ar
+        }
+
+        fun push(l: Float, r: Float) {
+            observePeak(l, r)
             val kl = hpL.process(shelfL.process(l.toDouble()))
             val kr = hpR.process(shelfR.process(r.toDouble()))
             subSum += kl * kl + kr * kr
