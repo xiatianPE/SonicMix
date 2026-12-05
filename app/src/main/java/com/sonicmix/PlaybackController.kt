@@ -365,12 +365,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val isBluetoothOutput = type in bluetoothTypes
         val isWiredHeadphoneOutput = type in wiredTypes
         val tuning = AudioTuning.values
-        val routeGain = AudioTuning.dbToLinear(when {
+        val routeGainDb = when {
             isBluetoothOutput -> tuning.bluetoothGainDb
             isWiredHeadphoneOutput -> tuning.wiredGainDb
             else -> tuning.speakerGainDb
-        }.coerceIn(0f, 12f))
+        }.coerceIn(0f, 12f)
+        val routeGain = AudioTuning.dbToLinear(routeGainDb)
         NativeAudio.nativeSetOutputRouteGain(routeGain)
+        // Normalization needs to know the digital gain applied after it, so the limiter's
+        // peak budget covers the whole chain and not just the normalization stage.
+        val changed = kotlin.math.abs(downstreamGainDb - routeGainDb) > 0.01f
+        downstreamGainDb = routeGainDb
+        if (changed) reapplyDeckNormalization()
         NativeAudio.nativeSetBluetoothOutput(isBluetoothOutput)
         if (!quiet) {
             AppLog.i("路由", "类型=$type 蓝牙=$isBluetoothOutput 有线=$isWiredHeadphoneOutput 路由增益=$routeGain 流设备=$streamDeviceId 匹配=${matched != null} | ${NativeAudio.nativeGetStreamInfo()}")
@@ -491,6 +497,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      */
     private class Normalization(val gain: Float, val wantedGain: Float, val capped: Boolean)
 
+    /** Route gain in dB currently applied after normalization (global gain is added separately). */
+    @Volatile private var downstreamGainDb = 0f
+
     private fun normalization(track: Track): Normalization? {
         val useAlbumTag = track.replayGainTrackDb?.isFinite() != true && track.replayGainAlbumDb?.isFinite() == true
         val tagGainDb = (if (useAlbumTag) track.replayGainAlbumDb else track.replayGainTrackDb)?.takeIf { it.isFinite() }
@@ -514,8 +523,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         var gain = wanted
         // Peak budget for the normalization stage only. Route/global gain are applied on top of it
         // (and caught by the limiter), so those sliders really change the loudness.
-        if (tuning.peakAwareBoost && peak != null && peak.isFinite() && peak > 0f) {
-            val budget = AudioTuning.dbToLinear(tuning.ceilingDb) * AudioTuning.dbToLinear(tuning.limiterAllowanceDb)
+        if (tuning.limiterEnabled && tuning.peakAwareBoost && peak != null && peak.isFinite() && peak > 0f) {
+            // Total chain = normalization * route gain * global gain. Budget the peak at the end of
+            // the chain so the limiter shaves at most `limiterAllowanceDb`, however much route gain is set.
+            val chainDb = (downstreamGainDb + tuning.globalGainDb).coerceAtLeast(0f)
+            val budget = AudioTuning.dbToLinear(tuning.ceilingDb + tuning.limiterAllowanceDb - chainDb)
             gain = minOf(gain, budget / peak)
         }
         val wantedClamped = wanted.coerceIn(0.000001f, 64f)
