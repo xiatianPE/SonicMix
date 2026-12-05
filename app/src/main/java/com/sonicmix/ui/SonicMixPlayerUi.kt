@@ -142,6 +142,7 @@ fun SonicMixPlayerUi(
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showDeveloper by rememberSaveable { mutableStateOf(false) }
     var showPlaylists by rememberSaveable { mutableStateOf(false) }
     var selectedPlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
     var showCreatePlaylist by rememberSaveable { mutableStateOf(false) }
@@ -251,8 +252,9 @@ fun SonicMixPlayerUi(
         query = ""
     }
 
-    BackHandler(enabled = showSearch || showLyrics || showSettings || showPlaylists || showNowPlaying) {
+    BackHandler(enabled = showSearch || showLyrics || showDeveloper || showSettings || showPlaylists || showNowPlaying) {
         when {
+            showDeveloper -> showDeveloper = false
             showSearch -> closeSearch()
             showLyrics -> showLyrics = false
             showSettings -> showSettings = false
@@ -1403,6 +1405,17 @@ LiquidGlassIconButton(
                             Text(outStatus, color = DeckB, fontWeight = FontWeight.Medium, fontSize = 12.sp)
                         }
                         Spacer(Modifier.height(18.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp, onClick = { showDeveloper = true }) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Tune, null, tint = DeckA)
+                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                    Text("开发者模式", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                    Text("实时调节响度归一化、限幅器和输出增益", color = Muted, fontSize = 11.sp)
+                                }
+                                Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
                         var showRunLog by remember { mutableStateOf(false) }
                         var runLogText by remember { mutableStateOf("") }
                         val logContext = LocalContext.current
@@ -1504,6 +1517,17 @@ LiquidGlassIconButton(
                         Spacer(Modifier.height(28.dp))
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = showDeveloper,
+                enter = androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.slideInHorizontally(tween(300)) { it / 6 },
+                exit = androidx.compose.animation.fadeOut(tween(160)) + androidx.compose.animation.slideOutHorizontally(tween(220)) { it / 6 },
+            ) {
+                DeveloperScreen(
+                    onBack = { showDeveloper = false },
+                    modifier = Modifier.ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = false),
+                )
             }
         }
         }
