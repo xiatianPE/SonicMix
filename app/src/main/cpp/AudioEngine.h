@@ -89,7 +89,7 @@ public:
     int32_t outputSampleRate() noexcept;
     int32_t outputDeviceId() const noexcept { return cachedOutputDeviceId_.load(std::memory_order_acquire); }
     void setOutputRouteGain(float gain) noexcept {
-        outputRouteGain_.store(std::clamp(gain, 1.0f, 2.0f), std::memory_order_relaxed);
+        outputRouteGain_.store(std::clamp(gain, 1.0f, 4.0f), std::memory_order_relaxed);
     }
 
     oboe::DataCallbackResult onAudioReady(
