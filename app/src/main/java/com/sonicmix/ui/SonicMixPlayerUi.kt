@@ -107,6 +107,8 @@ fun SonicMixPlayerUi(
     currentIndex: Int,
     currentSong: Track?,
     currentDurationMs: Long,
+    loudnessDone: Int = 0,
+    loudnessTotal: Int = 0,
     isPlaying: Boolean,
     isMixing: Boolean,
     /** 以 lambda 传入：只有真正显示进度的小组件去读取，避免整个界面随播放进度每 200ms 重组。 */
@@ -1313,6 +1315,15 @@ LiquidGlassIconButton(
                                 Column(Modifier.weight(1f)) {
                                     Text("自动音量平衡", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                     Text("自动匹配各首歌的响度（目标 -14 LUFS），偏小的歌会自动提升，无需手动调节。首次需在后台分析，完成后永久缓存。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        when {
+                                            loudnessTotal <= 0 -> "音量已全部就绪"
+                                            loudnessDone < loudnessTotal -> "正在分析：$loudnessDone / $loudnessTotal 首"
+                                            else -> "分析完成：共 $loudnessTotal 首"
+                                        },
+                                        color = DeckB, fontWeight = FontWeight.Medium, fontSize = 12.sp
+                                    )
                                 }
                             }
                         }
