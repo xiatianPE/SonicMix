@@ -377,6 +377,31 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun deck(index: Int) = if (index == 0) deckA else deckB
 
+    /**
+     * Force the output sample rate / bit depth (rate 0 = default 48 kHz; format 0=float,
+     * 1=16-bit, 2=24-bit, 3=32-bit). The engine tries the exact request first, then a
+     * system-converted one, then falls back to the default. The current track is restarted
+     * at the same position so the decoder's resampler matches the new output rate.
+     */
+    fun setOutputConfig(rate: Int, format: Int, exclusive: Boolean) {
+        audioPrefs.edit().putInt("out_rate", rate).putInt("out_format", format)
+            .putBoolean("out_exclusive", exclusive).apply()
+        AppLog.i("输出设置", "请求 rate=${if (rate == 0) "默认" else rate} format=$format 独占=$exclusive")
+        activityScope.launch {
+            val wasPlaying = isPlaying
+            if (wasPlaying) updatePlaybackPosition()
+            val heldPosition = positionMs
+            val index = currentIndex
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { NativeAudio.nativeSetOutputConfig(rate, format, exclusive, engineStarted) }.getOrDefault(false)
+            }
+            AppLog.i("输出设置", "结果=${ok} 实际=${NativeAudio.nativeGetOutputSampleRate()}Hz 格式=${NativeAudio.nativeGetOutputFormat()} 状态=${NativeAudio.nativeGetOutputConfigStatus()} | ${NativeAudio.nativeGetStreamInfo()}")
+            if (engineStarted && index in tracks.indices) {
+                playIndex(index, "output-config", startPaused = !wasPlaying, persistTrackChange = false, startPositionMs = heldPosition)
+            }
+        }
+    }
+
     override fun scanMusic() {
         scanJob?.cancel()
         status = "正在扫描曲库…"
@@ -854,6 +879,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 state == NativeAudio.STREAM_STATE_STARTED) {
                 true
             } else if (shouldStartEngine) {
+                NativeAudio.nativeSetOutputConfig(
+                    audioPrefs.getInt("out_rate", 0),
+                    audioPrefs.getInt("out_format", 0),
+                    audioPrefs.getBoolean("out_exclusive", false),
+                    false
+                )
                 NativeAudio.nativeStart()
             } else {
                 NativeAudio.nativeRestartOutput()
@@ -1378,7 +1409,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     companion object {
         private const val SPEAKER_OUTPUT_GAIN = 1.6f   // built-in speaker / unknown route (~+4 dB)
-        private const val BLUETOOTH_OUTPUT_GAIN = 1.5f
+        private const val BLUETOOTH_OUTPUT_GAIN = 1.9f
         private const val WIRED_HEADPHONE_OUTPUT_GAIN = 2.0f
         private const val TARGET_LUFS = -11f            // louder than streaming (-14): headphone paths are capped by Android safe-volume limits
         private const val REPLAY_GAIN_REFERENCE_LUFS = -18f // ReplayGain 2.0 tag reference level
