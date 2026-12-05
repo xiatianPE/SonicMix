@@ -12,9 +12,16 @@
 
 namespace sonicmix {
 namespace {
-constexpr float kLimiterSoftKneeStart = 0.98f;
-constexpr float kLimiterSoftKneeWidth = 1.0f - kLimiterSoftKneeStart;
-constexpr float kGlobalMasterGainDb = 3.0f; // Apply a modest +3 dB lift to every output route; the look-ahead limiter controls peaks.
+// Safety limiter, modelled on what streaming/OS players do: a transparent look-ahead
+// peak limiter that only catches stray peaks (crossfade sums, boosted quiet tracks),
+// with a -1 dBFS ceiling (EBU R128 / AES TD1008 -1 dBTP guidance; Spotify, Apple and
+// YouTube all keep peaks at or below this). Loudness itself is handled upstream by
+// loudness normalization, so the limiter should rarely do more than a fraction of a dB.
+constexpr float kLimiterCeiling = 0.89125094f;  // -1.0 dBFS
+constexpr float kLimiterSoftKneeStart = 0.85f;  // ~ -1.4 dBFS: narrow knee, untouched below this
+constexpr float kLimiterSoftKneeWidth = kLimiterCeiling - kLimiterSoftKneeStart;
+// No blanket digital lift: vendors leave headroom to the system volume control.
+constexpr float kGlobalMasterGainDb = 0.0f;
 const float kGlobalMasterGainLinear = std::pow(10.0f, kGlobalMasterGainDb / 20.0f);
 }
 
@@ -48,7 +55,7 @@ bool RingBuffer::write(const float* src, uint32_t frames) noexcept {
     return true;
 }
 
-void RingBuffer::serviceClear() noexcept {
+bool RingBuffer::serviceClear() noexcept {
     // Only the Oboe callback advances readPos_. Generation counters prevent
     // a clear request racing a producer publish from exposing stale PCM.
     const uint32_t generation = clearGeneration_.load(std::memory_order_acquire);
@@ -56,7 +63,9 @@ void RingBuffer::serviceClear() noexcept {
         const uint32_t write = writePos_.load(std::memory_order_acquire);
         readPos_.store(write, std::memory_order_release);
         clearAck_.store(generation, std::memory_order_release);
+        return true;
     }
+    return false;
 }
 
 uint32_t RingBuffer::read(float* dst, uint32_t frames) noexcept {
@@ -603,8 +612,9 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     outputFrames_.fetch_add(static_cast<int64_t>(numFrames), std::memory_order_relaxed);
     // Seek / track-change clears must be serviced even while paused, otherwise the
     // producer's write() is refused until playback resumes.
-    decks_[0].serviceClear();
-    decks_[1].serviceClear();
+    for (int d = 0; d < 2; ++d) {
+        if (decks_[d].serviceClear()) { deckPrimed_[d] = false; deckPrimeWait_[d] = 0; }
+    }
     if (paused_.load(std::memory_order_relaxed)) {
         std::memset(audioData, 0, static_cast<size_t>(numFrames) *
                     static_cast<size_t>(audioStream ? audioStream->getBytesPerFrame() : 8));
@@ -688,17 +698,34 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
 
     // Always service clear requests, but do not consume a preloaded deck while
     // its gain is zero. Otherwise Deck B would play silently before crossfade.
-    decks_[0].serviceClear();
-    decks_[1].serviceClear();
-    if (ga > 0.00001f) decks_[0].read(a.data(), static_cast<uint32_t>(numFrames));
-    else std::fill(a.begin(), a.begin() + numFrames * 2, 0.0f);
-    if (gb > 0.00001f) decks_[1].read(b.data(), static_cast<uint32_t>(numFrames));
-    else std::fill(b.begin(), b.begin() + numFrames * 2, 0.0f);
+    for (int d = 0; d < 2; ++d) {
+        if (decks_[d].serviceClear()) { deckPrimed_[d] = false; deckPrimeWait_[d] = 0; }
+    }
+    // Pre-buffer ~150 ms before a freshly started/sought deck is consumed (give up after
+    // 1.5 s so very short tracks or a slow decoder still start). A preloaded deck that is
+    // already full primes instantly.
+    const uint32_t primeFrames = std::max<uint32_t>(1u, static_cast<uint32_t>(outputRate * 0.150f));
+    const uint32_t primeTimeout = static_cast<uint32_t>(outputRate * 1.5f);
+    float* const deckOut[2] = {a.data(), b.data()};
+    const float deckGain[2] = {ga, gb};
+    for (int d = 0; d < 2; ++d) {
+        bool play = deckGain[d] > 0.00001f;
+        if (play && !deckPrimed_[d]) {
+            if (decks_[d].available() >= primeFrames || deckPrimeWait_[d] >= primeTimeout) {
+                deckPrimed_[d] = true;
+            } else {
+                deckPrimeWait_[d] += static_cast<uint32_t>(numFrames);
+                play = false; // still pre-buffering: silence, and not counted as an underrun
+            }
+        }
+        if (play) decks_[d].read(deckOut[d], static_cast<uint32_t>(numFrames));
+        else std::fill(deckOut[d], deckOut[d] + numFrames * 2, 0.0f);
+    }
 
     // The delayed window provides 2 ms of lookahead. Smooth gain changes avoid
     // the broadband distortion caused by an instantaneous limiter attack.
     const float attackCoeff = std::exp(-1.0f / (0.0012f * outputRate)); // 1.2 ms (~8 time constants inside the 10 ms look-ahead)
-    const float releaseCoeff = std::exp(-1.0f / (0.200f * outputRate)); // 200 ms: less pumping
+    const float releaseCoeff = std::exp(-1.0f / (0.070f * outputRate)); // 70 ms: fast release so only the peak is shaved; a longer release ducks the whole mix between beats
     float chunkMinGain = 1.0f;
     for (int frame = 0; frame < numFrames; ++frame) {
         const uint32_t write = limiterWrite_;
@@ -746,8 +773,9 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
         limiterPeakValues_[insert] = framePeak;
         ++limiterPeakCount_;
         const float peak = limiterPeakValues_[limiterPeakHead_];
-        // Soft-knee starts at -0.17 dBFS; ordinary peaks below 0.98 are untouched.
-        // The rational knee has a continuous slope and asymptotically approaches full scale.
+        // Soft knee starts at ~-1.4 dBFS; ordinary peaks below 0.85 are untouched.
+        // The rational knee has a continuous slope and asymptotically approaches the
+        // -1 dBFS ceiling, so limited output never exceeds kLimiterCeiling.
         float softPeak = peak;
         if (peak > kLimiterSoftKneeStart) {
             const float over = (peak - kLimiterSoftKneeStart) / kLimiterSoftKneeWidth;

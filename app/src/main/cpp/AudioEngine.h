@@ -29,7 +29,11 @@ class RingBuffer {
 public:
     bool write(const float* src, uint32_t frames) noexcept;
     uint32_t read(float* dst, uint32_t frames) noexcept;
-    void serviceClear() noexcept;
+    // Returns true when a pending clear was applied (callback thread only).
+    bool serviceClear() noexcept;
+    uint32_t available() const noexcept {
+        return writePos_.load(std::memory_order_acquire) - readPos_.load(std::memory_order_acquire);
+    }
     void requestClear() noexcept {
         clearGeneration_.fetch_add(1, std::memory_order_release);
     }
@@ -163,6 +167,11 @@ private:
     uint32_t limiterPeakCount_{0};
     uint64_t limiterInputFrames_{0};
     float limiterGain_{1.0f};
+    // Callback-owned pre-buffering: after a deck is (re)started or sought, wait until the
+    // decoder has queued enough PCM before reading, so track starts do not stutter or
+    // register as underruns while MediaCodec/the resampler spin up.
+    bool deckPrimed_[2]{false, false};
+    uint32_t deckPrimeWait_[2]{0, 0};
     // Callback-owned state: discard delayed PCM while paused and de-click resume.
     bool wasPaused_{true};
     uint32_t resumeRampRemaining_{0};
