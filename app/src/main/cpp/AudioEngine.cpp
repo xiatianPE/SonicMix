@@ -93,6 +93,32 @@ AudioEngine::~AudioEngine() {
     stop();
 }
 
+void AudioEngine::applyOutputBufferSizeLocked() noexcept {
+    if (!stream_) return;
+    const int32_t burstFrames = stream_->getFramesPerBurst();
+    const int32_t capacityFrames = stream_->getBufferCapacityInFrames();
+    if (burstFrames <= 0 || capacityFrames <= 0) return;
+
+    const int32_t burstCount =
+        bluetoothOutput_.load(std::memory_order_acquire) ? 8 : 4;
+    const int32_t requestedFrames = static_cast<int32_t>(
+        std::min<int64_t>(static_cast<int64_t>(burstFrames) * burstCount,
+                          capacityFrames));
+    const auto result = stream_->setBufferSizeInFrames(requestedFrames);
+    if (!result) {
+        SM_LOGW("Unable to set %d-burst output buffer: %s",
+                burstCount, oboe::convertToText(result.error()));
+    }
+}
+
+void AudioEngine::setBluetoothOutput(bool enabled) noexcept {
+    bluetoothOutput_.store(enabled, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    // Route classification is performed on the controller thread, never in
+    // the real-time callback. Resize the active stream without reopening it.
+    applyOutputBufferSizeLocked();
+}
+
 bool AudioEngine::openStreamLocked() {
     if (stream_) {
         const auto state = stream_->getState();
@@ -142,28 +168,17 @@ bool AudioEngine::openStreamLocked() {
     cachedSampleRate_.store(stream_->getSampleRate(), std::memory_order_release);
     cachedOutputDeviceId_.store(stream_->getDeviceId(), std::memory_order_release);
 
-    // Shared-mode Bluetooth routes are more sensitive to short scheduling delays
-    // than the built-in speaker. Keep a modest four-burst queue so a delayed app
-    // callback does not immediately turn into audible PCM underruns. Oboe clamps
-    // the requested size to the stream's actual capacity.
+    // Use a larger queue only for Bluetooth: wireless routes are more
+    // sensitive to app scheduling jitter. Wired and built-in routes retain
+    // the lower-latency four-burst setting.
+    applyOutputBufferSizeLocked();
     const int32_t burstFrames = stream_->getFramesPerBurst();
     const int32_t capacityFrames = stream_->getBufferCapacityInFrames();
-    int32_t effectiveBufferFrames = stream_->getBufferSizeInFrames();
-    if (burstFrames > 0 && capacityFrames > 0) {
-        const int32_t requestedBufferFrames = static_cast<int32_t>(
-            std::min<int64_t>(static_cast<int64_t>(burstFrames) * 4, capacityFrames));
-        const auto bufferResult = stream_->setBufferSizeInFrames(requestedBufferFrames);
-        if (bufferResult) {
-            effectiveBufferFrames = bufferResult.value();
-        } else {
-            SM_LOGW("Unable to enlarge output buffer: %s",
-                    oboe::convertToText(bufferResult.error()));
-        }
-    }
-
-    SM_LOGE("Oboe output started: rate=%d channels=%d burst=%d buffer=%d capacity=%d",
+    const int32_t effectiveBufferFrames = stream_->getBufferSizeInFrames();
+    SM_LOGE("Oboe output started: rate=%d channels=%d burst=%d buffer=%d capacity=%d bluetooth=%d",
             stream_->getSampleRate(), stream_->getChannelCount(),
-            burstFrames, effectiveBufferFrames, capacityFrames);
+            burstFrames, effectiveBufferFrames, capacityFrames,
+            bluetoothOutput_.load(std::memory_order_relaxed) ? 1 : 0);
     return true;
 }
 

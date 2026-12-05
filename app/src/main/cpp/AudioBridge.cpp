@@ -134,6 +134,10 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeSetOutputRouteGain(JNIEnv*, jobject, jfloat gain) {
     gEngine.setOutputRouteGain(gain);
 }
+extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetBluetoothOutput(JNIEnv*, jobject, jboolean enabled) {
+    gEngine.setBluetoothOutput(enabled == JNI_TRUE);
+}
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativePush(JNIEnv* env, jobject, jint deck,
                                                jobject pcmBuffer, jint frames) {

@@ -352,6 +352,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             else -> 1.0f
         }
         NativeAudio.nativeSetOutputRouteGain(routeGain)
+        NativeAudio.nativeSetBluetoothOutput(isBluetoothOutput)
         Log.i(
             "SonicMixRouteGain",
             "streamDeviceId=$streamDeviceId matched=${matched != null} sinks=${sinks.map { it.type }} type=$type bluetooth=$isBluetoothOutput wired=$isWiredHeadphoneOutput gain=$routeGain"

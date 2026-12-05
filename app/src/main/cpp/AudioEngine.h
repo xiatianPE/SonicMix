@@ -91,6 +91,7 @@ public:
     void setOutputRouteGain(float gain) noexcept {
         outputRouteGain_.store(std::clamp(gain, 1.0f, 4.0f), std::memory_order_relaxed);
     }
+    void setBluetoothOutput(bool enabled) noexcept;
 
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream*, void* audioData, int32_t numFrames) override;
@@ -98,6 +99,7 @@ public:
 
 private:
     bool openStreamLocked();
+    void applyOutputBufferSizeLocked() noexcept;
     void recoveryLoop();
     void requestRecovery() noexcept;
     void notifyRecoveryState(int32_t state, int32_t failures) noexcept;
@@ -124,6 +126,7 @@ private:
     std::atomic<int32_t> outputDeviceId_{-1}; // Requested device id (or -1 for system default).
     std::atomic<int32_t> cachedOutputDeviceId_{-1}; // Actual device id reported by the opened Oboe stream.
     std::atomic<float> outputRouteGain_{1.0f};
+    std::atomic<bool> bluetoothOutput_{false};
 
     // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
     std::array<float, (kLookaheadFrames + 1) * 2> limiterDelay_{};

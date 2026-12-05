@@ -50,6 +50,7 @@ object NativeAudio {
     external fun nativeGetOutputSampleRate(): Int
     external fun nativeGetOutputDeviceId(): Int
     external fun nativeSetOutputRouteGain(gain: Float)
+    external fun nativeSetBluetoothOutput(enabled: Boolean)
 
     /** Direct-buffer write from the decoder coroutine; never called by Oboe callback. */
     external fun nativePush(deck: Int, pcm: ByteBuffer, frames: Int): Boolean
