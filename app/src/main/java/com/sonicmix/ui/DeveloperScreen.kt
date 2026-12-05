@@ -157,6 +157,17 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
         Text("限幅器", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
         DevPanel {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("启用限幅器", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    Text(
+                        "关闭后完全不限幅，也不再按峰值限制提升；超过 0 dBFS 的部分会直接削波（爆音失真），建议同时把路由增益调低些。",
+                        color = Muted, fontSize = 10.sp, lineHeight = 14.sp
+                    )
+                }
+                Switch(checked = v.limiterEnabled, onCheckedChange = { set(v.copy(limiterEnabled = it)) })
+            }
+            DevDivider()
             DevSlider("天花板", "输出峰值的上限。−1 dBFS 是行业常用值；调到 0 会更响但更容易削波。",
                 v.ceilingDb, -3f..0f, 0.1f, "%.1f dBFS") { set(v.copy(ceilingDb = it)) }
             DevDivider()
