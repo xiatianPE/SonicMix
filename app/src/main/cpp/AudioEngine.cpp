@@ -352,7 +352,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     const float master = masterGain_.load(std::memory_order_relaxed) * kGlobalMasterGainLinear;
     const float outputRate = audioStream && audioStream->getSampleRate() > 0
         ? static_cast<float>(audioStream->getSampleRate()) : 48000.0f;
-    constexpr float kNormalizationRampMs = 30.0f;
+    constexpr float kNormalizationRampMs = 100.0f;
     const uint32_t kNormalizationRampFrames = std::max<uint32_t>(
         1u, static_cast<uint32_t>(outputRate * (kNormalizationRampMs / 1000.0f)));
     const float normalizationTargetA = normalizationTargets_[0].load(std::memory_order_relaxed);
