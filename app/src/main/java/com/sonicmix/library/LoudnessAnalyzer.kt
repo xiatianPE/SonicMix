@@ -31,8 +31,8 @@ data class LoudnessResult(val integratedLufs: Float, val samplePeak: Float, val 
  * Measures what is actually played, so the resulting gain is consistent with the output.
  */
 object LoudnessAnalyzer {
-    /** Playback target: between Apple Sound Check (-16), streaming standard (-14) and Spotify Loud (-11). */
-    const val TARGET_LUFS = -12f
+    /** Playback target: loud (Spotify Loud is -11); the fast -1 dBFS limiter shaves the extra peaks. */
+    const val TARGET_LUFS = -10f
     /** Max sample peak after normalization gain: -1 dBFS. */
     const val PEAK_CEILING = 0.89125094f
 
