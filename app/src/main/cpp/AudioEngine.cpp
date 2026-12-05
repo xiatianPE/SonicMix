@@ -335,6 +335,19 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     decks_[1].serviceClear();
     if (paused_.load(std::memory_order_relaxed)) {
         std::fill(out, out + numFrames * 2, 0.0f);
+        // Do not let the limiter's delayed samples from the previous track leak
+        // into the first callback after resume.
+        limiterDelay_.fill(0.0f);
+        limiterRead_ = 0;
+        limiterWrite_ = 0;
+        limiterCount_ = 0;
+        limiterPeakHead_ = 0;
+        limiterPeakCount_ = 0;
+        limiterInputFrames_ = 0;
+        limiterGain_ = 1.0f;
+        wasPaused_ = true;
+        resumeRampRemaining_ = 0;
+        resumeRampTotalFrames_ = 0;
         return oboe::DataCallbackResult::Continue;
     }
 
@@ -352,6 +365,12 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     const float master = masterGain_.load(std::memory_order_relaxed) * kGlobalMasterGainLinear;
     const float outputRate = audioStream && audioStream->getSampleRate() > 0
         ? static_cast<float>(audioStream->getSampleRate()) : 48000.0f;
+    if (wasPaused_) {
+        wasPaused_ = false;
+        resumeRampTotalFrames_ = std::max<uint32_t>(
+            1u, static_cast<uint32_t>(outputRate * 0.010f));
+        resumeRampRemaining_ = resumeRampTotalFrames_;
+    }
     constexpr float kNormalizationRampMs = 100.0f;
     const uint32_t kNormalizationRampFrames = std::max<uint32_t>(
         1u, static_cast<uint32_t>(outputRate * (kNormalizationRampMs / 1000.0f)));
@@ -444,8 +463,14 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         const float limitedLeft = limiterDelay_[read * 2u] * limiterGain_;
         const float limitedRight = limiterDelay_[read * 2u + 1u] * limiterGain_;
         // Final safety clamp: finite output is guaranteed to stay in [-1, 1].
-        out[frame * 2] = std::isfinite(limitedLeft) ? std::clamp(limitedLeft, -1.0f, 1.0f) : 0.0f;
-        out[frame * 2 + 1] = std::isfinite(limitedRight) ? std::clamp(limitedRight, -1.0f, 1.0f) : 0.0f;
+        float resumeGain = 1.0f;
+        if (resumeRampRemaining_ > 0) {
+            resumeGain = static_cast<float>(resumeRampTotalFrames_ - resumeRampRemaining_ + 1u) /
+                         static_cast<float>(resumeRampTotalFrames_);
+            --resumeRampRemaining_;
+        }
+        out[frame * 2] = (std::isfinite(limitedLeft) ? std::clamp(limitedLeft, -1.0f, 1.0f) : 0.0f) * resumeGain;
+        out[frame * 2 + 1] = (std::isfinite(limitedRight) ? std::clamp(limitedRight, -1.0f, 1.0f) : 0.0f) * resumeGain;
         limiterRead_ = (limiterRead_ + 1u) % (kLookaheadFrames + 1u);
         --limiterCount_;
     }
