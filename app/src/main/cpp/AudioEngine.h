@@ -119,6 +119,10 @@ private:
     uint32_t limiterPeakCount_{0};
     uint64_t limiterInputFrames_{0};
     float limiterGain_{1.0f};
+    // Callback-owned state: discard delayed PCM while paused and de-click resume.
+    bool wasPaused_{true};
+    uint32_t resumeRampRemaining_{0};
+    uint32_t resumeRampTotalFrames_{0};
 
     std::atomic<bool> recoveryRequested_{false};
     std::atomic<bool> shuttingDown_{false};
