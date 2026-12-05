@@ -466,12 +466,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (counted) loudnessWorkers++
         val worker = activityScope.launch {
             try {
-                val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
                 val result = try {
                     withContext(Dispatchers.IO) {
                         withTimeoutOrNull(90000L) {
                             com.sonicmix.library.LoudnessAnalyzer.analyze(ctx, track.uri, track.filePath, track.durationMs)
-                        } ?: run { timedOut.set(true); null }
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -493,7 +492,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     } else {
                         loudnessStore.markFailed(track)
                         loudnessFailures++
-                        Log.w("LoudnessPerf", "path=" + track.filePath + " sampleRate=0 channels=0 bitDepth=0 pcmEncoding=0 decodeMs=0 computeMs=0 totalMs=90000 lufs=null gain=null cacheHit=false status=" + if (timedOut.get()) "timeout" else "fail")
                     }
                     if (loudnessBatch.remove(track.id)) {
                         loudnessDone++
