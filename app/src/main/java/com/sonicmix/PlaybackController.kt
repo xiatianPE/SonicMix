@@ -1303,9 +1303,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     companion object {
-        private const val TARGET_LUFS = -14f            // Spotify / YouTube Music; Apple Sound Check is -16
+        private const val TARGET_LUFS = -11f            // louder than streaming (-14): headphone paths are capped by Android safe-volume limits
         private const val REPLAY_GAIN_REFERENCE_LUFS = -18f // ReplayGain 2.0 tag reference level
-        private const val MAX_BOOST_DB = 12f
+        private const val MAX_BOOST_DB = 15f
         private const val MIN_GAIN_DB = -30f
         private const val PEAK_CEILING = 1.26f          // +2 dBFS; the soft limiter handles what's above 0 dBFS
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
