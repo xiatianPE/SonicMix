@@ -359,7 +359,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val routeGain = when {
             isBluetoothOutput -> BLUETOOTH_OUTPUT_GAIN
             isWiredHeadphoneOutput -> WIRED_HEADPHONE_OUTPUT_GAIN
-            else -> 1.0f
+            else -> SPEAKER_OUTPUT_GAIN
         }
         NativeAudio.nativeSetOutputRouteGain(routeGain)
         NativeAudio.nativeSetBluetoothOutput(isBluetoothOutput)
@@ -1371,7 +1371,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     companion object {
-        private const val BLUETOOTH_OUTPUT_GAIN = 1.5f
+        private const val SPEAKER_OUTPUT_GAIN = 1.6f   // built-in speaker / unknown route (~+4 dB)
+        private const val BLUETOOTH_OUTPUT_GAIN = 2.5f
         private const val WIRED_HEADPHONE_OUTPUT_GAIN = 2.0f
         private const val TARGET_LUFS = -11f            // louder than streaming (-14): headphone paths are capped by Android safe-volume limits
         private const val REPLAY_GAIN_REFERENCE_LUFS = -18f // ReplayGain 2.0 tag reference level
