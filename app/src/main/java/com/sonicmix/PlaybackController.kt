@@ -1420,15 +1420,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     companion object {
         // Modest route compensation: headphone routes are capped by Android's safe-volume limit.
         // The -1 dBFS limiter catches the extra peaks; lower these if it sounds squashed.
-        private const val SPEAKER_OUTPUT_GAIN = 1.26f   // ~+2 dB
-        private const val BLUETOOTH_OUTPUT_GAIN = 1.41f // ~+3 dB
-        private const val WIRED_HEADPHONE_OUTPUT_GAIN = 1.41f
-        private const val TARGET_LUFS = com.sonicmix.library.LoudnessAnalyzer.TARGET_LUFS // -12 LUFS
+        private const val SPEAKER_OUTPUT_GAIN = 1.41f   // ~+3 dB
+        private const val BLUETOOTH_OUTPUT_GAIN = 1.78f // ~+5 dB
+        private const val WIRED_HEADPHONE_OUTPUT_GAIN = 1.78f
+        private const val TARGET_LUFS = com.sonicmix.library.LoudnessAnalyzer.TARGET_LUFS // -10 LUFS
         private const val REPLAY_GAIN_REFERENCE_LUFS = -18f // ReplayGain 2.0 tag reference level
         private const val MAX_BOOST_DB = 12f
         private const val MIN_GAIN_DB = -30f
         private const val PEAK_CEILING = com.sonicmix.library.LoudnessAnalyzer.PEAK_CEILING // -1 dBFS: boost only while peaks stay below it
-        private const val LIMITER_ALLOWANCE = 1.12f     // ~+1 dB: the limiter may shave at most ~1 dB off a track's peaks
+        private const val LIMITER_ALLOWANCE = 1.41f     // ~+3 dB: the limiter may shave at most ~3 dB off a track's peaks
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
         private const val SESSION_SAVE_INTERVAL_MS = 10_000L
         @Volatile private var instance: PlaybackController? = null
