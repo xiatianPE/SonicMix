@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.ArrayDeque
 import kotlin.math.PI
 import kotlin.math.cos
@@ -129,6 +130,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val loudnessBatch = HashSet<Long>()
     private var loudnessTotal = 0
     private var loudnessDone = 0
+    private var loudnessCacheHits = 0
+    private var loudnessSuccesses = 0
+    private var loudnessFailures = 0
+    private var loudnessDecodeMsTotal = 0L
     var currentIndex by mutableIntStateOf(-1)
         private set
     var isPlaying by mutableStateOf(false)
@@ -402,17 +407,32 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         loudnessById.clear()
         loudnessBatch.clear()
         loudnessDone = 0
+        loudnessCacheHits = 0
+        loudnessSuccesses = 0
+        loudnessFailures = 0
+        loudnessDecodeMsTotal = 0L
         items.forEach { track ->
             val cached = loudnessStore.get(track)
             when {
-                cached != null -> loudnessById[track.id] = cached
+                cached != null -> {
+                    loudnessById[track.id] = cached
+                    loudnessCacheHits++
+                    Log.i("LoudnessPerf", "path=" + track.filePath + " sampleRate=0 channels=0 bitDepth=0 pcmEncoding=0 decodeMs=0 computeMs=0 totalMs=0 lufs=" + cached.integratedLufs + " gain=cache cacheHit=true status=ok")
+                }
                 track.replayGainTrackDb?.isFinite() == true -> Unit // tag is enough
                 loudnessStore.isFailed(track) -> Unit
                 else -> { pendingLoudnessTracks.addLast(track); loudnessBatch.add(track.id) }
             }
         }
         loudnessTotal = loudnessBatch.size
+        if (loudnessBatch.isEmpty()) logLoudnessScanSummary(items.size)
         pumpLoudnessWorkers()
+    }
+
+    private fun logLoudnessScanSummary(total: Int) {
+        val hitRate = if (total == 0) 0.0 else loudnessCacheHits * 100.0 / total
+        val averageDecodeMs = if (loudnessSuccesses == 0) 0.0 else loudnessDecodeMsTotal.toDouble() / loudnessSuccesses
+        Log.i("LoudnessPerf", "scanSummary total=" + total + " success=" + loudnessSuccesses + " fail=" + loudnessFailures + " cacheHits=" + loudnessCacheHits + " cacheHitRate=" + String.format(java.util.Locale.US, "%.1f", hitRate) + "% averageDecodeMs=" + String.format(java.util.Locale.US, "%.1f", averageDecodeMs))
     }
 
     /** Make sure a track gets measured. Urgent = a deck is about to play it, so skip the queue. */
@@ -443,27 +463,37 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (counted) loudnessWorkers++
         val worker = activityScope.launch {
             try {
+                val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
                 val result = try {
-                    withContext(Dispatchers.IO) { com.sonicmix.library.LoudnessAnalyzer.analyze(ctx, track.uri) }
+                    withContext(Dispatchers.IO) {
+                        withTimeoutOrNull(90000L) {
+                            com.sonicmix.library.LoudnessAnalyzer.analyze(ctx, track.uri, track.filePath, track.durationMs)
+                        } ?: run { timedOut.set(true); null }
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    Log.w("SonicMixLoudness", "Loudness analysis failed for ${track.title}", error)
+                    Log.w("LoudnessPerf", "analysis failed path=" + track.filePath, error)
                     null
                 }
                 if (generation == loudnessGeneration) {
                     if (result != null) {
                         loudnessStore.put(track, result)
                         loudnessById[track.id] = result
+                        loudnessSuccesses++
+                        loudnessDecodeMsTotal += result.decodeMs
                         // If this track is on a deck right now, move its gain to the measured value.
                         deckTrackIds.forEachIndexed { deckIndex, id ->
                             if (id == track.id) applyDeckNormalization(deckIndex, track)
                         }
                     } else {
                         loudnessStore.markFailed(track)
+                        loudnessFailures++
+                        Log.w("LoudnessPerf", "path=" + track.filePath + " sampleRate=0 channels=0 bitDepth=0 pcmEncoding=0 decodeMs=0 computeMs=0 totalMs=90000 lufs=null gain=null cacheHit=false status=" + if (timedOut.get()) "timeout" else "fail")
                     }
                     if (loudnessBatch.remove(track.id)) {
                         loudnessDone++
+                        if (loudnessDone >= loudnessTotal) logLoudnessScanSummary(tracksSnapshot.size)
                         publishPlayerState()
                     }
                 }
