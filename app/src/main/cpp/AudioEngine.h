@@ -19,7 +19,7 @@ constexpr int32_t kRecoveryStateUnavailable = 2;
 constexpr uint32_t kCapacityFrames = 32768;
 constexpr uint32_t kRingMask = kCapacityFrames - 1;
 constexpr int kChannels = 2;
-constexpr int kLookaheadFrames = 96; // 2 ms at 48 kHz
+constexpr int kLookaheadFrames = 480; // 10 ms at 48 kHz: gentler attack, less distortion under heavy limiting
 
 // One decoder coroutine is the sole producer; Oboe's callback is the sole
 // consumer. The callback owns readPos; the decoder owns writePos.

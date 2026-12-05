@@ -572,8 +572,8 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
 
     // The delayed window provides 2 ms of lookahead. Smooth gain changes avoid
     // the broadband distortion caused by an instantaneous limiter attack.
-    const float attackCoeff = std::exp(-1.0f / (0.00025f * outputRate)); // 0.25 ms
-    const float releaseCoeff = std::exp(-1.0f / (0.080f * outputRate)); // 80 ms
+    const float attackCoeff = std::exp(-1.0f / (0.0012f * outputRate)); // 1.2 ms (~8 time constants inside the 10 ms look-ahead)
+    const float releaseCoeff = std::exp(-1.0f / (0.200f * outputRate)); // 200 ms: less pumping
     float chunkMinGain = 1.0f;
     for (int frame = 0; frame < numFrames; ++frame) {
         const uint32_t write = limiterWrite_;
