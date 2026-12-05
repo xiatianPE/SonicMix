@@ -14,7 +14,7 @@ namespace sonicmix {
 namespace {
 constexpr float kLimiterSoftKneeStart = 0.98f;
 constexpr float kLimiterSoftKneeWidth = 1.0f - kLimiterSoftKneeStart;
-constexpr float kGlobalMasterGainDb = 0.0f; // Built-in speaker stays at unity; headphone routes get route gain from PlaybackController.
+constexpr float kGlobalMasterGainDb = 3.0f; // Apply a modest +3 dB lift to every output route; the look-ahead limiter controls peaks.
 const float kGlobalMasterGainLinear = std::pow(10.0f, kGlobalMasterGainDb / 20.0f);
 }
 
