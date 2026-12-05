@@ -106,6 +106,7 @@ private:
     void recoveryLoop();
     void requestRecovery() noexcept;
     void notifyRecoveryState(int32_t state, int32_t failures) noexcept;
+    void renderChunk(float* out, int numFrames, float outputRate) noexcept;
 
     std::shared_ptr<oboe::AudioStream> stream_;
     std::mutex streamMutex_; // control/recovery threads only; never the RT callback
@@ -130,6 +131,9 @@ private:
     std::atomic<int32_t> cachedOutputDeviceId_{-1}; // Actual device id reported by the opened Oboe stream.
     std::atomic<float> outputRouteGain_{1.0f};
     std::atomic<bool> bluetoothOutput_{false};
+    // Diagnostics written by the RT callback (relaxed atomics only).
+    std::atomic<float> limiterMinGain_{1.0f};
+    std::atomic<int32_t> maxCallbackFrames_{0};
 
     // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
     std::array<float, (kLookaheadFrames + 1) * 2> limiterDelay_{};

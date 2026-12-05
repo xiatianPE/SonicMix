@@ -341,7 +341,9 @@ std::string AudioEngine::describeStream() noexcept {
         " api=" + (stream_->getAudioApi() == oboe::AudioApi::AAudio ? "AAudio" : "OpenSL") +
         " device=" + std::to_string(stream_->getDeviceId()) +
         " bluetoothFlag=" + std::to_string(bluetoothOutput_.load(std::memory_order_relaxed) ? 1 : 0) +
-        " xruns=" + std::to_string(xr ? xr.value() : -1);
+        " xruns=" + std::to_string(xr ? xr.value() : -1) +
+        " cbMax=" + std::to_string(maxCallbackFrames_.load(std::memory_order_relaxed)) +
+        " limiterMin=" + std::to_string(limiterMinGain_.exchange(1.0f, std::memory_order_relaxed));
 }
 
 uint64_t AudioEngine::underrunEvents(int deck) const noexcept {
@@ -513,21 +515,32 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         return oboe::DataCallbackResult::Continue;
     }
 
-    constexpr int kMaxCallbackFrames = 4096;
-    if (numFrames > kMaxCallbackFrames) {
-        std::fill(out, out + numFrames * 2, 0.0f);
-        return oboe::DataCallbackResult::Continue;
+    const float outputRate = audioStream && audioStream->getSampleRate() > 0
+        ? static_cast<float>(audioStream->getSampleRate()) : 48000.0f;
+    if (numFrames > maxCallbackFrames_.load(std::memory_order_relaxed)) {
+        maxCallbackFrames_.store(numFrames, std::memory_order_relaxed);
     }
+    // Bluetooth (non-LowLatency) streams can use very large bursts (e.g. 4810 frames).
+    // Render in fixed-size chunks instead of rejecting large callbacks as silence.
+    constexpr int kChunkFrames = 2048;
+    int done = 0;
+    while (done < numFrames) {
+        const int chunk = std::min(kChunkFrames, numFrames - done);
+        renderChunk(out + done * 2, chunk, outputRate);
+        done += chunk;
+    }
+    return oboe::DataCallbackResult::Continue;
+}
 
+void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexcept {
     // Fixed-size stack buffers; no allocation, mutex, logging or JNI here.
+    constexpr int kMaxCallbackFrames = 2048;
     std::array<float, kMaxCallbackFrames * 2> a;
     std::array<float, kMaxCallbackFrames * 2> b;
     const float ga = gains_[0].load(std::memory_order_relaxed);
     const float gb = gains_[1].load(std::memory_order_relaxed);
     const float master = masterGain_.load(std::memory_order_relaxed) *
         outputRouteGain_.load(std::memory_order_relaxed) * kGlobalMasterGainLinear;
-    const float outputRate = audioStream && audioStream->getSampleRate() > 0
-        ? static_cast<float>(audioStream->getSampleRate()) : 48000.0f;
     if (wasPaused_) {
         wasPaused_ = false;
         resumeRampTotalFrames_ = std::max<uint32_t>(
@@ -561,6 +574,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     // the broadband distortion caused by an instantaneous limiter attack.
     const float attackCoeff = std::exp(-1.0f / (0.00025f * outputRate)); // 0.25 ms
     const float releaseCoeff = std::exp(-1.0f / (0.080f * outputRate)); // 80 ms
+    float chunkMinGain = 1.0f;
     for (int frame = 0; frame < numFrames; ++frame) {
         const uint32_t write = limiterWrite_;
         for (int deck = 0; deck < 2; ++deck) {
@@ -621,6 +635,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         } else {
             limiterGain_ = 1.0f - (1.0f - limiterGain_) * releaseCoeff;
         }
+        chunkMinGain = std::min(chunkMinGain, limiterGain_);
 
         const uint32_t read = limiterRead_;
         const float limitedLeft = limiterDelay_[read * 2u] * limiterGain_;
@@ -637,6 +652,8 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         limiterRead_ = (limiterRead_ + 1u) % (kLookaheadFrames + 1u);
         --limiterCount_;
     }
-    return oboe::DataCallbackResult::Continue;
+    if (chunkMinGain < limiterMinGain_.load(std::memory_order_relaxed)) {
+        limiterMinGain_.store(chunkMinGain, std::memory_order_relaxed);
+    }
 }
 } // namespace sonicmix
