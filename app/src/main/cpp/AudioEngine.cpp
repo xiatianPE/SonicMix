@@ -14,7 +14,7 @@ namespace sonicmix {
 namespace {
 constexpr float kLimiterSoftKneeStart = 0.98f;
 constexpr float kLimiterSoftKneeWidth = 1.0f - kLimiterSoftKneeStart;
-constexpr float kGlobalMasterGainDb = 0.0f;
+constexpr float kGlobalMasterGainDb = 3.5f; // ~1.5x output gain before the look-ahead limiter.
 const float kGlobalMasterGainLinear = std::pow(10.0f, kGlobalMasterGainDb / 20.0f);
 }
 
