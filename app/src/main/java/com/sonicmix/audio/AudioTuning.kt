@@ -12,6 +12,8 @@ object AudioTuning {
         // Loudness normalization
         val targetLufs: Float = -11f,
         val maxBoostDb: Float = 12f,
+        /** On: never boost a track beyond ceiling + allowance (peak budget). Off: always honour the target LUFS. */
+        val peakAwareBoost: Boolean = true,
         /** How many dB the limiter may shave off a track's peaks before normalization stops boosting it. */
         val limiterAllowanceDb: Float = 2f,
         // Per-route digital gain (native clamps route gain to 0..+12 dB)
@@ -60,6 +62,7 @@ object AudioTuning {
         values = Values(
             targetLufs = p.getFloat("targetLufs", d.targetLufs),
             maxBoostDb = p.getFloat("maxBoostDb", d.maxBoostDb),
+            peakAwareBoost = p.getBoolean("peakAwareBoost", d.peakAwareBoost),
             limiterAllowanceDb = p.getFloat("limiterAllowanceDb", d.limiterAllowanceDb),
             speakerGainDb = p.getFloat("speakerGainDb", d.speakerGainDb),
             bluetoothGainDb = p.getFloat("bluetoothGainDb", d.bluetoothGainDb),
@@ -81,6 +84,7 @@ object AudioTuning {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putFloat("targetLufs", next.targetLufs)
             .putFloat("maxBoostDb", next.maxBoostDb)
+            .putBoolean("peakAwareBoost", next.peakAwareBoost)
             .putFloat("limiterAllowanceDb", next.limiterAllowanceDb)
             .putFloat("speakerGainDb", next.speakerGainDb)
             .putFloat("bluetoothGainDb", next.bluetoothGainDb)
