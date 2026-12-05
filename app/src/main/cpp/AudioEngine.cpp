@@ -137,9 +137,29 @@ bool AudioEngine::openStreamLocked() {
         return false;
     }
     cachedSampleRate_.store(stream_->getSampleRate(), std::memory_order_release);
-    SM_LOGE("Oboe output started: rate=%d channels=%d burst=%d",
+
+    // Shared-mode Bluetooth routes are more sensitive to short scheduling delays
+    // than the built-in speaker. Keep a modest four-burst queue so a delayed app
+    // callback does not immediately turn into audible PCM underruns. Oboe clamps
+    // the requested size to the stream's actual capacity.
+    const int32_t burstFrames = stream_->getFramesPerBurst();
+    const int32_t capacityFrames = stream_->getBufferCapacityInFrames();
+    int32_t effectiveBufferFrames = stream_->getBufferSizeInFrames();
+    if (burstFrames > 0 && capacityFrames > 0) {
+        const int32_t requestedBufferFrames = static_cast<int32_t>(
+            std::min<int64_t>(static_cast<int64_t>(burstFrames) * 4, capacityFrames));
+        const auto bufferResult = stream_->setBufferSizeInFrames(requestedBufferFrames);
+        if (bufferResult) {
+            effectiveBufferFrames = bufferResult.value();
+        } else {
+            SM_LOGW("Unable to enlarge output buffer: %s",
+                    oboe::convertToText(bufferResult.error()));
+        }
+    }
+
+    SM_LOGE("Oboe output started: rate=%d channels=%d burst=%d buffer=%d capacity=%d",
             stream_->getSampleRate(), stream_->getChannelCount(),
-            stream_->getFramesPerBurst());
+            burstFrames, effectiveBufferFrames, capacityFrames);
     return true;
 }
 
