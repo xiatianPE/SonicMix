@@ -54,6 +54,7 @@ object NativeAudio {
     external fun nativeSetBluetoothOutput(enabled: Boolean)
     /** Developer tuning: ceiling dBFS, knee width dB, attack ms, release ms. */
     external fun nativeSetLimiterParams(ceilingDb: Float, kneeDb: Float, attackMs: Float, releaseMs: Float)
+    external fun nativeSetLimiterEnabled(enabled: Boolean)
     external fun nativeSetGlobalGainDb(db: Float)
     external fun nativeSetPrimeMs(ms: Float)
     /** Lowest limiter gain (linear, 1.0 = untouched) since the previous call. */

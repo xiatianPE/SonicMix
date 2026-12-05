@@ -10,22 +10,24 @@ import kotlin.math.pow
 object AudioTuning {
     data class Values(
         // Loudness normalization
-        val targetLufs: Float = -11f,
+        val targetLufs: Float = -12f,
         val maxBoostDb: Float = 12f,
         /** On: never boost a track beyond ceiling + allowance (peak budget). Off: always honour the target LUFS. */
         val peakAwareBoost: Boolean = true,
         /** How many dB the limiter may shave off a track's peaks before normalization stops boosting it. */
-        val limiterAllowanceDb: Float = 2f,
+        val limiterAllowanceDb: Float = 2.5f,
         // Per-route digital gain (native clamps route gain to 0..+12 dB)
-        val speakerGainDb: Float = 3f,
-        val bluetoothGainDb: Float = 5f,
-        val wiredGainDb: Float = 5f,
+        val speakerGainDb: Float = 2f,
+        val bluetoothGainDb: Float = 3f,
+        val wiredGainDb: Float = 3f,
         val globalGainDb: Float = 0f,
         // Limiter
+        /** Off: no limiting at all (peaks above 0 dBFS hard-clip) and normalization ignores the peak budget. */
+        val limiterEnabled: Boolean = true,
         val ceilingDb: Float = -1f,
-        val kneeDb: Float = 0.4f,
-        val attackMs: Float = 1.2f,
-        val releaseMs: Float = 70f,
+        val kneeDb: Float = 1.0f,
+        val attackMs: Float = 1.5f,
+        val releaseMs: Float = 120f,
         // Deck pre-buffer before a fresh track starts
         val primeMs: Float = 150f,
     )
@@ -49,6 +51,8 @@ object AudioTuning {
     var onChanged: (() -> Unit)? = null
 
     private const val PREFS = "sonicmix_audio_tuning"
+    /** Bump when defaults change so old saved values (e.g. the harsh limiter) are replaced. */
+    private const val TUNING_VERSION = 2
     private var loaded = false
 
     fun dbToLinear(db: Float): Float = 10.0.pow(db / 20.0).toFloat()
@@ -59,6 +63,9 @@ object AudioTuning {
         loaded = true
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val d = Values()
+        if (p.getInt("tuningVersion", 1) < TUNING_VERSION) {
+            p.edit().clear().putInt("tuningVersion", TUNING_VERSION).apply()
+        }
         values = Values(
             targetLufs = p.getFloat("targetLufs", d.targetLufs),
             maxBoostDb = p.getFloat("maxBoostDb", d.maxBoostDb),
@@ -68,6 +75,7 @@ object AudioTuning {
             bluetoothGainDb = p.getFloat("bluetoothGainDb", d.bluetoothGainDb),
             wiredGainDb = p.getFloat("wiredGainDb", d.wiredGainDb),
             globalGainDb = p.getFloat("globalGainDb", d.globalGainDb),
+            limiterEnabled = p.getBoolean("limiterEnabled", d.limiterEnabled),
             ceilingDb = p.getFloat("ceilingDb", d.ceilingDb),
             kneeDb = p.getFloat("kneeDb", d.kneeDb),
             attackMs = p.getFloat("attackMs", d.attackMs),
@@ -90,17 +98,20 @@ object AudioTuning {
             .putFloat("bluetoothGainDb", next.bluetoothGainDb)
             .putFloat("wiredGainDb", next.wiredGainDb)
             .putFloat("globalGainDb", next.globalGainDb)
+            .putBoolean("limiterEnabled", next.limiterEnabled)
             .putFloat("ceilingDb", next.ceilingDb)
             .putFloat("kneeDb", next.kneeDb)
             .putFloat("attackMs", next.attackMs)
             .putFloat("releaseMs", next.releaseMs)
             .putFloat("primeMs", next.primeMs)
+            .putInt("tuningVersion", TUNING_VERSION)
             .apply()
         onChanged?.invoke()
     }
 
     fun applyNative() {
         val v = values
+        NativeAudio.nativeSetLimiterEnabled(v.limiterEnabled)
         NativeAudio.nativeSetLimiterParams(v.ceilingDb, v.kneeDb, v.attackMs, v.releaseMs)
         NativeAudio.nativeSetGlobalGainDb(v.globalGainDb)
         NativeAudio.nativeSetPrimeMs(v.primeMs)
