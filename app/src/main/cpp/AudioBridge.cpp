@@ -126,6 +126,14 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeGetOutputSampleRate(JNIEnv*, jobject) {
     return static_cast<jint>(gEngine.outputSampleRate());
 }
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetOutputDeviceId(JNIEnv*, jobject) {
+    return static_cast<jint>(gEngine.outputDeviceId());
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetOutputRouteGain(JNIEnv*, jobject, jfloat gain) {
+    gEngine.setOutputRouteGain(gain);
+}
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativePush(JNIEnv* env, jobject, jint deck,
                                                jobject pcmBuffer, jint frames) {
