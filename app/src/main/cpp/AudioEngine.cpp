@@ -150,9 +150,7 @@ bool AudioEngine::start() {
     }
     if (ok) {
         consecutiveRecoveryFailures_.store(0, std::memory_order_release);
-        notifyRecoveryState(kRecoveryStateAvailable, 0);
     } else {
-        notifyRecoveryState(kRecoveryStateRecovering, 0);
         requestRecovery();
     }
     return ok;
@@ -190,10 +188,7 @@ bool AudioEngine::restart() {
     }
     if (ok) {
         consecutiveRecoveryFailures_.store(0, std::memory_order_release);
-        notifyRecoveryState(kRecoveryStateAvailable, 0);
     } else {
-        notifyRecoveryState(kRecoveryStateRecovering,
-                            consecutiveRecoveryFailures_.load(std::memory_order_acquire));
         requestRecovery();
     }
     return ok;
@@ -216,7 +211,6 @@ bool AudioEngine::setOutputDeviceId(int32_t deviceId) {
     }
     if (openStreamLocked()) {
         consecutiveRecoveryFailures_.store(0, std::memory_order_release);
-        notifyRecoveryState(kRecoveryStateAvailable, 0);
         return true;
     }
 
@@ -224,12 +218,9 @@ bool AudioEngine::setOutputDeviceId(int32_t deviceId) {
     outputDeviceId_.store(previousDeviceId, std::memory_order_release);
     if (openStreamLocked()) {
         consecutiveRecoveryFailures_.store(0, std::memory_order_release);
-        notifyRecoveryState(kRecoveryStateAvailable, 0);
         SM_LOGW("Requested output device %d unavailable; restored device %d",
                 deviceId, previousDeviceId);
     } else {
-        notifyRecoveryState(kRecoveryStateRecovering,
-                            consecutiveRecoveryFailures_.load(std::memory_order_acquire));
         requestRecovery();
     }
     return false;
@@ -336,8 +327,6 @@ void AudioEngine::onErrorAfterClose(oboe::AudioStream*, oboe::Result error) {
     if (!engineEnabled_.load(std::memory_order_acquire)) return;
     SM_LOGW("Oboe onErrorAfterClose: %s; scheduling stream recovery",
             oboe::convertToText(error));
-    notifyRecoveryState(kRecoveryStateRecovering,
-                        consecutiveRecoveryFailures_.load(std::memory_order_acquire));
     requestRecovery();
 }
 

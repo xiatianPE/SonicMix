@@ -26,6 +26,9 @@ def function_body(source: str, signature: str) -> str:
 header = read("app/src/main/cpp/AudioEngine.h")
 engine = read("app/src/main/cpp/AudioEngine.cpp")
 bridge = read("app/src/main/cpp/AudioBridge.cpp")
+native_audio = read("app/src/main/java/com/sonicmix/audio/NativeAudio.kt")
+controller = read("app/src/main/java/com/sonicmix/PlaybackController.kt")
+view_model = read("app/src/main/java/com/sonicmix/PlaybackViewModel.kt")
 
 # The real-time callback remains free of JNI, logging, locks and heap allocation.
 callback = function_body(engine, "oboe::DataCallbackResult AudioEngine::onAudioReady")
@@ -64,4 +67,22 @@ assert "notifyRecoveryState" in engine
 
 # JNI callback registration must remain on the control/recovery path, never onAudioReady.
 assert "nativeGetStreamState" in bridge
+assert "JNI_OnLoad" in bridge and "AttachCurrentThread" in bridge
+assert "CallStaticVoidMethod" in bridge
+assert "onNativeOutputStateChanged" in native_audio
+assert "STREAM_STATE_STARTING = 3" in native_audio
+assert "STREAM_STATE_STARTED = 4" in native_audio
+assert "ensureOutputReady" in controller
+assert "NativeAudio.nativeGetStreamState()" in controller
+assert "NativeAudio.STREAM_STATE_STARTING" in controller
+assert "NativeAudio.STREAM_STATE_STARTED" in controller
+assert "requestResumePlayback" in controller
+assert 'const val AUDIO_OUTPUT_UNAVAILABLE_STATUS = "音频输出不可用 · 点击重试"' in view_model
+for signature in ("bool AudioEngine::start()", "bool AudioEngine::restart()",
+                  "void AudioEngine::onErrorAfterClose",
+                  "bool AudioEngine::setOutputDeviceId"):
+    assert "notifyRecoveryState" not in function_body(engine, signature), (
+        f"Recovery notification must be dispatched from recoveryLoop only: {signature}"
+    )
+assert "notifyRecoveryState(kRecoveryStateAvailable, 0)" in recovery
 print("Audio output recovery source invariants: PASS")

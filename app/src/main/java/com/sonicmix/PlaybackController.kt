@@ -47,6 +47,15 @@ import kotlin.math.sin
  * 生命周期跟进程 / PlaybackService 走，而不是跟 Activity：
  * Activity 被销毁（甚至从最近任务划掉前）音乐都不会中断，Activity 只是它的一个界面。
  */
+private data class PendingPlayRequest(
+    val index: Int,
+    val source: String,
+    val startPaused: Boolean,
+    val persistTrackChange: Boolean,
+    val startPositionMs: Long,
+    val requestId: Int,
+)
+
 class PlaybackController private constructor(context: Context) : PlaybackActions {
     private val ctx: Context = context.applicationContext
     val playbackViewModel = PlaybackViewModel()
@@ -158,6 +167,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var manualOverrideForTrack = false
     private var engineStarted = false
     private var playRequestId = 0
+    private var pendingPlayRequest: PendingPlayRequest? = null
+    private var pendingResumePlayback = false
+    private var resumeRequestId = 0
+    private var outputRetryInFlight = false
     private var seekRequestId = 0
     var activeDeck = 0
         private set
@@ -239,6 +252,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         deckB = MediaCodecDeck(ctx, 1) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
+        NativeAudio.setOutputRecoveryListener { state, failures ->
+            handler.post { handleOutputRecoveryState(state, failures) }
+        }
         mediaSessionManager = PlaybackMediaSessionManager(
             context = ctx,
             handler = handler,
@@ -262,6 +278,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 positionBaseMs = positionMs
                 isPlaying = false
                 lastClock = 0L
+                pendingResumePlayback = false
+                resumeRequestId++
                 NativeAudio.nativeSetPaused(true)
                 status = message
                 saveSession()
@@ -269,16 +287,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 publishPlayerState()
             },
             resumePlayback = {
-                isPlaying = true
-                positionAnchorFrames = (
-                    NativeAudio.nativeGetOutputFrames() -
-                        NativeAudio.nativeGetOutputLatencyFrames()
-                    ).coerceAtLeast(0L)
-                lastClock = SystemClock.elapsedRealtime()
-                NativeAudio.nativeSetPaused(false)
-                status = "已恢复播放"
-                syncMedia(forceState = true)
-                publishPlayerState()
+                requestResumePlayback("已恢复播放")
             },
             setMasterGain = { gain -> NativeAudio.nativeSetMasterGain(gain) },
             setStatus = { status = it }
@@ -700,6 +709,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             return
         }
         val requestId = ++playRequestId
+        pendingPlayRequest = PendingPlayRequest(
+            index, source, startPaused, persistTrackChange, startPositionMs, requestId
+        )
+        pendingResumePlayback = false
+        resumeRequestId++
         seekRequestId++ // invalidate any seek still completing for the previous track
         // Opening/reopening Oboe may block while Android selects an output route.
         // Keep that work on Dispatchers.IO; all UI and Compose state stays on Main.
@@ -708,15 +722,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (engineStarted) NativeAudio.nativeSetPaused(true)
         status = "正在启动音频输出…"
         activityScope.launch {
-            val started = if (engineStarted) true else withContext(Dispatchers.IO) {
-                NativeAudio.nativeStart()
-            }
+            val started = runCatching { ensureOutputReady() }.getOrDefault(false)
             if (requestId != playRequestId) return@launch
             if (!started) {
-                status = "音频引擎启动失败"
+                status = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
+                    AUDIO_OUTPUT_UNAVAILABLE_STATUS
+                } else {
+                    "正在恢复音频输出…"
+                }
+                publishPlayerState()
                 return@launch
             }
-            engineStarted = true
+            if (pendingPlayRequest?.requestId == requestId) pendingPlayRequest = null
             if (startPaused) NativeAudio.nativeSetPaused(true)
             isMixing = false
             manualOverrideForTrack = false
@@ -755,6 +772,136 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             NativeAudio.nativeSetPaused(startPaused)
             status = if (startPaused) "已恢复上次曲目 · 暂停状态" else "正在播放 · 下一首已加入自动队列"
             loadUpcoming()
+        }
+    }
+
+    private suspend fun ensureOutputReady(): Boolean {
+        val shouldStartEngine = !engineStarted
+        val ready = withContext(Dispatchers.IO) {
+            val state = NativeAudio.nativeGetStreamState()
+            if (state == NativeAudio.STREAM_STATE_STARTING ||
+                state == NativeAudio.STREAM_STATE_STARTED) {
+                true
+            } else if (shouldStartEngine) {
+                NativeAudio.nativeStart()
+            } else {
+                NativeAudio.nativeRestartOutput()
+            }
+        }
+        // engineStarted records the requested-running intent. Native recovery keeps
+        // retrying after a failed open, so release() must still stop that intent.
+        engineStarted = true
+        return ready
+    }
+
+    private fun handleOutputRecoveryState(state: Int, consecutiveFailures: Int) {
+        when (state) {
+            NativeAudio.OUTPUT_RECOVERY_RECOVERING -> {
+                if (isPlaying) {
+                    updatePlaybackPosition()
+                    positionBaseMs = positionMs
+                    isPlaying = false
+                    pendingResumePlayback = true
+                    resumeRequestId++
+                    lastClock = 0L
+                    NativeAudio.nativeSetPaused(true)
+                }
+                if (status != AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
+                    status = "正在恢复音频输出…"
+                }
+                Log.w("SonicMixAudio", "Output recovery in progress; failures=$consecutiveFailures")
+            }
+            NativeAudio.OUTPUT_RECOVERY_UNAVAILABLE -> {
+                status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+                Log.e("SonicMixAudio", "Output unavailable after $consecutiveFailures consecutive failures")
+            }
+            NativeAudio.OUTPUT_RECOVERY_AVAILABLE -> handleOutputAvailable()
+        }
+        syncMedia(forceState = true)
+        publishPlayerState()
+    }
+
+    private fun handleOutputAvailable() {
+        engineStarted = true
+        if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS || status == "正在恢复音频输出…") {
+            status = "音频输出已恢复"
+        }
+        val pendingPlay = pendingPlayRequest
+        if (pendingPlay != null) {
+            pendingPlayRequest = null
+            pendingResumePlayback = false
+            playIndex(
+                pendingPlay.index,
+                pendingPlay.source,
+                pendingPlay.startPaused,
+                pendingPlay.persistTrackChange,
+                pendingPlay.startPositionMs,
+            )
+            return
+        }
+        if (pendingResumePlayback) {
+            pendingResumePlayback = false
+            resumeRequestId++
+            resumePlaybackNow("已恢复播放")
+        }
+    }
+
+    private fun resumePlaybackNow(message: String) {
+        isPlaying = true
+        positionBaseMs = positionMs
+        positionAnchorFrames = (
+            NativeAudio.nativeGetOutputFrames() -
+                NativeAudio.nativeGetOutputLatencyFrames()
+            ).coerceAtLeast(0L)
+        lastClock = SystemClock.elapsedRealtime()
+        NativeAudio.nativeSetPaused(false)
+        status = message
+        syncMedia(forceState = true)
+        publishPlayerState()
+    }
+
+    private fun requestResumePlayback(message: String) {
+        pendingResumePlayback = true
+        val requestId = ++resumeRequestId
+        activityScope.launch {
+            val ready = runCatching { ensureOutputReady() }.getOrDefault(false)
+            if (requestId != resumeRequestId) return@launch
+            if (!ready) {
+                status = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
+                    AUDIO_OUTPUT_UNAVAILABLE_STATUS
+                } else {
+                    "正在恢复音频输出…"
+                }
+                syncMedia(forceState = true)
+                publishPlayerState()
+                return@launch
+            }
+            pendingResumePlayback = false
+            resumePlaybackNow(message)
+        }
+    }
+
+    fun retryAudioOutput() {
+        if (outputRetryInFlight) return
+        outputRetryInFlight = true
+        activityScope.launch {
+            val ready = runCatching {
+                withContext(Dispatchers.IO) {
+                    val state = NativeAudio.nativeGetStreamState()
+                    state == NativeAudio.STREAM_STATE_STARTING ||
+                        state == NativeAudio.STREAM_STATE_STARTED ||
+                        NativeAudio.nativeRestartOutput()
+                }
+            }.getOrDefault(false)
+            outputRetryInFlight = false
+            engineStarted = true
+            if (ready) {
+                handleOutputAvailable()
+            } else {
+                status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+            }
+            syncMedia(forceState = true)
+            publishPlayerState()
         }
     }
 
@@ -843,20 +990,25 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             if (tracks.isNotEmpty()) playIndex(0)
             return
         }
-        if (isPlaying) updatePlaybackPosition()
-        val resume = !isPlaying
-        if (resume && !audioFocusManager.request()) {
+        if (isPlaying) {
+            updatePlaybackPosition()
+            positionBaseMs = positionMs
+            isPlaying = false
+            pendingResumePlayback = false
+            resumeRequestId++
+            lastClock = 0L
+            NativeAudio.nativeSetPaused(true)
+            status = "已暂停"
+            saveSession()
+            syncMedia(forceState = true)
+            publishPlayerState()
+            return
+        }
+        if (!audioFocusManager.request()) {
             status = "无法获得音频焦点"
             return
         }
-        isPlaying = resume
-        if (resume) positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
-        positionBaseMs = positionMs
-        NativeAudio.nativeSetPaused(!isPlaying)
-        lastClock = if (isPlaying) SystemClock.elapsedRealtime() else 0L
-        status = if (isPlaying) "继续播放" else "已暂停"
-        if (!isPlaying) saveSession()
-        syncMedia(forceState = true)
+        requestResumePlayback("继续播放")
     }
 
     private fun updatePlaybackPosition() {
@@ -1016,6 +1168,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             } else {
                 positionBaseMs = heldPosition
                 positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+                if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS || status == "正在恢复音频输出…") {
+                    handleOutputAvailable()
+                }
             }
             if (routeRestartPending) {
                 routeRestartPending = false
@@ -1116,6 +1271,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (noisyReceiverRegistered) { ctx.unregisterReceiver(noisyReceiver); noisyReceiverRegistered = false }
         audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
         audioFocusManager.abandon()
+        NativeAudio.setOutputRecoveryListener(null)
+        pendingPlayRequest = null
+        pendingResumePlayback = false
         mediaSessionManager.release()
         artworkBitmap?.recycle()
         artworkBitmap = null

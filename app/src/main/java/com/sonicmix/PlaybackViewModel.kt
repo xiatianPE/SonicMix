@@ -6,6 +6,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Shared status shown when Oboe cannot restore the output stream. */
+const val AUDIO_OUTPUT_UNAVAILABLE_STATUS = "音频输出不可用 · 点击重试"
+
 /** Service 对 Activity 暴露的播放状态快照。 */
 data class PlayerState(
     val currentTrack: Track? = null,
