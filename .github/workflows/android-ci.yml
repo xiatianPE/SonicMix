@@ -82,6 +82,9 @@ jobs:
           test -s "$KEYSTORE_PATH"
           echo "SIGNING_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
+      - name: Verify audio output recovery invariants
+        run: python3 scripts/verify_audio_recovery.py
+
       - name: Build debug, release APK and Android App Bundle
         env:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}

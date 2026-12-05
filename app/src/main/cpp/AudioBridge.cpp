@@ -3,6 +3,77 @@
 
 static sonicmix::AudioEngine gEngine;
 
+namespace {
+JavaVM* gJavaVm = nullptr;
+jclass gNativeAudioClass = nullptr;
+jmethodID gRecoveryStateMethod = nullptr;
+
+// Invoked only by AudioEngine's recovery thread, never by Oboe's data callback.
+void dispatchOutputRecoveryState(int32_t state, int32_t consecutiveFailures) {
+    JavaVM* vm = gJavaVm;
+    jclass callbackClass = gNativeAudioClass;
+    jmethodID callbackMethod = gRecoveryStateMethod;
+    if (!vm || !callbackClass || !callbackMethod) return;
+
+    JNIEnv* env = nullptr;
+    bool attachedHere = false;
+    const jint getEnvResult = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (getEnvResult == JNI_EDETACHED) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+        attachedHere = true;
+    } else if (getEnvResult != JNI_OK) {
+        return;
+    }
+
+    env->CallStaticVoidMethod(callbackClass, callbackMethod,
+                              static_cast<jint>(state),
+                              static_cast<jint>(consecutiveFailures));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (attachedHere) vm->DetachCurrentThread();
+}
+} // namespace
+
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        return JNI_ERR;
+    }
+
+    jclass localClass = env->FindClass("com/sonicmix/audio/NativeAudio");
+    if (!localClass) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return JNI_ERR;
+    }
+    gNativeAudioClass = static_cast<jclass>(env->NewGlobalRef(localClass));
+    env->DeleteLocalRef(localClass);
+    if (!gNativeAudioClass) return JNI_ERR;
+
+    gRecoveryStateMethod = env->GetStaticMethodID(
+        gNativeAudioClass, "onNativeOutputStateChanged", "(II)V");
+    if (!gRecoveryStateMethod) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteGlobalRef(gNativeAudioClass);
+        gNativeAudioClass = nullptr;
+        return JNI_ERR;
+    }
+
+    gJavaVm = vm;
+    gEngine.setRecoveryStateCallback(&dispatchOutputRecoveryState);
+    return JNI_VERSION_1_6;
+}
+
+extern "C" JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* vm, void*) {
+    gEngine.setRecoveryStateCallback(nullptr);
+    JNIEnv* env = nullptr;
+    if (gNativeAudioClass &&
+        vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) {
+        env->DeleteGlobalRef(gNativeAudioClass);
+    }
+    gNativeAudioClass = nullptr;
+    gRecoveryStateMethod = nullptr;
+    gJavaVm = nullptr;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeStart(JNIEnv*, jobject) {
     return gEngine.start() ? JNI_TRUE : JNI_FALSE;

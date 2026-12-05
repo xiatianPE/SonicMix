@@ -1,9 +1,33 @@
 package com.sonicmix.audio
 
+import androidx.annotation.Keep
 import java.nio.ByteBuffer
 
 object NativeAudio {
+    const val STREAM_STATE_STARTING = 3
+    const val STREAM_STATE_STARTED = 4
+
+    const val OUTPUT_RECOVERY_RECOVERING = 0
+    const val OUTPUT_RECOVERY_AVAILABLE = 1
+    const val OUTPUT_RECOVERY_UNAVAILABLE = 2
+
+    @Volatile
+    private var outputRecoveryListener: ((state: Int, consecutiveFailures: Int) -> Unit)? = null
+
     init { System.loadLibrary("sonicmix") }
+
+    fun setOutputRecoveryListener(
+        listener: ((state: Int, consecutiveFailures: Int) -> Unit)?
+    ) {
+        outputRecoveryListener = listener
+    }
+
+    /** Called from the native recovery thread; listeners must dispatch UI work to Main. */
+    @JvmStatic
+    @Keep
+    fun onNativeOutputStateChanged(state: Int, consecutiveFailures: Int) {
+        outputRecoveryListener?.invoke(state, consecutiveFailures)
+    }
 
     external fun nativeStart(): Boolean
     external fun nativeStop()

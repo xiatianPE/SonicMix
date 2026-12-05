@@ -11,6 +11,10 @@
 #include <thread>
 
 namespace sonicmix {
+using RecoveryStateCallback = void (*)(int32_t state, int32_t consecutiveFailures);
+constexpr int32_t kRecoveryStateRecovering = 0;
+constexpr int32_t kRecoveryStateAvailable = 1;
+constexpr int32_t kRecoveryStateUnavailable = 2;
 constexpr uint32_t kCapacityFrames = 32768;
 constexpr uint32_t kRingMask = kCapacityFrames - 1;
 constexpr int kChannels = 2;
@@ -77,6 +81,9 @@ public:
     std::array<uint64_t, 3> deckStats(int deck) const noexcept;
     float gain(int deck) const noexcept;
     int32_t streamState() noexcept;
+    void setRecoveryStateCallback(RecoveryStateCallback callback) noexcept {
+        recoveryStateCallback_.store(callback, std::memory_order_release);
+    }
     int64_t outputFrames() const noexcept { return outputFrames_.load(std::memory_order_relaxed); }
     int64_t outputLatencyFrames() noexcept;
     int32_t outputSampleRate() noexcept;
@@ -88,6 +95,8 @@ public:
 private:
     bool openStreamLocked();
     void recoveryLoop();
+    void requestRecovery() noexcept;
+    void notifyRecoveryState(int32_t state, int32_t failures) noexcept;
 
     std::shared_ptr<oboe::AudioStream> stream_;
     std::mutex streamMutex_; // control/recovery threads only; never the RT callback
@@ -100,7 +109,11 @@ private:
     uint32_t normalizationRampRemaining_[2]{0, 0};
     std::atomic<float> masterGain_{1.0f};
     std::atomic<bool> paused_{false};
+    // This is the user's expected-running intent, not the current stream state.
+    // Only an explicit stop() clears it; failed opens must remain recoverable.
     std::atomic<bool> engineEnabled_{false};
+    std::atomic<RecoveryStateCallback> recoveryStateCallback_{nullptr};
+    std::atomic<int32_t> consecutiveRecoveryFailures_{0};
     std::atomic<int64_t> outputFrames_{0};
     std::atomic<int32_t> cachedSampleRate_{48000};
     std::atomic<int64_t> cachedLatencyFrames_{0};

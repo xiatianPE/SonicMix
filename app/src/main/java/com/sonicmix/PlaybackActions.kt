@@ -15,6 +15,7 @@ interface PlaybackActions {
     fun setTransitionSeconds(seconds: Int)
     fun nextAction()
     fun togglePlayback()
+    fun retryAudioOutput()
     fun setAutoMix(enabled: Boolean)
     fun hasTracks(): Boolean
     fun onNotificationPermissionGranted()
