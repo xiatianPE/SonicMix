@@ -27,10 +27,7 @@ data class PlayerState(
     val autoMixEnabled: Boolean = true,
     val activeDeck: Int = 0,
     val displayOrder: List<Int> = emptyList(),
-    val progressOriginMs: Long = 0L,
-    val replayGainEnabled: Boolean = true,
-    val replayGainMode: String = "track",
-    val replayGainPreampDb: Float = 0f
+    val progressOriginMs: Long = 0L
 )
 
 class PlaybackViewModel : ViewModel() {

@@ -117,12 +117,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var scanJob: Job? = null
     private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
-    private var replayGainEnabledState by mutableStateOf(true)
-    val replayGainEnabled: Boolean get() = replayGainEnabledState
-    private var replayGainModeState by mutableStateOf("track")
-    val replayGainMode: String get() = replayGainModeState
-    private var replayGainPreampState by mutableFloatStateOf(0f)
-    val replayGainPreamp: Float get() = replayGainPreampState
+    // Automatic loudness normalization (no user-adjustable settings).
+    private val loudnessStore by lazy { com.sonicmix.library.LoudnessStore(ctx) }
+    private val loudnessById = HashMap<Long, com.sonicmix.library.LoudnessResult>()
+    private val pendingLoudnessTracks = ArrayDeque<Track>()
+    private val loudnessInFlight = HashSet<Long>()
+    private val loudnessJobs = mutableSetOf<Job>()
+    private var loudnessWorkers = 0
+    private var loudnessGeneration = 0
     var currentIndex by mutableIntStateOf(-1)
         private set
     var isPlaying by mutableStateOf(false)
@@ -221,9 +223,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
 
     init {
-        replayGainEnabledState = audioPrefs.getBoolean("replaygain_enabled", true)
-        replayGainModeState = audioPrefs.getString("replaygain_mode", "track")?.takeIf { it in setOf("track", "album") } ?: "track"
-        replayGainPreampState = audioPrefs.getFloat("replaygain_preamp_db", 0f).takeIf { it.isFinite() }?.coerceIn(-6f, 6f) ?: 0f
         deckA = MediaCodecDeck(ctx, 0) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
@@ -311,11 +310,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 bpmAnalyzing.clear()
                 refreshBpmSnapshots()
                 scheduleBpmAnalysis(found)
+                scheduleLoudnessAnalysis(found)
                 restoreSessionAfterScan()
                 status = if (found.isEmpty()) {
                     "没有找到时长达到 45 秒的音乐"
                 } else {
-                    "找到 ${found.size} 首歌曲（已去重，ReplayGain 标签已缓存）"
+                    "找到 ${found.size} 首歌曲（已去重，自动音量平衡已启用）"
                 }
                 publishPlayerState()
             } catch (cancelled: CancellationException) {
@@ -351,28 +351,32 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         pumpBpmWorkers()
     }
 
+    /**
+     * Automatic loudness normalization, target [TARGET_LUFS] (same as Spotify / YouTube Music).
+     * Source priority: embedded ReplayGain track gain -> measured BS.1770 loudness -> unity until measured.
+     * Quiet tracks are boosted (up to [MAX_BOOST_DB]) as long as the peak stays under [PEAK_CEILING];
+     * the engine's look-ahead limiter catches the remaining peaks.
+     */
     private fun normalizationGain(track: Track): Float {
-        if (!replayGainEnabledState) return 1f
-        val gainDb = if (replayGainModeState == "album") track.replayGainAlbumDb else track.replayGainTrackDb
-        val peak = if (replayGainModeState == "album") track.replayGainAlbumPeak else track.replayGainTrackPeak
-
-        // ReplayGain tags target -18 LUFS; offset by -2 dB for the app's -16 LUFS target.
-        // Missing tags use a conservative fixed +3 dB fallback instead of live loudness analysis.
-        val sourceGainDb = if (gainDb != null && gainDb.isFinite()) {
-            gainDb + REPLAY_GAIN_TARGET_OFFSET_DB
-        } else {
-            REPLAY_GAIN_FALLBACK_DB
+        val tagGainDb = track.replayGainTrackDb?.takeIf { it.isFinite() }
+        val measured = loudnessById[track.id]
+        val gainDb: Float
+        val peak: Float?
+        when {
+            // ReplayGain tags bring a track to -18 LUFS; shift to our target.
+            tagGainDb != null -> {
+                gainDb = tagGainDb + (TARGET_LUFS - REPLAY_GAIN_REFERENCE_LUFS)
+                peak = track.replayGainTrackPeak ?: measured?.samplePeak
+            }
+            measured != null -> {
+                gainDb = TARGET_LUFS - measured.integratedLufs
+                peak = measured.samplePeak
+            }
+            else -> return 1f // not measured yet; the urgent analysis will update this shortly
         }
-        val targetGain = Math.pow(
-            10.0,
-            (sourceGainDb + replayGainPreampState).toDouble() / 20.0
-        ).toFloat()
-        val peakLimitedGain = if (peak != null && peak.isFinite() && peak > 0f) {
-            minOf(targetGain, 1f / peak)
-        } else {
-            targetGain
-        }
-        return peakLimitedGain.coerceIn(0.000001f, 64f)
+        var gain = Math.pow(10.0, gainDb.coerceIn(MIN_GAIN_DB, MAX_BOOST_DB).toDouble() / 20.0).toFloat()
+        if (peak != null && peak.isFinite() && peak > 0f) gain = minOf(gain, PEAK_CEILING / peak)
+        return gain.coerceIn(0.000001f, 64f)
     }
 
     private fun applyDeckNormalization(deckIndex: Int, track: Track) {
@@ -382,6 +386,84 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private fun assignDeckTrack(deckIndex: Int, track: Track) {
         deckTrackIds[deckIndex] = track.id
         applyDeckNormalization(deckIndex, track)
+        ensureLoudness(track, urgent = true)
+    }
+
+    private fun scheduleLoudnessAnalysis(items: List<Track>) {
+        loudnessGeneration++
+        loudnessJobs.toList().forEach { it.cancel() }
+        loudnessJobs.clear()
+        pendingLoudnessTracks.clear()
+        loudnessInFlight.clear()
+        loudnessById.clear()
+        items.forEach { track ->
+            val cached = loudnessStore.get(track)
+            when {
+                cached != null -> loudnessById[track.id] = cached
+                track.replayGainTrackDb?.isFinite() == true -> Unit // tag is enough
+                loudnessStore.isFailed(track) -> Unit
+                else -> pendingLoudnessTracks.addLast(track)
+            }
+        }
+        pumpLoudnessWorkers()
+    }
+
+    /** Make sure a track gets measured. Urgent = a deck is about to play it, so skip the queue. */
+    private fun ensureLoudness(track: Track, urgent: Boolean) {
+        if (loudnessById.containsKey(track.id)) return
+        if (track.replayGainTrackDb?.isFinite() == true) return
+        if (loudnessStore.isFailed(track)) return
+        if (loudnessInFlight.contains(track.id)) return
+        pendingLoudnessTracks.remove(track)
+        if (urgent) {
+            loudnessInFlight.add(track.id)
+            launchLoudnessWorker(track, counted = false)
+        } else {
+            pendingLoudnessTracks.addFirst(track)
+        }
+    }
+
+    private fun pumpLoudnessWorkers() {
+        while (loudnessWorkers < 2 && pendingLoudnessTracks.isNotEmpty()) {
+            val track = pendingLoudnessTracks.removeFirst()
+            if (loudnessById.containsKey(track.id) || !loudnessInFlight.add(track.id)) continue
+            launchLoudnessWorker(track, counted = true)
+        }
+    }
+
+    private fun launchLoudnessWorker(track: Track, counted: Boolean) {
+        val generation = loudnessGeneration
+        if (counted) loudnessWorkers++
+        val worker = activityScope.launch {
+            try {
+                val result = try {
+                    withContext(Dispatchers.IO) { com.sonicmix.library.LoudnessAnalyzer.analyze(ctx, track.uri) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w("SonicMixLoudness", "Loudness analysis failed for ${track.title}", error)
+                    null
+                }
+                if (generation == loudnessGeneration) {
+                    if (result != null) {
+                        loudnessStore.put(track, result)
+                        loudnessById[track.id] = result
+                        // If this track is on a deck right now, move its gain to the measured value.
+                        deckTrackIds.forEachIndexed { deckIndex, id ->
+                            if (id == track.id) applyDeckNormalization(deckIndex, track)
+                        }
+                    } else {
+                        loudnessStore.markFailed(track)
+                    }
+                }
+            } finally {
+                if (generation == loudnessGeneration) loudnessInFlight.remove(track.id)
+                if (counted) loudnessWorkers = (loudnessWorkers - 1).coerceAtLeast(0)
+                loudnessJobs.remove(currentCoroutineContext()[Job])
+                if (counted) pumpLoudnessWorkers()
+            }
+        }
+        loudnessJobs.add(worker)
     }
 
     /** Starts at most two BPM decoders; queued tracks do not each create a waiting coroutine. */
@@ -937,10 +1019,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.autoMixEnabled == autoMixEnabled &&
             previous.activeDeck == activeDeck &&
             previous.displayOrder === queueSnapshot &&
-            previous.progressOriginMs == progressOrigin &&
-            previous.replayGainEnabled == replayGainEnabledState &&
-            previous.replayGainMode == replayGainModeState &&
-            previous.replayGainPreampDb == replayGainPreampState
+            previous.progressOriginMs == progressOrigin
         ) return
 
         _playerState.value = PlayerState(
@@ -963,44 +1042,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             autoMixEnabled = autoMixEnabled,
             activeDeck = activeDeck,
             displayOrder = queueSnapshot,
-            progressOriginMs = progressOrigin,
-            replayGainEnabled = replayGainEnabledState,
-            replayGainMode = replayGainModeState,
-            replayGainPreampDb = replayGainPreampState
+            progressOriginMs = progressOrigin
         )
     }
 
     override fun setStatusText(text: String) { status = text }
-
-    override fun setReplayGainEnabled(enabled: Boolean) {
-        replayGainEnabledState = enabled
-        audioPrefs.edit().putBoolean("replaygain_enabled", enabled).apply()
-        deckTrackIds.forEachIndexed { deckIndex, trackId ->
-            val track = tracks.firstOrNull { it.id == trackId }
-            if (track != null) applyDeckNormalization(deckIndex, track)
-        }
-        publishPlayerState()
-    }
-
-    override fun setReplayGainMode(mode: String) {
-        replayGainModeState = mode.takeIf { it == "track" || it == "album" } ?: "track"
-        audioPrefs.edit().putString("replaygain_mode", replayGainModeState).apply()
-        deckTrackIds.forEachIndexed { deckIndex, trackId ->
-            val track = tracks.firstOrNull { it.id == trackId }
-            if (track != null) applyDeckNormalization(deckIndex, track)
-        }
-        publishPlayerState()
-    }
-
-    override fun setReplayGainPreamp(db: Float) {
-        replayGainPreampState = db.takeIf { it.isFinite() }?.coerceIn(-6f, 6f) ?: 0f
-        audioPrefs.edit().putFloat("replaygain_preamp_db", replayGainPreampState).apply()
-        deckTrackIds.forEachIndexed { deckIndex, trackId ->
-            val track = tracks.firstOrNull { it.id == trackId }
-            if (track != null) applyDeckNormalization(deckIndex, track)
-        }
-        publishPlayerState()
-    }
 
     override fun hasTracks(): Boolean = tracks.isNotEmpty()
 
@@ -1037,6 +1083,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         pendingBpmTracks.clear()
         bpmWorkerJobs.toList().forEach { it.cancel() }
         bpmWorkerJobs.clear()
+        loudnessGeneration++
+        pendingLoudnessTracks.clear()
+        loudnessJobs.toList().forEach { it.cancel() }
+        loudnessJobs.clear()
         activityScope.cancel()
         deckA.release()
         deckB.release()
@@ -1048,10 +1098,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     companion object {
-        private const val REPLAY_GAIN_TARGET_LUFS = -16f
-        private const val REPLAY_GAIN_REFERENCE_LUFS = -18f
-        private const val REPLAY_GAIN_TARGET_OFFSET_DB = REPLAY_GAIN_REFERENCE_LUFS - REPLAY_GAIN_TARGET_LUFS
-        private const val REPLAY_GAIN_FALLBACK_DB = 3f
+        private const val TARGET_LUFS = -14f            // Spotify / YouTube Music; Apple Sound Check is -16
+        private const val REPLAY_GAIN_REFERENCE_LUFS = -18f // ReplayGain 2.0 tag reference level
+        private const val MAX_BOOST_DB = 12f
+        private const val MIN_GAIN_DB = -30f
+        private const val PEAK_CEILING = 1.26f          // +2 dBFS; the soft limiter handles what's above 0 dBFS
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
         private const val SESSION_SAVE_INTERVAL_MS = 10_000L
         @Volatile private var instance: PlaybackController? = null

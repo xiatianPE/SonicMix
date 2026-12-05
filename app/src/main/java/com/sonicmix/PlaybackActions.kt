@@ -16,9 +16,6 @@ interface PlaybackActions {
     fun nextAction()
     fun togglePlayback()
     fun setAutoMix(enabled: Boolean)
-    fun setReplayGainEnabled(enabled: Boolean)
-    fun setReplayGainMode(mode: String)
-    fun setReplayGainPreamp(db: Float)
     fun hasTracks(): Boolean
     fun onNotificationPermissionGranted()
     fun setStatusText(text: String)
