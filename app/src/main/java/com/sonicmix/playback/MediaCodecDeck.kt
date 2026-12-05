@@ -122,7 +122,18 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 val targetUs = startPositionMs.coerceAtMost(Long.MAX_VALUE / 1_000L) * 1_000L
                 extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
-            codec = DecoderCatalog.createStartedDecoder(app, selectedFormat)
+            // Ask the decoder for 32-bit float PCM so 24-bit sources are not truncated to the
+            // default 16-bit. Fall back to the stock format if the decoder rejects the request.
+            val floatFormat = if (android.os.Build.VERSION.SDK_INT >= 29) {
+                MediaFormat(selectedFormat).apply {
+                    setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
+                }
+            } else null
+            codec = floatFormat?.let {
+                runCatching { DecoderCatalog.createStartedDecoder(app, it) }
+                    .onFailure { e -> com.sonicmix.AppLog.w("解码", "Deck $deck 请求浮点PCM失败，回退默认(16位): ${e.message}") }
+                    .getOrNull()
+            } ?: DecoderCatalog.createStartedDecoder(app, selectedFormat)
             Log.i(TAG, "Deck $deck selected decoder=${codec.name} mime=${selectedFormat.getString(MediaFormat.KEY_MIME)} mode=${DecoderCatalog.readMode(app)}")
             // MediaCodec does not expose a public state property; track the documented lifecycle transitions here.
             var codecState = "EXECUTING"
