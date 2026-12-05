@@ -53,6 +53,11 @@ object NativeAudio {
     external fun nativeSetOutputRouteGain(gain: Float)
     external fun nativeSetBluetoothOutput(enabled: Boolean)
     external fun nativeGetStreamInfo(): String
+    /** rate 0 = default 48 kHz; format 0=float 1=int16 2=int24 3=int32. */
+    external fun nativeSetOutputConfig(rate: Int, format: Int, exclusive: Boolean, reopen: Boolean): Boolean
+    external fun nativeGetOutputFormat(): Int
+    /** 0 default, 1 native, 2 system-converted, 3 fell back to default. */
+    external fun nativeGetOutputConfigStatus(): Int
 
     /** Direct-buffer write from the decoder coroutine; never called by Oboe callback. */
     external fun nativePush(deck: Int, pcm: ByteBuffer, frames: Int): Boolean
