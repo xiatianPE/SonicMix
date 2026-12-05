@@ -50,7 +50,10 @@ object LoudnessAnalyzer {
                 val mime = candidate.getString(MediaFormat.KEY_MIME) ?: continue
                 if (mime.startsWith("audio/")) { selected = i; format = candidate; break }
             }
-            if (selected < 0 || format == null) return null
+            if (selected < 0 || format == null) {
+                logAnalysis(path, logRate, logChannels, logEncoding, decodeNs, computeNs, startedNs, null, "fail")
+                return null
+            }
             extractor.selectTrack(selected)
             val startUs = if (durationMs > 45000L) durationMs * 300L else 0L
             val endUs = if (durationMs > 0L) minOf(startUs + 45000000L, durationMs * 1000L) else Long.MAX_VALUE
