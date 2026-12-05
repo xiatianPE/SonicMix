@@ -132,6 +132,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var loudnessDone = 0
     private var loudnessCacheHits = 0
     private var loudnessSuccesses = 0
+    private var loudnessAnalyzedSuccesses = 0
     private var loudnessFailures = 0
     private var loudnessDecodeMsTotal = 0L
     var currentIndex by mutableIntStateOf(-1)
@@ -409,6 +410,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         loudnessDone = 0
         loudnessCacheHits = 0
         loudnessSuccesses = 0
+        loudnessAnalyzedSuccesses = 0
         loudnessFailures = 0
         loudnessDecodeMsTotal = 0L
         items.forEach { track ->
@@ -432,7 +434,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun logLoudnessScanSummary(total: Int) {
         val hitRate = if (total == 0) 0.0 else loudnessCacheHits * 100.0 / total
-        val averageDecodeMs = if (loudnessSuccesses == 0) 0.0 else loudnessDecodeMsTotal.toDouble() / loudnessSuccesses
+        val averageDecodeMs = if (loudnessAnalyzedSuccesses == 0) 0.0 else loudnessDecodeMsTotal.toDouble() / loudnessAnalyzedSuccesses
         Log.i("LoudnessPerf", "scanSummary total=" + total + " success=" + loudnessSuccesses + " fail=" + loudnessFailures + " cacheHits=" + loudnessCacheHits + " cacheHitRate=" + String.format(java.util.Locale.US, "%.1f", hitRate) + "% averageDecodeMs=" + String.format(java.util.Locale.US, "%.1f", averageDecodeMs))
     }
 
@@ -482,6 +484,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         loudnessStore.put(track, result)
                         loudnessById[track.id] = result
                         loudnessSuccesses++
+                        loudnessAnalyzedSuccesses++
                         loudnessDecodeMsTotal += result.decodeMs
                         // If this track is on a deck right now, move its gain to the measured value.
                         deckTrackIds.forEachIndexed { deckIndex, id ->
