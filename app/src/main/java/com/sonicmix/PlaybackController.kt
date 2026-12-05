@@ -125,6 +125,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val loudnessJobs = mutableSetOf<Job>()
     private var loudnessWorkers = 0
     private var loudnessGeneration = 0
+    // Progress of the current scan's analysis batch (only tracks that actually need measuring).
+    private val loudnessBatch = HashSet<Long>()
+    private var loudnessTotal = 0
+    private var loudnessDone = 0
     var currentIndex by mutableIntStateOf(-1)
         private set
     var isPlaying by mutableStateOf(false)
@@ -315,7 +319,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 status = if (found.isEmpty()) {
                     "没有找到时长达到 45 秒的音乐"
                 } else {
-                    "找到 ${found.size} 首歌曲（已去重，自动音量平衡已启用）"
+                    "找到 ${found.size} 首歌曲（已去重）" +
+                        if (loudnessTotal > 0) "，正在分析 $loudnessTotal 首的音量" else "，音量已就绪"
                 }
                 publishPlayerState()
             } catch (cancelled: CancellationException) {
@@ -396,15 +401,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         pendingLoudnessTracks.clear()
         loudnessInFlight.clear()
         loudnessById.clear()
+        loudnessBatch.clear()
+        loudnessDone = 0
         items.forEach { track ->
             val cached = loudnessStore.get(track)
             when {
                 cached != null -> loudnessById[track.id] = cached
                 track.replayGainTrackDb?.isFinite() == true -> Unit // tag is enough
                 loudnessStore.isFailed(track) -> Unit
-                else -> pendingLoudnessTracks.addLast(track)
+                else -> { pendingLoudnessTracks.addLast(track); loudnessBatch.add(track.id) }
             }
         }
+        loudnessTotal = loudnessBatch.size
         pumpLoudnessWorkers()
     }
 
@@ -454,6 +462,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         }
                     } else {
                         loudnessStore.markFailed(track)
+                    }
+                    if (loudnessBatch.remove(track.id)) {
+                        loudnessDone++
+                        publishPlayerState()
                     }
                 }
             } finally {
@@ -1019,7 +1031,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.autoMixEnabled == autoMixEnabled &&
             previous.activeDeck == activeDeck &&
             previous.displayOrder === queueSnapshot &&
-            previous.progressOriginMs == progressOrigin
+            previous.progressOriginMs == progressOrigin &&
+            previous.loudnessDone == loudnessDone &&
+            previous.loudnessTotal == loudnessTotal
         ) return
 
         _playerState.value = PlayerState(
@@ -1042,7 +1056,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             autoMixEnabled = autoMixEnabled,
             activeDeck = activeDeck,
             displayOrder = queueSnapshot,
-            progressOriginMs = progressOrigin
+            progressOriginMs = progressOrigin,
+            loudnessDone = loudnessDone,
+            loudnessTotal = loudnessTotal
         )
     }
 

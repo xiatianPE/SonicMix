@@ -27,7 +27,9 @@ data class PlayerState(
     val autoMixEnabled: Boolean = true,
     val activeDeck: Int = 0,
     val displayOrder: List<Int> = emptyList(),
-    val progressOriginMs: Long = 0L
+    val progressOriginMs: Long = 0L,
+    val loudnessDone: Int = 0,
+    val loudnessTotal: Int = 0
 )
 
 class PlaybackViewModel : ViewModel() {

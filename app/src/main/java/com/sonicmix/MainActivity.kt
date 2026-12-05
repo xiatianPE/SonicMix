@@ -106,6 +106,8 @@ class MainActivity : ComponentActivity() {
                 currentIndex = state.index,
                 currentSong = state.currentTrack,
                 currentDurationMs = state.durationMs,
+                loudnessDone = state.loudnessDone,
+                loudnessTotal = state.loudnessTotal,
                 isPlaying = state.isPlaying,
                 isMixing = state.isMixing,
                 positionMs = positionProvider,
