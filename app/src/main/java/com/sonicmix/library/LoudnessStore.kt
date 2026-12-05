@@ -10,14 +10,15 @@ class LoudnessStore(context: Context) {
 
     fun get(track: Track): LoudnessResult? {
         val parts = prefs.getString(key(track), null)?.split('|') ?: return null
-        if (parts.size != 2) return null
-        val lufs = parts[0].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
-        val peak = parts[1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+        // Force one remeasurement after the analyzer pipeline change without changing the cache key.
+        if (parts.size != 3 || parts[0] != CACHE_FORMAT_VERSION) return null
+        val lufs = parts[1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+        val peak = parts[2].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
         return LoudnessResult(lufs, peak)
     }
 
     fun put(track: Track, result: LoudnessResult) {
-        prefs.edit().putString(key(track), "${result.integratedLufs}|${result.samplePeak}").remove(failedKey(track)).apply()
+        prefs.edit().putString(key(track), "$CACHE_FORMAT_VERSION|${result.integratedLufs}|${result.samplePeak}").remove(failedKey(track)).apply()
     }
 
     fun markFailed(track: Track) { prefs.edit().putLong(failedKey(track), System.currentTimeMillis()).apply() }
@@ -32,5 +33,8 @@ class LoudnessStore(context: Context) {
         return true
     }
 
-    companion object { private const val FAILURE_TTL_MS = 24L * 60L * 60L * 1000L }
+    companion object {
+        private const val CACHE_FORMAT_VERSION = "2"
+        private const val FAILURE_TTL_MS = 24L * 60L * 60L * 1000L
+    }
 }
