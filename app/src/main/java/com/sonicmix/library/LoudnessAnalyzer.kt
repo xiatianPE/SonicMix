@@ -7,6 +7,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Process
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -17,6 +18,7 @@ import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.tan
 
 /** Integrated loudness (ITU-R BS.1770-4 / EBU R128, LUFS) and sample peak (linear, 0..1+) of one track. */
@@ -29,7 +31,13 @@ data class LoudnessResult(val integratedLufs: Float, val samplePeak: Float)
  */
 object LoudnessAnalyzer {
 
-    suspend fun analyze(context: Context, uri: Uri): LoudnessResult? {
+    suspend fun analyze(context: Context, uri: Uri, path: String = uri.toString(), durationMs: Long = 0L): LoudnessResult? {
+        val startedNs = System.nanoTime()
+        var decodeNs = 0L
+        var computeNs = 0L
+        var logRate = 0
+        var logChannels = 0
+        var logEncoding = AudioFormat.ENCODING_PCM_16BIT
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -44,16 +52,30 @@ object LoudnessAnalyzer {
             }
             if (selected < 0 || format == null) return null
             extractor.selectTrack(selected)
+            val startUs = if (durationMs > 0L) durationMs * 300L else 0L
+            val endUs = if (durationMs > 0L) minOf(startUs + 45000000L, durationMs * 1000L) else Long.MAX_VALUE
+            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
             var sampleRate = intValue(format, MediaFormat.KEY_SAMPLE_RATE, 44100)
             var channels = intValue(format, MediaFormat.KEY_CHANNEL_COUNT, 2)
             var encoding = AudioFormat.ENCODING_PCM_16BIT
-            var meter = LoudnessMeter(sampleRate)
-            var meterRate = sampleRate
+            var meter = LoudnessMeter(22050)
+            var decimator = StreamingDecimator(sampleRate)
+            logRate = sampleRate
+            logChannels = channels
 
             codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
             codec.configure(format, null, null, 0)
             codec.start()
+            val initialFormat = codec.outputFormat
+            sampleRate = intValue(initialFormat, MediaFormat.KEY_SAMPLE_RATE, sampleRate)
+            channels = intValue(initialFormat, MediaFormat.KEY_CHANNEL_COUNT, channels)
+            encoding = intValue(initialFormat, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            require(sampleRate >= 22050 && channels in 1..8)
+            decimator = StreamingDecimator(sampleRate)
+            logRate = sampleRate
+            logChannels = channels
+            logEncoding = encoding
             val info = MediaCodec.BufferInfo()
             val frame = FloatArray(8)
             var inputEos = false
@@ -61,13 +83,14 @@ object LoudnessAnalyzer {
             var guard = 0
             while (!outputEos) {
                 currentCoroutineContext().ensureActive()
+                val decodeStartNs = System.nanoTime()
                 if (!inputEos) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
                         val input = codec.getInputBuffer(inputIndex)!!
                         input.clear()
                         val size = extractor.readSampleData(input, 0)
-                        if (size < 0) {
+                        if (size < 0 || extractor.sampleTime > endUs) {
                             codec.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEos = true
                         } else {
@@ -77,13 +100,18 @@ object LoudnessAnalyzer {
                     }
                 }
                 val outputIndex = codec.dequeueOutputBuffer(info, 10_000)
+                decodeNs += System.nanoTime() - decodeStartNs
                 when {
                     outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val out = codec.outputFormat
                         sampleRate = intValue(out, MediaFormat.KEY_SAMPLE_RATE, sampleRate)
                         channels = intValue(out, MediaFormat.KEY_CHANNEL_COUNT, channels)
-                        encoding = intValue(out, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                        if (sampleRate != meterRate) { meter = LoudnessMeter(sampleRate); meterRate = sampleRate }
+                        encoding = intValue(out, MediaFormat.KEY_PCM_ENCODING, encoding)
+                        require(sampleRate >= 22050 && channels in 1..8)
+                        decimator = StreamingDecimator(sampleRate)
+                        logRate = sampleRate
+                        logChannels = channels
+                        logEncoding = encoding
                     }
                     outputIndex >= 0 -> {
                         val buffer = codec.getOutputBuffer(outputIndex)
@@ -100,10 +128,22 @@ object LoudnessAnalyzer {
                             buffer.limit(info.offset + info.size)
                             val pcm = buffer.slice().order(ByteOrder.LITTLE_ENDIAN)
                             val frames = info.size / (channels * sampleBytes)
-                            for (f in 0 until frames) {
-                                if ((f and 4095) == 0) currentCoroutineContext().ensureActive()
-                                for (ch in 0 until channels) frame[ch] = readSample(pcm, encoding)
-                                foldDown(frame, channels, meter)
+                            val chunkStartUs = info.presentationTimeUs
+                            val chunkEndUs = chunkStartUs + frames.toLong() * 1000000L / sampleRate
+                            val first = if (chunkStartUs < startUs) (((startUs - chunkStartUs) * sampleRate) / 1000000L).toInt().coerceIn(0, frames) else 0
+                            val last = if (chunkEndUs > endUs) (((endUs - chunkStartUs) * sampleRate) / 1000000L).toInt().coerceIn(first, frames) else frames
+                            pcm.position(first * channels * sampleBytes)
+                            var frameIndex = first
+                            while (frameIndex < last) {
+                                val chunkEnd = minOf(frameIndex + 16384, last)
+                                val computeStartNs = System.nanoTime()
+                                while (frameIndex < chunkEnd) {
+                                    if ((frameIndex and 4095) == 0) currentCoroutineContext().ensureActive()
+                                    for (ch in 0 until channels) frame[ch] = readSample(pcm, encoding).coerceIn(-1f, 1f)
+                                    foldDown(frame, channels, decimator, meter)
+                                    frameIndex++
+                                }
+                                computeNs += System.nanoTime() - computeStartNs
                             }
                         }
                         outputEos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
@@ -112,18 +152,39 @@ object LoudnessAnalyzer {
                     else -> if (inputEos && ++guard > 500) outputEos = true // decoder never signalled EOS
                 }
             }
-            val lufs = meter.integratedLufs() ?: return null
-            if (!lufs.isFinite()) return null
-            return LoudnessResult(lufs.toFloat(), meter.peak)
+            val lufs = meter.integratedLufs()
+            if (lufs == null || !lufs.isFinite()) {
+                logAnalysis(path, logRate, logChannels, logEncoding, decodeNs, computeNs, startedNs, null, "fail")
+                return null
+            }
+            val result = LoudnessResult(lufs.toFloat(), meter.peak)
+            logAnalysis(path, logRate, logChannels, logEncoding, decodeNs, computeNs, startedNs, result, "ok")
+            return result
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            logAnalysis(path, logRate, logChannels, logEncoding, decodeNs, computeNs, startedNs, null, "fail")
+            Log.w("LoudnessPerf", "analysis failed path=" + path, error)
             return null
         } finally {
             try { codec?.stop() } catch (_: Throwable) {}
             try { codec?.release() } catch (_: Throwable) {}
             extractor.release()
         }
+    }
+
+    private fun logAnalysis(path: String, rate: Int, channels: Int, encoding: Int, decodeNs: Long, computeNs: Long, startedNs: Long, result: LoudnessResult?, status: String) {
+        val decodeMs = decodeNs / 1000000L
+        val computeMs = computeNs / 1000000L
+        val totalMs = (System.nanoTime() - startedNs) / 1000000L
+        val bitDepth = when (encoding) {
+            AudioFormat.ENCODING_PCM_16BIT -> 16
+            AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+            AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
+            else -> 0
+        }
+        val gain = result?.let { Math.pow(10.0, (-14.0 - it.integratedLufs) / 20.0) }
+        Log.i("LoudnessPerf", "path=" + path + " sampleRate=" + rate + " channels=" + channels + " bitDepth=" + bitDepth + " pcmEncoding=" + encoding + " decodeMs=" + decodeMs + " computeMs=" + computeMs + " totalMs=" + totalMs + " lufs=" + (result?.integratedLufs?.toString() ?: "null") + " gain=" + (gain?.toString() ?: "null") + " cacheHit=false status=" + status)
     }
 
     private fun intValue(f: MediaFormat, key: String, fallback: Int) =
@@ -144,10 +205,10 @@ object LoudnessAnalyzer {
     }
 
     /** Must stay identical to MediaCodecDeck.downmix so the measurement matches playback. */
-    private fun foldDown(c: FloatArray, n: Int, meter: LoudnessMeter) {
+    private fun foldDown(c: FloatArray, n: Int, decimator: StreamingDecimator, meter: LoudnessMeter) {
         when (n) {
-            1 -> meter.push(c[0], c[0])
-            2 -> meter.push(c[0], c[1])
+            1 -> pushDecimated(c[0], c[0], decimator, meter)
+            2 -> pushDecimated(c[0], c[1], decimator, meter)
             else -> {
                 val k = 0.70710678f
                 val left: Float
@@ -173,8 +234,50 @@ object LoudnessAnalyzer {
                     }
                 }
                 val norm = when (n) { 3, 4 -> 1.22474487f; 5 -> 1.41421356f; 6 -> 1.4491377f; else -> 1.61245155f }
-                meter.push(left / norm, right / norm)
+                pushDecimated(left / norm, right / norm, decimator, meter)
             }
+        }
+    }
+
+    private fun pushDecimated(left: Float, right: Float, decimator: StreamingDecimator, meter: LoudnessMeter) {
+        val mono = ((left + right) * 0.5f).coerceIn(-1f, 1f)
+        decimator.push(mono)?.let { meter.push(it, it) }
+    }
+
+    private class StreamingDecimator(private val sourceRate: Int) {
+        private val taps = 63
+        private val coefficients = DoubleArray(taps)
+        private val history = DoubleArray(taps)
+        private var write = 0
+        private var inputIndex = 0L
+        private var nextOutput = (taps - 1) / 2.0
+        init {
+            require(sourceRate >= 22050)
+            val cutoff = minOf(10000.0, 22050.0 * 0.45) / sourceRate
+            val center = (taps - 1) / 2.0
+            var sum = 0.0
+            for (i in 0 until taps) {
+                val x = i - center
+                val sinc = if (x == 0.0) 2.0 * cutoff else sin(2.0 * PI * cutoff * x) / (PI * x)
+                val window = 0.42 - 0.5 * kotlin.math.cos(2.0 * PI * i / (taps - 1)) + 0.08 * kotlin.math.cos(4.0 * PI * i / (taps - 1))
+                coefficients[i] = sinc * window
+                sum += coefficients[i]
+            }
+            for (i in coefficients.indices) coefficients[i] /= sum
+        }
+        fun push(value: Float): Float? {
+            history[write] = value.toDouble()
+            write = (write + 1) % taps
+            val current = inputIndex++.toDouble()
+            if (current + 1e-9 < nextOutput) return null
+            var acc = 0.0
+            var index = write
+            for (i in coefficients.indices) {
+                index = if (index == 0) taps - 1 else index - 1
+                acc += coefficients[i] * history[index]
+            }
+            nextOutput += sourceRate.toDouble() / 22050.0
+            return acc.toFloat().coerceIn(-1f, 1f)
         }
     }
 
