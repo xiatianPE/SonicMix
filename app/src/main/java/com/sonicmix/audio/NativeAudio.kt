@@ -48,6 +48,8 @@ object NativeAudio {
     external fun nativeGetOutputFrames(): Long
     external fun nativeGetOutputLatencyFrames(): Long
     external fun nativeGetOutputSampleRate(): Int
+    external fun nativeGetOutputDeviceId(): Int
+    external fun nativeSetOutputRouteGain(gain: Float)
 
     /** Direct-buffer write from the decoder coroutine; never called by Oboe callback. */
     external fun nativePush(deck: Int, pcm: ByteBuffer, frames: Int): Boolean
