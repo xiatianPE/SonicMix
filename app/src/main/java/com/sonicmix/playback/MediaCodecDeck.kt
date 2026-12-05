@@ -24,7 +24,15 @@ import kotlin.math.*
  */
 class MediaCodecDeck(context: Context, private val deck: Int, private val onFinished: (String?) -> Unit) {
     private val app = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Dedicated audio-priority thread: decoding + sinc resampling must not be starved by
+    // other IO work, otherwise the ring buffer underruns (audible as stutter, esp. on Bluetooth).
+    private val decodeDispatcher = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
+            r.run()
+        }, "SonicMix-decode-$deck")
+    }.asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + decodeDispatcher)
     private val mutex = Mutex()
     private var worker: Job? = null
     var currentUri: Uri? = null
@@ -92,7 +100,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     }
 
     fun stop() { worker?.cancel(); worker = null; currentUri = null }
-    fun release() { stop(); scope.cancel() }
+    fun release() { stop(); scope.cancel(); decodeDispatcher.close() }
 
     private suspend fun decode(uri: Uri, startPositionMs: Long, onDecoderStarted: () -> Unit) {
         val extractor = MediaExtractor()
