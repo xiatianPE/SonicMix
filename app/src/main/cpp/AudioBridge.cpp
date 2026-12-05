@@ -192,3 +192,17 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_sonicmix_audio_NativeAudio_nativeGetStreamInfo(JNIEnv* env, jobject) {
     return env->NewStringUTF(gEngine.describeStream().c_str());
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeSetOutputConfig(JNIEnv*, jobject, jint rate, jint format, jboolean exclusive, jboolean reopen) {
+    return gEngine.setOutputConfig(static_cast<int32_t>(rate), static_cast<int32_t>(format),
+                                   exclusive == JNI_TRUE, reopen == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetOutputFormat(JNIEnv*, jobject) {
+    return static_cast<jint>(gEngine.outputFormat());
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_com_sonicmix_audio_NativeAudio_nativeGetOutputConfigStatus(JNIEnv*, jobject) {
+    return static_cast<jint>(gEngine.configStatus());
+}

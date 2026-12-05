@@ -16,10 +16,10 @@ using RecoveryStateCallback = void (*)(int32_t state, int32_t consecutiveFailure
 constexpr int32_t kRecoveryStateRecovering = 0;
 constexpr int32_t kRecoveryStateAvailable = 1;
 constexpr int32_t kRecoveryStateUnavailable = 2;
-constexpr uint32_t kCapacityFrames = 32768;
+constexpr uint32_t kCapacityFrames = 131072; // ~0.68 s at 192 kHz, ~2.7 s at 48 kHz
 constexpr uint32_t kRingMask = kCapacityFrames - 1;
 constexpr int kChannels = 2;
-constexpr int kLookaheadFrames = 480; // 10 ms at 48 kHz: gentler attack, less distortion under heavy limiting
+constexpr int kMaxLookaheadFrames = 1920; // storage for 10 ms at up to 192 kHz; actual look-ahead scales with the output rate
 
 // One decoder coroutine is the sole producer; Oboe's callback is the sole
 // consumer. The callback owns readPos; the decoder owns writePos.
@@ -95,6 +95,9 @@ public:
         outputRouteGain_.store(std::clamp(gain, 1.0f, 4.0f), std::memory_order_relaxed);
     }
     void setBluetoothOutput(bool enabled) noexcept;
+    bool setOutputConfig(int32_t rate, int32_t format, bool exclusive, bool reopen);
+    int32_t outputFormat() const noexcept { return cachedFormat_.load(std::memory_order_acquire); }
+    int32_t configStatus() const noexcept { return configStatus_.load(std::memory_order_acquire); }
 
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream*, void* audioData, int32_t numFrames) override;
@@ -107,6 +110,8 @@ private:
     void requestRecovery() noexcept;
     void notifyRecoveryState(int32_t state, int32_t failures) noexcept;
     void renderChunk(float* out, int numFrames, float outputRate) noexcept;
+    void resetLimiter() noexcept;
+    void convertToFormat(const float* src, uint8_t* dst, int samples, oboe::AudioFormat fmt) noexcept;
 
     std::shared_ptr<oboe::AudioStream> stream_;
     std::mutex streamMutex_; // control/recovery threads only; never the RT callback
@@ -131,19 +136,29 @@ private:
     std::atomic<int32_t> cachedOutputDeviceId_{-1}; // Actual device id reported by the opened Oboe stream.
     std::atomic<float> outputRouteGain_{1.0f};
     std::atomic<bool> bluetoothOutput_{false};
+    // Requested output config: rate 0 = default (48 kHz); format 0=float 1=i16 2=i24 3=i32.
+    std::atomic<int32_t> requestedRate_{0};
+    std::atomic<int32_t> requestedFormat_{0};
+    std::atomic<bool> requestedExclusive_{false};
+    std::atomic<int32_t> configStatus_{0}; // 0 default, 1 native, 2 system-converted, 3 fell back
+    std::atomic<int32_t> cachedFormat_{0};
     // Diagnostics written by the RT callback (relaxed atomics only).
     std::atomic<float> limiterMinGain_{1.0f};
     std::atomic<int32_t> maxCallbackFrames_{0};
 
     // Fixed storage for a stereo-linked look-ahead limiter. No callback heap use.
-    std::array<float, (kLookaheadFrames + 1) * 2> limiterDelay_{};
+    std::array<float, (kMaxLookaheadFrames + 1) * 2> limiterDelay_{};
     uint32_t limiterRead_{0};
     uint32_t limiterWrite_{0};
     uint32_t limiterCount_{0};
     // Monotonic queue for the sliding stereo peak window; fixed storage keeps
     // the real-time callback allocation-free.
-    std::array<float, kLookaheadFrames + 1> limiterPeakValues_{};
-    std::array<uint64_t, kLookaheadFrames + 1> limiterPeakSequence_{};
+    std::array<float, kMaxLookaheadFrames + 1> limiterPeakValues_{};
+    std::array<uint64_t, kMaxLookaheadFrames + 1> limiterPeakSequence_{};
+    uint32_t lookahead_{480};
+    // Scratch + dither state for converting the float mix to an integer output format.
+    std::array<float, 2048 * 2> floatScratch_{};
+    uint32_t ditherState_{0x1234abcdu};
     uint32_t limiterPeakHead_{0};
     uint32_t limiterPeakCount_{0};
     uint64_t limiterInputFrames_{0};

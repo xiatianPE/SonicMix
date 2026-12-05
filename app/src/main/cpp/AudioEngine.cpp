@@ -129,6 +129,28 @@ void AudioEngine::setBluetoothOutput(bool enabled) noexcept {
     applyOutputBufferSizeLocked();
 }
 
+bool AudioEngine::setOutputConfig(int32_t rate, int32_t format, bool exclusive, bool reopen) {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    requestedRate_.store(rate > 0 ? rate : 0, std::memory_order_release);
+    requestedFormat_.store(std::clamp(format, 0, 3), std::memory_order_release);
+    requestedExclusive_.store(exclusive, std::memory_order_release);
+    if (!reopen || !engineEnabled_.load(std::memory_order_acquire)) return true;
+    if (stream_) {
+        stream_->requestStop();
+        stream_->close();
+        stream_.reset();
+        cachedOutputDeviceId_.store(-1, std::memory_order_release);
+        cachedSampleRate_.store(48000, std::memory_order_release);
+        cachedLatencyFrames_.store(0, std::memory_order_release);
+    }
+    if (openStreamLocked()) {
+        consecutiveRecoveryFailures_.store(0, std::memory_order_release);
+        return true;
+    }
+    requestRecovery();
+    return false;
+}
+
 bool AudioEngine::openStreamLocked() {
     if (stream_) {
         const auto state = stream_->getState();
@@ -141,24 +163,65 @@ bool AudioEngine::openStreamLocked() {
         cachedSampleRate_.store(48000, std::memory_order_release);
         cachedLatencyFrames_.store(0, std::memory_order_release);
     }
-    oboe::AudioStreamBuilder builder;
-    builder.setDirection(oboe::Direction::Output)
-        ->setPerformanceMode(bluetoothOutput_.load(std::memory_order_acquire)
-                                 ? oboe::PerformanceMode::None
-                                 : oboe::PerformanceMode::LowLatency)
-        ->setSharingMode(oboe::SharingMode::Shared)
-        ->setUsage(oboe::Usage::Media)
-        ->setContentType(oboe::ContentType::Music)
-        ->setFormat(oboe::AudioFormat::Float)
-        ->setChannelCount(kChannels)
-        ->setSampleRate(48000)
-        ->setDataCallback(this)
-        ->setErrorCallback(this);
+    struct Attempt { int32_t rate; oboe::AudioFormat fmt; oboe::SharingMode sharing; bool allowConversion; int32_t status; };
+    const int32_t reqRate = requestedRate_.load(std::memory_order_acquire);
+    const int32_t reqFmt = requestedFormat_.load(std::memory_order_acquire);
+    const bool reqExclusive = requestedExclusive_.load(std::memory_order_acquire);
+    const bool customConfig = reqRate > 0 || reqFmt != 0 || reqExclusive;
+    const oboe::AudioFormat wantedFormat =
+        reqFmt == 1 ? oboe::AudioFormat::I16 :
+        reqFmt == 2 ? oboe::AudioFormat::I24 :
+        reqFmt == 3 ? oboe::AudioFormat::I32 : oboe::AudioFormat::Float;
+    const int32_t wantedRate = reqRate > 0 ? reqRate : 48000;
+    Attempt attempts[3];
+    int attemptCount = 0;
+    if (customConfig) {
+        // 1) exactly what was asked for, no silent conversion (native if the route allows it)
+        attempts[attemptCount++] = {wantedRate, wantedFormat,
+            reqExclusive ? oboe::SharingMode::Exclusive : oboe::SharingMode::Shared, false, 1};
+        // 2) same rate/format but let the system convert
+        attempts[attemptCount++] = {wantedRate, wantedFormat, oboe::SharingMode::Shared, true, 2};
+    }
+    // 3) safe default
+    attempts[attemptCount++] = {48000, oboe::AudioFormat::Float, oboe::SharingMode::Shared, true, customConfig ? 3 : 0};
 
-    const int32_t deviceId = outputDeviceId_.load(std::memory_order_acquire);
-    if (deviceId >= 0) builder.setDeviceId(deviceId);
-
-    const auto result = builder.openStream(stream_);
+    oboe::Result result = oboe::Result::ErrorInternal;
+    for (int i = 0; i < attemptCount; ++i) {
+        const Attempt& at = attempts[i];
+        oboe::AudioStreamBuilder builder;
+        builder.setDirection(oboe::Direction::Output)
+            ->setPerformanceMode(bluetoothOutput_.load(std::memory_order_acquire)
+                                     ? oboe::PerformanceMode::None
+                                     : oboe::PerformanceMode::LowLatency)
+            ->setSharingMode(at.sharing)
+            ->setUsage(oboe::Usage::Media)
+            ->setContentType(oboe::ContentType::Music)
+            ->setFormat(at.fmt)
+            ->setChannelCount(kChannels)
+            ->setSampleRate(at.rate)
+            ->setFormatConversionAllowed(at.allowConversion)
+            ->setChannelConversionAllowed(true)
+            ->setDataCallback(this)
+            ->setErrorCallback(this);
+        if (at.allowConversion) {
+            builder.setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium);
+        }
+        const int32_t deviceId = outputDeviceId_.load(std::memory_order_acquire);
+        if (deviceId >= 0) builder.setDeviceId(deviceId);
+        result = builder.openStream(stream_);
+        if (result == oboe::Result::OK && stream_) {
+            configStatus_.store(at.status, std::memory_order_release);
+            if (i > 0 || !customConfig) {
+                // keep log noise low; attempt index shown for non-default requests
+            }
+            SM_LOGW("Output opened: attempt=%d status=%d rate=%d format=%d sharing=%s",
+                    i, at.status, stream_->getSampleRate(), static_cast<int>(stream_->getFormat()),
+                    stream_->getSharingMode() == oboe::SharingMode::Exclusive ? "Exclusive" : "Shared");
+            break;
+        }
+        SM_LOGW("Output attempt %d failed: %s", i, oboe::convertToText(result));
+        stream_.reset();
+    }
     if (result != oboe::Result::OK || !stream_) {
         SM_LOGE("openStream failed: %s", oboe::convertToText(result));
         stream_.reset();
@@ -179,6 +242,11 @@ bool AudioEngine::openStreamLocked() {
     }
     cachedSampleRate_.store(stream_->getSampleRate(), std::memory_order_release);
     cachedOutputDeviceId_.store(stream_->getDeviceId(), std::memory_order_release);
+    {
+        const auto f = stream_->getFormat();
+        cachedFormat_.store(f == oboe::AudioFormat::I16 ? 1 : f == oboe::AudioFormat::I24 ? 2 : f == oboe::AudioFormat::I32 ? 3 : 0,
+                            std::memory_order_release);
+    }
 
     // Use a larger queue only for Bluetooth: wireless routes are more
     // sensitive to app scheduling jitter. Wired and built-in routes retain
@@ -337,6 +405,8 @@ std::string AudioEngine::describeStream() noexcept {
         " buffer=" + std::to_string(stream_->getBufferSizeInFrames()) +
         " capacity=" + std::to_string(stream_->getBufferCapacityInFrames()) +
         " perf=" + perfName +
+        " format=" + std::to_string(static_cast<int>(stream_->getFormat())) +
+        " cfg=" + std::to_string(configStatus_.load(std::memory_order_relaxed)) +
         " sharing=" + (stream_->getSharingMode() == oboe::SharingMode::Exclusive ? "Exclusive" : "Shared") +
         " api=" + (stream_->getAudioApi() == oboe::AudioApi::AAudio ? "AAudio" : "OpenSL") +
         " device=" + std::to_string(stream_->getDeviceId()) +
@@ -488,6 +558,44 @@ void AudioEngine::recoveryLoop() {
     }
 }
 
+void AudioEngine::resetLimiter() noexcept {
+    limiterDelay_.fill(0.0f);
+    limiterRead_ = 0;
+    limiterWrite_ = 0;
+    limiterCount_ = 0;
+    limiterPeakHead_ = 0;
+    limiterPeakCount_ = 0;
+    limiterInputFrames_ = 0;
+    limiterGain_ = 1.0f;
+}
+
+void AudioEngine::convertToFormat(const float* src, uint8_t* dst, int samples, oboe::AudioFormat fmt) noexcept {
+    auto rnd = [this]() {
+        ditherState_ ^= ditherState_ << 13;
+        ditherState_ ^= ditherState_ >> 17;
+        ditherState_ ^= ditherState_ << 5;
+        return static_cast<float>(ditherState_ >> 8) * (1.0f / 16777216.0f);
+    };
+    for (int i = 0; i < samples; ++i) {
+        const float x = std::clamp(src[i], -1.0f, 1.0f);
+        if (fmt == oboe::AudioFormat::I16) {
+            // TPDF dither (+/-1 LSB) hides truncation distortion at low levels.
+            const float v = x * 32767.0f + (rnd() - rnd());
+            const int16_t q = static_cast<int16_t>(std::clamp(std::lrintf(v), -32768L, 32767L));
+            std::memcpy(dst + i * 2, &q, 2);
+        } else if (fmt == oboe::AudioFormat::I24) {
+            const int32_t q = static_cast<int32_t>(std::clamp(std::lrintf(x * 8388607.0f), -8388608L, 8388607L));
+            dst[i * 3] = static_cast<uint8_t>(q & 0xFF);
+            dst[i * 3 + 1] = static_cast<uint8_t>((q >> 8) & 0xFF);
+            dst[i * 3 + 2] = static_cast<uint8_t>((q >> 16) & 0xFF);
+        } else { // I32
+            const int32_t q = static_cast<int32_t>(std::clamp(std::llrint(static_cast<double>(x) * 2147483647.0),
+                                                              -2147483648LL, 2147483647LL));
+            std::memcpy(dst + i * 4, &q, 4);
+        }
+    }
+}
+
 oboe::DataCallbackResult AudioEngine::onAudioReady(
     oboe::AudioStream* audioStream, void* audioData, int32_t numFrames) {
     auto* out = static_cast<float*>(audioData);
@@ -498,17 +606,11 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     decks_[0].serviceClear();
     decks_[1].serviceClear();
     if (paused_.load(std::memory_order_relaxed)) {
-        std::fill(out, out + numFrames * 2, 0.0f);
+        std::memset(audioData, 0, static_cast<size_t>(numFrames) *
+                    static_cast<size_t>(audioStream ? audioStream->getBytesPerFrame() : 8));
         // Do not let the limiter's delayed samples from the previous track leak
         // into the first callback after resume.
-        limiterDelay_.fill(0.0f);
-        limiterRead_ = 0;
-        limiterWrite_ = 0;
-        limiterCount_ = 0;
-        limiterPeakHead_ = 0;
-        limiterPeakCount_ = 0;
-        limiterInputFrames_ = 0;
-        limiterGain_ = 1.0f;
+        resetLimiter();
         wasPaused_ = true;
         resumeRampRemaining_ = 0;
         resumeRampTotalFrames_ = 0;
@@ -523,16 +625,39 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     // Bluetooth (non-LowLatency) streams can use very large bursts (e.g. 4810 frames).
     // Render in fixed-size chunks instead of rejecting large callbacks as silence.
     constexpr int kChunkFrames = 2048;
+    const oboe::AudioFormat streamFormat = audioStream ? audioStream->getFormat() : oboe::AudioFormat::Float;
     int done = 0;
-    while (done < numFrames) {
-        const int chunk = std::min(kChunkFrames, numFrames - done);
-        renderChunk(out + done * 2, chunk, outputRate);
-        done += chunk;
+    if (streamFormat == oboe::AudioFormat::Float || streamFormat == oboe::AudioFormat::Unspecified) {
+        while (done < numFrames) {
+            const int chunk = std::min(kChunkFrames, numFrames - done);
+            renderChunk(out + done * 2, chunk, outputRate);
+            done += chunk;
+        }
+    } else {
+        const int bytesPerSample = streamFormat == oboe::AudioFormat::I16 ? 2 :
+                                   streamFormat == oboe::AudioFormat::I24 ? 3 : 4;
+        auto* dst = static_cast<uint8_t*>(audioData);
+        while (done < numFrames) {
+            const int chunk = std::min(kChunkFrames, numFrames - done);
+            renderChunk(floatScratch_.data(), chunk, outputRate);
+            convertToFormat(floatScratch_.data(), dst + static_cast<size_t>(done) * 2u * bytesPerSample,
+                            chunk * 2, streamFormat);
+            done += chunk;
+        }
     }
     return oboe::DataCallbackResult::Continue;
 }
 
 void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexcept {
+    {
+        // Keep the limiter look-ahead at ~10 ms regardless of the output rate.
+        const uint32_t desired = std::clamp<uint32_t>(
+            static_cast<uint32_t>(outputRate * 0.010f), 64u, static_cast<uint32_t>(kMaxLookaheadFrames));
+        if (desired != lookahead_) {
+            lookahead_ = desired;
+            resetLimiter();
+        }
+    }
     // Fixed-size stack buffers; no allocation, mutex, logging or JNI here.
     constexpr int kMaxCallbackFrames = 2048;
     std::array<float, kMaxCallbackFrames * 2> a;
@@ -588,10 +713,10 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
         }
         limiterDelay_[write * 2u] = (a[frame * 2] * ga * normalizationCurrent_[0] + b[frame * 2] * gb * normalizationCurrent_[1]) * master;
         limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga * normalizationCurrent_[0] + b[frame * 2 + 1] * gb * normalizationCurrent_[1]) * master;
-        limiterWrite_ = (limiterWrite_ + 1u) % (kLookaheadFrames + 1u);
-        if (limiterCount_ < kLookaheadFrames + 1) ++limiterCount_;
+        limiterWrite_ = (limiterWrite_ + 1u) % (lookahead_ + 1u);
+        if (limiterCount_ < lookahead_ + 1) ++limiterCount_;
 
-        if (limiterCount_ <= kLookaheadFrames) {
+        if (limiterCount_ <= lookahead_) {
             out[frame * 2] = 0.0f;
             out[frame * 2 + 1] = 0.0f;
             continue;
@@ -605,18 +730,18 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
                                          std::abs(limiterDelay_[write * 2u + 1u]));
         while (limiterPeakCount_ > 0) {
             const uint32_t front = limiterPeakHead_;
-            if (limiterPeakSequence_[front] + kLookaheadFrames >= sequence) break;
-            limiterPeakHead_ = (limiterPeakHead_ + 1u) % (kLookaheadFrames + 1u);
+            if (limiterPeakSequence_[front] + lookahead_ >= sequence) break;
+            limiterPeakHead_ = (limiterPeakHead_ + 1u) % (lookahead_ + 1u);
             --limiterPeakCount_;
         }
         while (limiterPeakCount_ > 0) {
             const uint32_t back = (limiterPeakHead_ + limiterPeakCount_ - 1u) %
-                                  (kLookaheadFrames + 1u);
+                                  (lookahead_ + 1u);
             if (limiterPeakValues_[back] > framePeak) break;
             --limiterPeakCount_;
         }
         const uint32_t insert = (limiterPeakHead_ + limiterPeakCount_) %
-                                (kLookaheadFrames + 1u);
+                                (lookahead_ + 1u);
         limiterPeakSequence_[insert] = sequence;
         limiterPeakValues_[insert] = framePeak;
         ++limiterPeakCount_;
@@ -649,7 +774,7 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
         }
         out[frame * 2] = (std::isfinite(limitedLeft) ? std::clamp(limitedLeft, -1.0f, 1.0f) : 0.0f) * resumeGain;
         out[frame * 2 + 1] = (std::isfinite(limitedRight) ? std::clamp(limitedRight, -1.0f, 1.0f) : 0.0f) * resumeGain;
-        limiterRead_ = (limiterRead_ + 1u) % (kLookaheadFrames + 1u);
+        limiterRead_ = (limiterRead_ + 1u) % (lookahead_ + 1u);
         --limiterCount_;
     }
     if (chunkMinGain < limiterMinGain_.load(std::memory_order_relaxed)) {
