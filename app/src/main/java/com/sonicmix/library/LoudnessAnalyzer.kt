@@ -52,7 +52,7 @@ object LoudnessAnalyzer {
             }
             if (selected < 0 || format == null) return null
             extractor.selectTrack(selected)
-            val startUs = if (durationMs > 0L) durationMs * 300L else 0L
+            val startUs = if (durationMs > 45000L) durationMs * 300L else 0L
             val endUs = if (durationMs > 0L) minOf(startUs + 45000000L, durationMs * 1000L) else Long.MAX_VALUE
             extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
@@ -116,17 +116,18 @@ object LoudnessAnalyzer {
                     outputIndex >= 0 -> {
                         val buffer = codec.getOutputBuffer(outputIndex)
                         if (buffer != null && info.size > 0) {
-                            if (channels !in 1..8) return null
+                            if (channels !in 1..8) throw IllegalArgumentException("Unsupported channel count: " + channels)
                             val sampleBytes = when (encoding) {
                                 AudioFormat.ENCODING_PCM_16BIT -> 2
                                 AudioFormat.ENCODING_PCM_FLOAT -> 4
                                 AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
                                 AudioFormat.ENCODING_PCM_32BIT -> 4
-                                else -> return null
+                                else -> throw IllegalArgumentException("Unsupported PCM encoding: " + encoding)
                             }
                             buffer.position(info.offset)
                             buffer.limit(info.offset + info.size)
                             val pcm = buffer.slice().order(ByteOrder.LITTLE_ENDIAN)
+                            require(info.size % (channels * sampleBytes) == 0) { "Misaligned PCM output buffer" }
                             val frames = info.size / (channels * sampleBytes)
                             val chunkStartUs = info.presentationTimeUs
                             val chunkEndUs = chunkStartUs + frames.toLong() * 1000000L / sampleRate
@@ -245,7 +246,7 @@ object LoudnessAnalyzer {
     }
 
     private class StreamingDecimator(private val sourceRate: Int) {
-        private val taps = 63
+        private val taps = 511
         private val coefficients = DoubleArray(taps)
         private val history = DoubleArray(taps)
         private var write = 0
@@ -363,7 +364,7 @@ object LoudnessAnalyzer {
             val q = 0.5003270373238773
             val k = tan(PI * f0 / fs)
             val a0 = 1.0 + k / q + k * k
-            return Biquad(1.0, -2.0, 1.0, 2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0)
+            return Biquad(1.0 / a0, -2.0 / a0, 1.0 / a0, 2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0)
         }
     }
 }
