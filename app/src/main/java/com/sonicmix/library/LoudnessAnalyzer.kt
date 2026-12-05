@@ -31,6 +31,10 @@ data class LoudnessResult(val integratedLufs: Float, val samplePeak: Float, val 
  * Measures what is actually played, so the resulting gain is consistent with the output.
  */
 object LoudnessAnalyzer {
+    /** Playback target: between Apple Sound Check (-16), streaming standard (-14) and Spotify Loud (-11). */
+    const val TARGET_LUFS = -12f
+    /** Max sample peak after normalization gain: -1 dBFS. */
+    const val PEAK_CEILING = 0.89125094f
 
     suspend fun analyze(context: Context, uri: Uri, path: String = uri.toString(), durationMs: Long = 0L): LoudnessResult? {
         val startedNs = System.nanoTime()
@@ -192,8 +196,8 @@ object LoudnessAnalyzer {
             else -> 0
         }
         val gain = result?.let {
-            var value = Math.pow(10.0, (-14.0 - it.integratedLufs).coerceIn(-30.0, 12.0) / 20.0)
-            if (it.samplePeak > 0f) value = minOf(value, 1.26 / it.samplePeak)
+            var value = Math.pow(10.0, (TARGET_LUFS - it.integratedLufs).toDouble().coerceIn(-30.0, 12.0) / 20.0)
+            if (it.samplePeak > 0f) value = minOf(value, PEAK_CEILING / it.samplePeak.toDouble())
             value
         }
         Log.i("LoudnessPerf", "path=" + path + " sampleRate=" + rate + " channels=" + channels + " bitDepth=" + bitDepth + " pcmEncoding=" + encoding + " decodeMs=" + decodeMs + " computeMs=" + computeMs + " totalMs=" + totalMs + " lufs=" + (result?.integratedLufs?.toString() ?: "null") + " gain=" + (gain?.toString() ?: "null") + " cacheHit=false status=" + status)
