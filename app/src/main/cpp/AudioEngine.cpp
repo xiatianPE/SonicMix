@@ -101,6 +101,7 @@ bool AudioEngine::openStreamLocked() {
         }
         stream_->close();
         stream_.reset();
+        cachedOutputDeviceId_.store(-1, std::memory_order_release);
         cachedSampleRate_.store(48000, std::memory_order_release);
         cachedLatencyFrames_.store(0, std::memory_order_release);
     }
@@ -123,6 +124,7 @@ bool AudioEngine::openStreamLocked() {
     if (result != oboe::Result::OK || !stream_) {
         SM_LOGE("openStream failed: %s", oboe::convertToText(result));
         stream_.reset();
+        cachedOutputDeviceId_.store(-1, std::memory_order_release);
         cachedSampleRate_.store(48000, std::memory_order_release);
         cachedLatencyFrames_.store(0, std::memory_order_release);
         return false;
@@ -132,6 +134,7 @@ bool AudioEngine::openStreamLocked() {
         SM_LOGE("requestStart failed: %s", oboe::convertToText(startResult));
         stream_->close();
         stream_.reset();
+        cachedOutputDeviceId_.store(-1, std::memory_order_release);
         cachedSampleRate_.store(48000, std::memory_order_release);
         cachedLatencyFrames_.store(0, std::memory_order_release);
         return false;
@@ -188,6 +191,7 @@ void AudioEngine::stop() {
         stream_->requestStop();
         stream_->close();
         stream_.reset();
+        cachedOutputDeviceId_.store(-1, std::memory_order_release);
         cachedSampleRate_.store(48000, std::memory_order_release);
         cachedLatencyFrames_.store(0, std::memory_order_release);
     }
@@ -204,6 +208,7 @@ bool AudioEngine::restart() {
             stream_->requestStop();
             stream_->close();
             stream_.reset();
+        cachedOutputDeviceId_.store(-1, std::memory_order_release);
             cachedSampleRate_.store(48000, std::memory_order_release);
             cachedLatencyFrames_.store(0, std::memory_order_release);
         }
@@ -229,6 +234,7 @@ bool AudioEngine::setOutputDeviceId(int32_t deviceId) {
         stream_->requestStop();
         stream_->close();
         stream_.reset();
+        cachedOutputDeviceId_.store(-1, std::memory_order_release);
         cachedSampleRate_.store(48000, std::memory_order_release);
         cachedLatencyFrames_.store(0, std::memory_order_release);
     }
@@ -383,6 +389,7 @@ void AudioEngine::recoveryLoop() {
                     } else {
                         stream_->close();
                         stream_.reset();
+        cachedOutputDeviceId_.store(-1, std::memory_order_release);
                         cachedSampleRate_.store(48000, std::memory_order_release);
                         cachedLatencyFrames_.store(0, std::memory_order_release);
                     }
