@@ -333,6 +333,14 @@ fun SonicMixPlayerUi(
                             }
                         }
                     }
+                    item(key = "library-count") {
+                        Text("曲库 · ${filtered.size} 首", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                    }
+                    if (status.isNotBlank() && status != "已暂停") {
+                        item(key = "library-status") {
+                            Text(status, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     itemsIndexed(filtered, key = { _, track -> track.id }) { _, track ->
                         val realIndex = indexById[track.id] ?: -1
                         val isCurrentTrack = track.id == current?.id
@@ -348,7 +356,12 @@ fun SonicMixPlayerUi(
                             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                 Text(track.title, color = if (track.id == current?.id) DeckA else TextMain,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                                Text(track.artist, color = Muted, fontSize = 12.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                            val bpm = bpmById[track.id]
+                            Text(bpm?.let { "$it BPM" } ?: if (bpmAnalyzing[track.id] == true) "分析中" else time(track.durationMs),
+                                color = Muted, fontSize = 10.sp)
                         }
                     }
                 }
@@ -503,6 +516,9 @@ fun SonicMixPlayerUi(
                                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                                                 Text(displayTrack.title, color = TextMain, maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                                val subtitle = if (displayTrack.id == current?.id) miniSubtitleText else displayTrack.artist
+                                                Text(subtitle, color = Muted, maxLines = if (miniSubtitleMode == "bilingual" && displayTrack.id == current?.id) 2 else 1,
+                                                    overflow = TextOverflow.Ellipsis, fontSize = 10.sp, lineHeight = 11.sp)
                                             }
                                         }
                                     }
@@ -540,6 +556,7 @@ fun SonicMixPlayerUi(
                             ) { Icon(Icons.Rounded.MusicNote, null, tint = Muted, modifier = Modifier.size(21.dp)) }
                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                 Text("暂无正在播放的音乐", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Text("从曲库选择一首歌曲", color = Muted, fontSize = 10.sp, maxLines = 1)
                             }
                             Icon(Icons.Rounded.PlayArrow, "暂无歌曲", tint = Muted.copy(alpha = .55f), modifier = Modifier.size(24.dp))
                         }
