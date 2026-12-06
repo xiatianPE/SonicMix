@@ -12,6 +12,19 @@
 
 namespace sonicmix {
 namespace {
+// Last-resort safety stage that replaces the hard clamp. Identity below 0.95; above that a smooth
+// tanh knee (slope 1 at the join) that approaches, and never exceeds, 1.0. It only ever touches rare
+// overshoots (crossfade sums, resampler inter-sample peaks, limiter attack overshoot), so those
+// sound like mild saturation instead of the harsh click of a hard clip.
+inline float softSafetyClip(float x) noexcept {
+    constexpr float kStart = 0.95f;
+    constexpr float kRange = 1.0f - kStart;
+    const float ax = std::fabs(x);
+    if (ax <= kStart) return x;
+    const float y = kStart + kRange * std::tanh((ax - kStart) / kRange);
+    return x < 0.0f ? -y : y;
+}
+
 // Safety limiter, modelled on what streaming/OS players do: a look-ahead peak limiter with a
 // ceiling (default -1 dBFS, EBU R128 / AES TD1008 guidance), a narrow soft knee and a fast
 // release. All parameters are runtime-tunable from the developer screen (see AudioEngine.h);
@@ -800,15 +813,15 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
         const uint32_t read = limiterRead_;
         const float limitedLeft = limiterDelay_[read * 2u] * limiterGain_;
         const float limitedRight = limiterDelay_[read * 2u + 1u] * limiterGain_;
-        // Final safety clamp: finite output is guaranteed to stay in [-1, 1].
+        // Final safety stage: finite output is guaranteed to stay inside (-1, 1), softly rather than hard-clipped.
         float resumeGain = 1.0f;
         if (resumeRampRemaining_ > 0) {
             resumeGain = static_cast<float>(resumeRampTotalFrames_ - resumeRampRemaining_ + 1u) /
                          static_cast<float>(resumeRampTotalFrames_);
             --resumeRampRemaining_;
         }
-        out[frame * 2] = (std::isfinite(limitedLeft) ? std::clamp(limitedLeft, -1.0f, 1.0f) : 0.0f) * resumeGain;
-        out[frame * 2 + 1] = (std::isfinite(limitedRight) ? std::clamp(limitedRight, -1.0f, 1.0f) : 0.0f) * resumeGain;
+        out[frame * 2] = (std::isfinite(limitedLeft) ? softSafetyClip(limitedLeft) : 0.0f) * resumeGain;
+        out[frame * 2 + 1] = (std::isfinite(limitedRight) ? softSafetyClip(limitedRight) : 0.0f) * resumeGain;
         limiterRead_ = (limiterRead_ + 1u) % (lookahead_ + 1u);
         --limiterCount_;
     }
