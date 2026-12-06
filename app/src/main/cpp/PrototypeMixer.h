@@ -6,6 +6,8 @@ class Mixer final {
 public:
  void setCrossfade(float p,bool active) noexcept;
  void setActiveDeck(int deck) noexcept;
+ bool isCrossfading() const noexcept { return active_.load(std::memory_order_acquire); }
+ int activeDeck() const noexcept { return deck_.load(std::memory_order_acquire); }
  void setDeckGain(int deck,float gain) noexcept;
  void setNormalizationGain(int deck,float gain) noexcept;
  void setMasterGain(float gain) noexcept;

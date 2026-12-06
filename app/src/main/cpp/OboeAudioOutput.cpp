@@ -74,11 +74,11 @@ void OboeAudioOutput::close() noexcept {
 int32_t OboeAudioOutput::latencyFrames() const noexcept {
     // Query only from the controller/settings thread, never from onAudioReady().
     if (!stream_) return 0;
-    double latencyMillis = 0.0;
-    if (stream_->calculateLatencyMillis(&latencyMillis) != oboe::Result::OK ||
-        !std::isfinite(latencyMillis) || latencyMillis <= 0.0) {
-        return 0;
-    }
+    const auto latencyResult = stream_->calculateLatencyMillis();
+    if (!latencyResult) return 0;
+    const double latencyMillis = latencyResult.value();
+    if (!std::isfinite(latencyMillis) || latencyMillis <= 0.0) return 0;
+
     const int32_t rate = stream_->getSampleRate();
     if (rate <= 0) return 0;
     return std::max<int32_t>(
