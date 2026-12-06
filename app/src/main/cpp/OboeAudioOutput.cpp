@@ -1,6 +1,7 @@
 #include "OboeAudioOutput.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace sonicmix::audio {
 
@@ -65,9 +66,17 @@ void OboeAudioOutput::close() noexcept {
 }
 
 int32_t OboeAudioOutput::latencyFrames() const noexcept {
-    // Timestamp-derived latency is intentionally left unavailable until measured
-    // off the real-time callback thread. Zero means "not reported".
-    return 0;
+    // Query only from the controller/settings thread, never from onAudioReady().
+    if (!stream_) return 0;
+    double latencyMillis = 0.0;
+    if (stream_->calculateLatencyMillis(&latencyMillis) != oboe::Result::OK ||
+        !std::isfinite(latencyMillis) || latencyMillis <= 0.0) {
+        return 0;
+    }
+    const int32_t rate = stream_->getSampleRate();
+    if (rate <= 0) return 0;
+    return std::max<int32_t>(
+        0, static_cast<int32_t>(latencyMillis * static_cast<double>(rate) / 1000.0));
 }
 
 int32_t OboeAudioOutput::underrunCount() const noexcept {
