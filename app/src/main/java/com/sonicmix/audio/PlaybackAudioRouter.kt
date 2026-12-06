@@ -99,6 +99,15 @@ class PlaybackAudioRouter(
                 return true
             }
             AppLog.w(TAG, "AudioTrack backend failed; falling back to new-engine Oboe")
+        } else if (backend == BACKEND_AAUDIO) {
+            if (runCatching { newEngine.startAAudio(rate) }.getOrDefault(false)) {
+                usingNewEngine = true
+                actualBackend = BACKEND_AAUDIO
+                applyNewTuning()
+                AppLog.i(TAG, "selected AAudio backend started at ${newEngine.sampleRate}Hz")
+                return true
+            }
+            AppLog.w(TAG, "AAudio backend failed; falling back to new-engine Oboe")
         }
 
         if (runCatching { newEngine.start(rate) }.getOrDefault(false)) {
@@ -337,6 +346,7 @@ class PlaybackAudioRouter(
         const val ENGINE_LEGACY = "legacy"
         const val ENGINE_NEW = "new"
         const val BACKEND_OBOE = "oboe"
+        const val BACKEND_AAUDIO = "aaudio"
         const val BACKEND_AUDIOTRACK = "audiotrack"
         const val BACKEND_LEGACY = "legacy"
         const val BACKEND_LEGACY_FALLBACK = "legacy-fallback"

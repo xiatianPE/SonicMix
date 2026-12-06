@@ -8,6 +8,7 @@ import kotlin.math.ln
 object NewAudioEngineNative {
     init { System.loadLibrary("sonicmix") }
     external fun start(sampleRate: Int): Boolean
+    external fun startAAudio(sampleRate: Int): Boolean
     external fun startAudioTrack(sampleRate: Int): Boolean
     external fun stop()
     external fun pull(pcm: ByteBuffer, frames: Int): Boolean
@@ -39,6 +40,12 @@ class NewAudioEngine : PcmDeckOutput {
     fun start(sampleRate: Int = 48_000): Boolean {
         val ok = NewAudioEngineNative.start(sampleRate)
         AppLog.i("NewAudioEngine", "start=$ok backend=Oboe rate=${this.sampleRate}Hz PCM_FLOAT")
+        return ok
+    }
+
+    fun startAAudio(sampleRate: Int = 48_000): Boolean {
+        val ok = NewAudioEngineNative.startAAudio(sampleRate)
+        AppLog.i("NewAudioEngine", "start=$ok backend=AAudio rate=${this.sampleRate}Hz PCM_FLOAT")
         return ok
     }
 

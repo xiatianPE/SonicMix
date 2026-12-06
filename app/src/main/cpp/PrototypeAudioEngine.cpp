@@ -1,5 +1,6 @@
 #include "PrototypeAudioEngine.h"
 #include "OboeAudioOutput.h"
+#include "AAudioOutput.h"
 #include <algorithm>
 #include <cmath>
 #include <new>
@@ -48,6 +49,21 @@ bool AudioEngine::start(int32_t requestedRate){
  peak_.store(0,std::memory_order_relaxed);outputFrames_.store(0,std::memory_order_relaxed);limiter_.reset();
  paused_.store(true,std::memory_order_release);
  output_.reset(new(std::nothrow) sonicmix::audio::OboeAudioOutput());
+ if(!output_)return false;
+ if(!output_->open(requestedRate,&AudioEngine::pullThunk,this)||!output_->start()){
+  output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
+ }
+ sampleRate_.store(output_->actualFormat().sampleRate,std::memory_order_release);
+ return sampleRate()>0;
+}
+bool AudioEngine::startAAudio(int32_t requestedRate){
+ std::lock_guard<std::mutex> lock(outputMutex_);
+ if(output_ && output_->isRunning())return true;
+ if(output_){output_->close();output_.reset();}
+ sumSqMicro_.store(0,std::memory_order_relaxed);samples_.store(0,std::memory_order_relaxed);
+ peak_.store(0,std::memory_order_relaxed);outputFrames_.store(0,std::memory_order_relaxed);limiter_.reset();
+ paused_.store(true,std::memory_order_release);
+ output_.reset(new(std::nothrow) sonicmix::audio::AAudioOutput());
  if(!output_)return false;
  if(!output_->open(requestedRate,&AudioEngine::pullThunk,this)||!output_->start()){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;

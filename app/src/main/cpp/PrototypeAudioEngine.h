@@ -11,7 +11,7 @@ namespace sonicmix::prototype {
 class AudioEngine final {
 public:
  AudioEngine() = default; ~AudioEngine();
- bool start(int32_t requestedSampleRate); bool startAudioTrack(int32_t sampleRate); void stop();
+ bool start(int32_t requestedSampleRate); bool startAAudio(int32_t requestedSampleRate); bool startAudioTrack(int32_t sampleRate); void stop();
  bool push(int deck,const float* pcm,uint32_t frames) noexcept; void clearDeck(int deck) noexcept;
  void setCrossfade(float p,bool active) noexcept {mixer_.setCrossfade(p,active);}
  void setActiveDeck(int d) noexcept {mixer_.setActiveDeck(d);}

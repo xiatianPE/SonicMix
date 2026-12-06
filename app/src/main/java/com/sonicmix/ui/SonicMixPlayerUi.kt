@@ -1382,7 +1382,11 @@ LiquidGlassIconButton(
                             if (newEngineSelected) {
                                 HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
                                 Text("新引擎输出后端", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                listOf("oboe" to "Oboe（低延迟回调）", "audiotrack" to "AudioTrack（独立高优先级线程）").forEach { (value, label) ->
+                                listOf(
+                                    "oboe" to "Oboe（低延迟回调）",
+                                    "aaudio" to "AAudio（原生低延迟回调）",
+                                    "audiotrack" to "AudioTrack（独立高优先级线程）"
+                                ).forEach { (value, label) ->
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                             .clickable {
