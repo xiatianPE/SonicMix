@@ -1014,6 +1014,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 syncMedia(forceState = true)
                 publishPlayerState()
             }
+            val primed = audioEngine.awaitDeckReady(activeDeck)
+            if (audioEngine.isPrototypeOutput && !primed) {
+                AppLog.w("NewAudioEngine", "active Deck $activeDeck did not reach prebuffer target; continuing playback")
+            }
             onTrackChanged(track, index, source, progressOriginMs = positionMs)
             audioEngine.setPaused(startPaused)
             status = if (startPaused) "已恢复上次曲目 · 暂停状态" else "正在播放 · 下一首已加入自动队列"
@@ -1022,11 +1026,48 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     private suspend fun ensureOutputReady(): Boolean {
+        val selectionPending = audioEngine.hasPendingSelection()
+        val reconfigureCurrentTrack = selectionPending &&
+            pendingPlayRequest == null && currentIndex in tracks.indices
+        val heldPosition = positionMs
         val ready = withContext(Dispatchers.IO) { audioEngine.ensureStarted() }
         engineStarted = true
         if (ready) {
             audioEngine.setActiveDeck(activeDeck)
-            if (isMixing || crossfadeValue > 0f) {
+            if (reconfigureCurrentTrack) {
+                // The output rate/backend may have changed. Recreate the active decoder so its
+                // resampler targets the new output rate instead of continuing with stale PCM.
+                isMixing = false
+                manualOverrideForTrack = false
+                mixCompleted = false
+                crossfadeValue = 0f
+                mixTargetDeck = 1 - activeDeck
+                deck(mixTargetDeck).stop()
+                deckTrackIds[mixTargetDeck] = null
+                deck(activeDeck).stop()
+                deckTrackIds[activeDeck] = null
+                audioEngine.setCrossfade(0f, false)
+                audioEngine.setDeckGain(activeDeck, 1f)
+                audioEngine.setDeckGain(mixTargetDeck, 0f)
+                val track = tracks[currentIndex]
+                assignDeckTrack(activeDeck, track)
+                positionMs = heldPosition.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
+                positionBaseMs = positionMs
+                positionAnchorFrames = audioEngine.outputFrames()
+                deckBPositionMs = 0L
+                playbackViewModel.updateProgress(positionMs)
+                deck(activeDeck).start(track.uri, positionMs) {
+                    positionMs = 0L
+                    positionBaseMs = 0L
+                    positionAnchorFrames = audioEngine.outputFrames()
+                    playbackViewModel.updateProgress(0L)
+                }
+                val primed = audioEngine.awaitDeckReady(activeDeck)
+                if (audioEngine.isPrototypeOutput && !primed) {
+                    AppLog.w("NewAudioEngine", "restarted Deck $activeDeck did not prebuffer before resume")
+                }
+                loadUpcoming()
+            } else if (isMixing || crossfadeValue > 0f) {
                 audioEngine.setCrossfade(crossfadeValue, true)
                 audioEngine.setDeckGain(activeDeck, cos(crossfadeValue * PI / 2.0).toFloat())
                 audioEngine.setDeckGain(1 - activeDeck, sin(crossfadeValue * PI / 2.0).toFloat())

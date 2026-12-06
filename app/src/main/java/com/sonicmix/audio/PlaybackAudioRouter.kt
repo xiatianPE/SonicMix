@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import com.sonicmix.AppLog
 import com.sonicmix.playback.PcmDeckOutput
 import java.nio.ByteBuffer
+import kotlinx.coroutines.delay
 
 /** Single output-routing facade used by PlaybackController and both decoder Decks. */
 class PlaybackAudioRouter(
@@ -227,6 +228,27 @@ class PlaybackAudioRouter(
             mixerCrossfadeActive = active
             newEngine.setCrossfade(progress, active)
         }
+    }
+
+    fun hasPendingSelection(): Boolean {
+        val wantNew = requestedNewEngine
+        val backend = if (wantNew) requestedBackend else BACKEND_LEGACY
+        return wantNew != activeSelectionNewEngine ||
+            (wantNew && backend != activeSelectionBackend)
+    }
+
+    fun bufferedFrames(deck: Int): Int =
+        if (usingNewEngine) newEngine.bufferedFrames(deck) else 0
+
+    suspend fun awaitDeckReady(deck: Int, minBufferMs: Int = 120, maxWaitMs: Long = 1_000L): Boolean {
+        if (!usingNewEngine) return true
+        val required = (sampleRate.coerceAtLeast(1) * minBufferMs / 1_000L).toInt()
+        val attempts = (maxWaitMs / 20L).toInt().coerceAtLeast(1)
+        repeat(attempts) {
+            if (bufferedFrames(deck) >= required) return true
+            delay(20L)
+        }
+        return bufferedFrames(deck) >= required
     }
 
     fun outputStatusDescription(): String {
