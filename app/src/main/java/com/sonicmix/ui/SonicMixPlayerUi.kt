@@ -190,6 +190,13 @@ fun SonicMixPlayerUi(
     val audioPreferences = remember(context) {
         context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
     }
+    val newEngineRouteMode by produceState(false) {
+        while (true) {
+            value = com.sonicmix.PlaybackController.peek()?.isNewEngineActive() == true ||
+                audioPreferences.getString("playback_engine", "legacy") == "new"
+            kotlinx.coroutines.delay(1000)
+        }
+    }
     var decoderMode by remember(context) { mutableStateOf(DecoderCatalog.readMode(context)) }
     val availableAudioDecoders = remember { DecoderCatalog.listAudioDecoders() }
     var showDecoderList by rememberSaveable { mutableStateOf(false) }
@@ -388,10 +395,13 @@ fun SonicMixPlayerUi(
                 )
                 // 底部悬浮栏的玻璃节点在搜索期间被淡出到 alpha=0，返回后其 Haze/AGSL 图层可能失效；
                 // 搜索开合时重建底部玻璃节点，确保 alpha 恢复后 Haze/AGSL 效果重新附着。
-                key(showSearch) {
+                // 搜索期间开始播放时 current 由 null 变为非空，胶囊的玻璃节点是在 alpha≈0 的图层里首次创建的，
+                // 返回后 Haze 不会重新取景；因此把 current 是否存在也加入 key，并且 alpha 不再降到 0
+                // （alpha==0 时整层被跳过绘制，Haze/AGSL 的缓存图层得不到刷新）。
+                key(showSearch, current != null) {
                 Row(
                     Modifier.fillMaxWidth().graphicsLayer {
-                        alpha = dockContentProgress
+                        alpha = dockContentProgress.coerceAtLeast(0.01f)
                         scaleX = 0.96f + 0.04f * dockContentProgress
                         scaleY = 0.96f + 0.04f * dockContentProgress
                         translationY = (1f - dockContentProgress) * 5.dp.toPx()
@@ -701,9 +711,9 @@ LiquidGlassIconButton(
                                             }
                                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                                 Text("播放输出", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                                Text(if (switchingOutputDevice) "正在切换输出设备…" else "选择声音播放到的设备", color = Muted, fontSize = 10.sp)
+                                                Text(if (switchingOutputDevice) "正在切换输出设备…" else if (newEngineRouteMode) "新引擎跟随系统默认输出" else "选择声音播放到的设备", color = Muted, fontSize = 10.sp)
                                             }
-                                            Text(if (switchingOutputDevice) "…" else "${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
+                                            Text(if (switchingOutputDevice) "…" else if (newEngineRouteMode) "默认" else "${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
                                         }
                                         Spacer(Modifier.height(10.dp))
                                         HorizontalDivider(color = Hairline)
@@ -713,10 +723,10 @@ LiquidGlassIconButton(
                                             icon = Icons.Rounded.VolumeUp,
                                             title = "系统默认",
                                             subtitle = "由 Android 自动选择当前输出",
-                                            selected = selectedOutputDeviceId == -1,
-                                            enabled = !switchingOutputDevice,
+                                            selected = newEngineRouteMode || selectedOutputDeviceId == -1,
+                                            enabled = !switchingOutputDevice && !newEngineRouteMode,
                                             onClick = {
-                                                if (!switchingOutputDevice) {
+                                                if (!switchingOutputDevice && !newEngineRouteMode) {
                                                     switchingOutputDevice = true
                                                     uiScope.launch {
                                                         val changed = try {
@@ -738,7 +748,13 @@ LiquidGlassIconButton(
                                         HorizontalDivider(color = Hairline)
                                         Spacer(Modifier.height(7.dp))
                                         Text("可用设备", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 5.dp, bottom = 4.dp))
-                                        if (outputDevices.isEmpty()) {
+                                        if (newEngineRouteMode) {
+                                            Text(
+                                                "新引擎将使用 Android 系统默认输出设备；手动指定设备仅在旧引擎下可用。",
+                                                color = Muted, fontSize = 11.sp, lineHeight = 16.sp,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                                            )
+                                        } else if (outputDevices.isEmpty()) {
                                             Row(
                                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -1339,22 +1355,71 @@ LiquidGlassIconButton(
                             }
                         }
                         Spacer(Modifier.height(12.dp))
+                        var playbackEngine by remember {
+                            mutableStateOf(audioPreferences.getString("playback_engine", "legacy") ?: "legacy")
+                        }
+                        var outputBackend by remember {
+                            mutableStateOf(audioPreferences.getString("new_output_backend", "oboe") ?: "oboe")
+                        }
+                        val newEngineSelected = playbackEngine == "new"
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Text("播放引擎", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("默认保留旧引擎。新引擎为实验模式，启动失败会依次回退到 Oboe 和旧引擎。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                            listOf("legacy" to "旧引擎（默认）", "new" to "新引擎（实验）").forEach { (value, label) ->
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            playbackEngine = value
+                                            audioPreferences.edit().putString("playback_engine", value).apply()
+                                        }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(selected = playbackEngine == value, onClick = {
+                                        playbackEngine = value
+                                        audioPreferences.edit().putString("playback_engine", value).apply()
+                                    })
+                                    Text(label, color = TextMain, fontSize = 13.sp)
+                                }
+                            }
+                            if (newEngineSelected) {
+                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                                Text("新引擎输出后端", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                listOf(
+                                    "oboe" to "Oboe（低延迟回调）",
+                                    "aaudio" to "AAudio（原生低延迟回调）",
+                                    "audiotrack" to "AudioTrack（独立高优先级线程）"
+                                ).forEach { (value, label) ->
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                outputBackend = value
+                                                audioPreferences.edit().putString("new_output_backend", value).apply()
+                                            }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(selected = outputBackend == value, onClick = {
+                                            outputBackend = value
+                                            audioPreferences.edit().putString("new_output_backend", value).apply()
+                                        })
+                                        Text(label, color = TextMain, fontSize = 13.sp)
+                                    }
+                                }
+                            } else {
+                                Text("输出后端选择仅对新引擎生效；旧引擎继续使用原有 Oboe 输出。", color = Muted, fontSize = 11.sp)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text("切换在暂停后恢复播放或切歌时生效，不会在播放过程中热切换。", color = DeckB, fontSize = 11.sp)
+                        }
                         Spacer(Modifier.height(18.dp))
                         var outRate by remember { mutableIntStateOf(audioPreferences.getInt("out_rate", 0)) }
                         var outFormat by remember { mutableIntStateOf(audioPreferences.getInt("out_format", 0)) }
                         var outExclusive by remember { mutableStateOf(audioPreferences.getBoolean("out_exclusive", false)) }
                         val outStatus by produceState("") {
                             while (true) {
-                                val started = NativeAudio.nativeGetStreamState() == NativeAudio.STREAM_STATE_STARTED
-                                value = if (!started) "尚未开始播放" else {
-                                    val fmtName = when (NativeAudio.nativeGetOutputFormat()) {
-                                        1 -> "16 位整数"; 2 -> "24 位整数"; 3 -> "32 位整数"; else -> "32 位浮点"
-                                    }
-                                    val how = when (NativeAudio.nativeGetOutputConfigStatus()) {
-                                        1 -> "原生"; 2 -> "系统转换"; 3 -> "不支持，已回退默认"; else -> "默认"
-                                    }
-                                    "当前输出：${NativeAudio.nativeGetOutputSampleRate()} Hz · $fmtName（$how）"
-                                }
+                                value = com.sonicmix.PlaybackController.peek()?.outputEngineStatus()
+                                    ?: "尚未启动播放器"
                                 kotlinx.coroutines.delay(1000)
                             }
                         }
@@ -1366,7 +1431,11 @@ LiquidGlassIconButton(
                         }
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Text("输出格式", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text("强制指定采样率和位深，系统不支持时自动回退。修改后会从当前位置重新开始播放。蓝牙的采样率和位深由耳机编码决定，此处只对有线耳机、USB 解码器和扬声器有意义。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                            Text(
+                                if (newEngineSelected) "新引擎固定使用 PCM_FLOAT / 32-bit；采样率可在下方指定。修改后会从当前位置重新开始播放。"
+                                else "强制指定采样率和位深，系统不支持时自动回退。修改后会从当前位置重新开始播放。蓝牙的采样率和位深由耳机编码决定，此处只对有线耳机、USB 解码器和扬声器有意义。",
+                                color = Muted, fontSize = 11.sp, lineHeight = 16.sp
+                            )
                             Spacer(Modifier.height(10.dp))
                             Text("采样率", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             listOf(0 to "自动（48 kHz）", 44100 to "44.1 kHz", 48000 to "48 kHz", 96000 to "96 kHz", 192000 to "192 kHz").forEach { (value, label) ->
@@ -1380,27 +1449,33 @@ LiquidGlassIconButton(
                                     Text(label, color = TextMain, fontSize = 13.sp)
                                 }
                             }
-                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                            Text("位深", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                            listOf(0 to "32 位浮点（默认）", 1 to "16 位整数", 2 to "24 位整数", 3 to "32 位整数").forEach { (value, label) ->
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                        .clickable { if (outFormat != value) { outFormat = value; applyOutput() } }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(selected = outFormat == value, onClick = { if (outFormat != value) { outFormat = value; applyOutput() } })
-                                    Text(label, color = TextMain, fontSize = 13.sp)
+                            if (!newEngineSelected) {
+                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                                Text("位深", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                listOf(0 to "32 位浮点（默认）", 1 to "16 位整数", 2 to "24 位整数", 3 to "32 位整数").forEach { (value, label) ->
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                            .clickable { if (outFormat != value) { outFormat = value; applyOutput() } }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(selected = outFormat == value, onClick = { if (outFormat != value) { outFormat = value; applyOutput() } })
+                                        Text(label, color = TextMain, fontSize = 13.sp)
+                                    }
                                 }
+                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                                SettingsSwitchRow(
+                                    icon = Icons.Rounded.VolumeUp,
+                                    title = "独占模式",
+                                    description = "绕过系统混音直连设备，适合 USB 解码器；其他 App 可能暂时无声，不支持时自动回退",
+                                    checked = outExclusive,
+                                    onCheckedChange = { outExclusive = it; applyOutput() }
+                                )
+    
+                            } else {
+                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                                Text("新引擎固定输出 PCM_FLOAT / 32-bit，不启用独占模式。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
                             }
-                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.VolumeUp,
-                                title = "独占模式",
-                                description = "绕过系统混音直连设备，适合 USB 解码器；其他 App 可能暂时无声，不支持时自动回退",
-                                checked = outExclusive,
-                                onCheckedChange = { outExclusive = it; applyOutput() }
-                            )
                             Spacer(Modifier.height(8.dp))
                             Text(outStatus, color = DeckB, fontWeight = FontWeight.Medium, fontSize = 12.sp)
                         }
