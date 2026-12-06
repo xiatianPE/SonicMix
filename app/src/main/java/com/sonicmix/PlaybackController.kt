@@ -417,6 +417,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      * system-converted one, then falls back to the default. The current track is restarted
      * at the same position so the decoder's resampler matches the new output rate.
      */
+    fun outputEngineStatus(): String = audioEngine.outputStatusDescription()
+
     fun setOutputConfig(rate: Int, format: Int, exclusive: Boolean) {
         audioPrefs.edit().putInt("out_rate", rate).putInt("out_format", format)
             .putBoolean("out_exclusive", exclusive).apply()

@@ -40,6 +40,8 @@ class AudioTrackOutput(
 
     @Volatile private var worker: Thread? = null
     val isRunning: Boolean get() = running.get() && worker?.isAlive == true
+    val bufferSizeInFrames: Int get() = track.bufferSizeInFrames
+    val underrunCount: Int get() = track.underrunCount
 
     init {
         require(sampleRate > 0)

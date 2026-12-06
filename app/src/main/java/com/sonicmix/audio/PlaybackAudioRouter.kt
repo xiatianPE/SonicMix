@@ -172,7 +172,12 @@ class PlaybackAudioRouter(
     }
 
     fun setOutputConfig(rate: Int, format: Int, exclusive: Boolean, reopen: Boolean): Boolean {
-        if (!requestedNewEngine) {
+        val wantNew = requestedNewEngine
+        val selectedBackend = if (wantNew) requestedBackend else BACKEND_LEGACY
+        val selectionPending = wantNew != activeSelectionNewEngine ||
+            (wantNew && selectedBackend != activeSelectionBackend)
+        if (selectionPending) return true
+        if (!wantNew) {
             return NativeAudio.nativeSetOutputConfig(rate, format, exclusive, reopen)
         }
         if (!reopen) return true
@@ -222,6 +227,43 @@ class PlaybackAudioRouter(
             mixerCrossfadeActive = active
             newEngine.setCrossfade(progress, active)
         }
+    }
+
+    fun outputStatusDescription(): String {
+        val selectedBackend = if (requestedNewEngine) requestedBackend else BACKEND_LEGACY
+        val selectionPending = requestedNewEngine != activeSelectionNewEngine ||
+            (requestedNewEngine && selectedBackend != activeSelectionBackend)
+        val pendingNote = if (selectionPending) " · 选择将在暂停后恢复或切歌时应用" else ""
+        val started = if (usingNewEngine) newOutputRunning() else {
+            val state = NativeAudio.nativeGetStreamState()
+            state == NativeAudio.STREAM_STATE_STARTING || state == NativeAudio.STREAM_STATE_STARTED
+        }
+        if (!started) {
+            val selectedName = if (requestedNewEngine) "新引擎 / $selectedBackend" else "旧引擎"
+            return "尚未开始播放 · 已选择：$selectedName$pendingNote"
+        }
+
+        if (usingNewEngine) {
+            val metrics = NewAudioEngineNative.metrics()
+            val bufferFrames = audioTrackOutput?.bufferSizeInFrames
+                ?: metrics.getOrElse(4) { 0f }.toInt()
+            val underruns = audioTrackOutput?.underrunCount
+                ?: newEngine.counters().getOrElse(3) { -1L }.toInt()
+            val latency = outputLatencyFrames()
+            val latencyText = if (latency > 0L) "$latency 帧" else "未测量"
+            return "当前生效：新引擎 · $actualBackend · ${sampleRate} Hz · PCM_FLOAT 32-bit · " +
+                "缓冲 $bufferFrames 帧 · 延迟 $latencyText · 输出欠载 $underruns$pendingNote"
+        }
+
+        val formatName = when (NativeAudio.nativeGetOutputFormat()) {
+            1 -> "PCM 16-bit"
+            2 -> "PCM 24-bit"
+            3 -> "PCM 32-bit"
+            else -> "PCM_FLOAT 32-bit"
+        }
+        val engineName = if (actualBackend == BACKEND_LEGACY_FALLBACK) "旧引擎（自动回退）" else "旧引擎"
+        return "当前生效：$engineName · Oboe · ${NativeAudio.nativeGetOutputSampleRate()} Hz · " +
+            "$formatName · ${NativeAudio.nativeGetStreamInfo()}$pendingNote"
     }
 
     fun outputFrames(): Long =
