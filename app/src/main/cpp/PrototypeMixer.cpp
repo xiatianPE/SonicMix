@@ -21,8 +21,10 @@ void Mixer::setGlobalGain(float gain) noexcept {globalGain_.store(std::clamp(gai
 void Mixer::process(const float* a,const float* b,float* out,uint32_t frames) const noexcept {
  const bool mix=active_.load(std::memory_order_acquire);const float p=progress_.load(std::memory_order_relaxed);
  const int deck=deck_.load(std::memory_order_acquire);
- const float ga=(mix?std::cos(p*1.57079632679f):(deck==0?1.f:0.f))*deckGainA_.load(std::memory_order_relaxed)*normalizationA_.load(std::memory_order_relaxed);
- const float gb=(mix?std::sin(p*1.57079632679f):(deck==1?1.f:0.f))*deckGainB_.load(std::memory_order_relaxed)*normalizationB_.load(std::memory_order_relaxed);
+ const float deckGainA=mix?1.f:deckGainA_.load(std::memory_order_relaxed);
+ const float deckGainB=mix?1.f:deckGainB_.load(std::memory_order_relaxed);
+ const float ga=(mix?std::cos(p*1.57079632679f):(deck==0?1.f:0.f))*deckGainA*normalizationA_.load(std::memory_order_relaxed);
+ const float gb=(mix?std::sin(p*1.57079632679f):(deck==1?1.f:0.f))*deckGainB*normalizationB_.load(std::memory_order_relaxed);
  const float master=masterGain_.load(std::memory_order_relaxed)*routeGain_.load(std::memory_order_relaxed)*globalGain_.load(std::memory_order_relaxed);
  for(uint32_t i=0;i<frames*2;i++)out[i]=(a[i]*ga+b[i]*gb)*master;
 }
