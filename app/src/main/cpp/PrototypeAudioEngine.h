@@ -23,7 +23,7 @@ public:
  void setLimiterParams(float ceiling,float knee,float attack,float release) noexcept {limiter_.setParams(ceiling,knee,attack,release);}
  void setLimiterEnabled(bool enabled) noexcept {limiter_.setEnabled(enabled);}
  void setPaused(bool p) noexcept {paused_.store(p,std::memory_order_release);}
- bool isStarted() const noexcept {return sampleRate()>0;}
+ bool isStarted() const noexcept;
  int32_t sampleRate() const noexcept; int64_t outputFrames() const noexcept {return static_cast<int64_t>(outputFrames_.load(std::memory_order_acquire));}
  int32_t latencyFrames() const noexcept; void render(float* output,int32_t frames) noexcept;
  void metrics(float* output) noexcept; void counters(int64_t* output) noexcept;

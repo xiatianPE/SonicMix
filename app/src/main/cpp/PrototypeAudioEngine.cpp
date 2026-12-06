@@ -42,7 +42,8 @@ void AudioEngine::pullThunk(void* context,float* output,int32_t frames) noexcept
 }
 bool AudioEngine::start(int32_t requestedRate){
  std::lock_guard<std::mutex> lock(outputMutex_);
- if(output_)return sampleRate()>0;
+ if(output_ && output_->isRunning())return true;
+ if(output_){output_->close();output_.reset();}
  sumSqMicro_.store(0,std::memory_order_relaxed);samples_.store(0,std::memory_order_relaxed);
  peak_.store(0,std::memory_order_relaxed);outputFrames_.store(0,std::memory_order_relaxed);limiter_.reset();
  output_.reset(new(std::nothrow) sonicmix::audio::OboeAudioOutput());
@@ -68,6 +69,10 @@ void AudioEngine::stop(){
 bool AudioEngine::push(int deck,const float* pcm,uint32_t frames) noexcept{return deck>=0&&deck<2&&decks_[deck].write(pcm,frames);}
 void AudioEngine::clearDeck(int deck) noexcept{if(deck>=0&&deck<2)decks_[deck].clear();}
 int32_t AudioEngine::sampleRate() const noexcept{return sampleRate_.load(std::memory_order_acquire);}
+bool AudioEngine::isStarted() const noexcept {
+ std::lock_guard<std::mutex> lock(outputMutex_);
+ return output_ ? output_->isRunning() : sampleRate()>0;
+}
 int32_t AudioEngine::latencyFrames() const noexcept{
  std::lock_guard<std::mutex> lock(outputMutex_);
  return output_?output_->latencyFrames():0;

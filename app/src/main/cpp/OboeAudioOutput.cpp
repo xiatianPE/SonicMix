@@ -47,6 +47,12 @@ bool OboeAudioOutput::start() noexcept {
     return stream_ && stream_->requestStart() == oboe::Result::OK;
 }
 
+bool OboeAudioOutput::isRunning() const noexcept {
+    if (!stream_) return false;
+    const auto state = stream_->getState();
+    return state == oboe::StreamState::Starting || state == oboe::StreamState::Started;
+}
+
 void OboeAudioOutput::pause() noexcept {
     if (stream_) stream_->requestPause();
 }
