@@ -1,0 +1,10 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+namespace sonicmix::prototype {
+class GainLimiter final {
+public: void process(float* samples,uint32_t count) noexcept;
+ uint64_t triggers() const noexcept{return triggers_.load(std::memory_order_relaxed);}
+ float maxAttenuationDb() const noexcept{return maxDb_.load(std::memory_order_relaxed);}
+private: std::atomic<uint64_t> triggers_{0}; std::atomic<float> maxDb_{0};
+};}
