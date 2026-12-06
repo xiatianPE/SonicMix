@@ -252,6 +252,15 @@ class PlaybackAudioRouter(
         return bufferedFrames(deck) >= required
     }
 
+    fun logDiagnostics() {
+        if (!usingNewEngine) return
+        AppLog.i(TAG, "diagnostic backend=$actualBackend rate=${sampleRate}Hz")
+        if (actualBackend == BACKEND_AUDIOTRACK) {
+            AppLog.i(TAG, "AudioTrack buffer=${audioTrackOutput?.bufferSizeInFrames ?: -1}frames underruns=${audioTrackOutput?.underrunCount ?: -1}")
+        }
+        newEngine.logDiagnostics()
+    }
+
     fun outputStatusDescription(): String {
         val selectedBackend = if (requestedNewEngine) requestedBackend else BACKEND_LEGACY
         val selectionPending = requestedNewEngine != activeSelectionNewEngine ||

@@ -101,6 +101,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var noisyReceiverRegistered = false
     private lateinit var audioFocusManager: AudioFocusManager
     private var lastUnderrunPoll = 0L
+    private var lastNewEngineDiagnosticsAt = 0L
     private var lastOutputXRunCount = -1
     private var lastMediaSyncAt = 0L
     private val lastUnderrunFrames = LongArray(2)
@@ -199,6 +200,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         override fun run() {
             val now = SystemClock.elapsedRealtime()
             if (isPlaying && currentIndex in tracks.indices) {
+                if (audioEngine.isPrototypeOutput && now - lastNewEngineDiagnosticsAt >= 5_000L) {
+                    lastNewEngineDiagnosticsAt = now
+                    audioEngine.logDiagnostics()
+                }
                 if (now - lastUnderrunPoll >= 5_000L) {
                     lastUnderrunPoll = now
                     for (deckIndex in 0..1) {
