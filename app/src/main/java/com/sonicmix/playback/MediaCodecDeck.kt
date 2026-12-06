@@ -22,7 +22,7 @@ import kotlin.math.*
  * PCM conversion, FIR resampling and direct-buffer writes run on Dispatchers.IO.
  * Oboe's callback is the sole ring consumer and never enters JNI.
  */
-class MediaCodecDeck(context: Context, private val deck: Int, private val onFinished: (String?) -> Unit) {
+class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOutput: PcmDeckOutput? = null, private val onFinished: (String?) -> Unit) {
     private val app = context.applicationContext
     // Dedicated audio-priority thread: decoding + sinc resampling must not be starved by
     // other IO work, otherwise the ring buffer underruns (audible as stutter, esp. on Bluetooth).
@@ -35,6 +35,9 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private val scope = CoroutineScope(SupervisorJob() + decodeDispatcher)
     private val mutex = Mutex()
     private var worker: Job? = null
+    private var decodePushWindowStartMs = 0L
+    private var decodePushWindowNs = 0L
+    private var decodePushWindowFrames = 0L
     var currentUri: Uri? = null
         private set
     val isWorkerRunning: Boolean
@@ -65,7 +68,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
             mutex.withLock {
                 var error: String? = null
                 try {
-                    NativeAudio.nativeClearDeck(deck)
+                    clearOutputDeck()
                     val requestedPositionMs = startPositionMs.coerceAtLeast(0L)
                     var decoderStarted = false
                     try {
@@ -73,7 +76,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                     } catch (t: Throwable) {
                         if (t is CancellationException || requestedPositionMs <= 0L || decoderStarted) throw t
                         Log.w(TAG, "Deck $deck start at ${requestedPositionMs}ms failed; retrying from beginning", t)
-                        NativeAudio.nativeClearDeck(deck)
+                        clearOutputDeck()
                         withContext(Dispatchers.Main.immediate) {
                             onStartPositionFallback?.invoke()
                         }
@@ -145,7 +148,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 intValue(selectedFormat, MediaFormat.KEY_CHANNEL_COUNT, 2))
             var encoding = intValue(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             // Oboe requests 48 kHz, but shared-mode devices may negotiate another rate.
-            val outputRate = NativeAudio.nativeGetOutputSampleRate().takeIf { it > 0 } ?: 48_000
+            val outputRate = pcmOutput?.sampleRate?.takeIf { it > 0 } ?: NativeAudio.nativeGetOutputSampleRate().takeIf { it > 0 } ?: 48_000
             var resampler = SincResampler(rate, outputRate)
             com.sonicmix.AppLog.i("解码", "Deck $deck 解码器=${codec.name} 源=${rate}Hz ${channels}ch 编码=${pcmEncodingName(encoding)} → 输出${outputRate}Hz${if (rate != outputRate) " (需重采样)" else ""}")
             Log.i(TAG, "Deck $deck initial output format: pcmEncoding=$encoding (${pcmEncodingName(encoding)}), sampleRate=$rate, channels=$channels, outputRate=$outputRate, pcmEncodingKey=${format.containsKey(MediaFormat.KEY_PCM_ENCODING)}")
@@ -170,7 +173,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 codecState = "EXECUTING"
                 targetUs = command.positionMs * 1_000L
                 Log.i("SonicMixSeek", "restart-after-flush id=${command.requestId} deck=$deck codecState=$codecState codecName=${activeCodec.name}")
-                NativeAudio.nativeClearDeck(deck)
+                clearOutputDeck()
                 resampler = SincResampler(rate, outputRate)
                 inputEos = false
                 outputEos = false
@@ -283,6 +286,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     }
 
     private fun logBufferSnapshot(requestId: Long, phase: String) {
+        if (pcmOutput != null) { com.sonicmix.AppLog.i("NewAudioEngine", "seek id=$requestId deck=$deck phase=$phase prototype t=${android.os.SystemClock.elapsedRealtime()}"); return }
         val stats = NativeAudio.nativeGetDeckStats(deck)
         Log.i("SonicMixBuffer", "id=$requestId deck=$deck phase=$phase readIndex=${stats.getOrElse(0) { -1L }} writeIndex=${stats.getOrElse(1) { -1L }} readableFrames=${stats.getOrElse(2) { -1L }} t=${android.os.SystemClock.elapsedRealtime()}")
     }
@@ -392,7 +396,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
         }
     }
 
+    private fun clearOutputDeck() { if (pcmOutput != null) pcmOutput.clearDeck(deck) else NativeAudio.nativeClearDeck(deck) }
+
     private suspend fun pushAll(pcm: FloatArray, sampleCount: Int): DeckCommand.Seek? {
+        val pushStartedNs = android.os.SystemClock.elapsedRealtimeNanos()
         var offset = 0
         val total = sampleCount / 2
         while (offset < total) {
@@ -404,13 +411,25 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 direct.putFloat(pcm[(offset + i) * 2 + 1])
             }
             direct.flip()
-            while (!NativeAudio.nativePush(deck, direct, frames)) {
+            while (!(pcmOutput?.push(deck, direct, frames) ?: NativeAudio.nativePush(deck, direct, frames))) {
                 currentCoroutineContext().ensureActive()
                 val pending = commands.tryReceive().getOrNull()
                 if (pending is DeckCommand.Seek) return pending
                 delay(2)
             }
             offset += frames
+        }
+        if (pcmOutput != null) {
+            if (decodePushWindowStartMs == 0L) decodePushWindowStartMs = android.os.SystemClock.elapsedRealtime()
+            decodePushWindowNs += android.os.SystemClock.elapsedRealtimeNanos() - pushStartedNs
+            decodePushWindowFrames += total
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - decodePushWindowStartMs >= 1000L) {
+                com.sonicmix.AppLog.i("NewAudioEngineDecode", "deck=$deck frames=$decodePushWindowFrames pushWorkerCostMs=${decodePushWindowNs / 1_000_000.0}")
+                decodePushWindowStartMs = now
+                decodePushWindowNs = 0L
+                decodePushWindowFrames = 0L
+            }
         }
         return null
     }
