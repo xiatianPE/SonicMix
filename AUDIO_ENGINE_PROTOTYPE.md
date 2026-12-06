@@ -29,21 +29,29 @@ The incoming Deck must queue at least 150 ms of PCM before crossfade starts (up 
 
 ## AudioTrack reference comparison
 
+First open the prototype output once to read the device's negotiated rate, then stop it:
+
+```kotlin
+val rateProbe = NewAudioEngine()
+check(rateProbe.start())
+val rate = rateProbe.sampleRate
+rateProbe.stop()
+```
+
 Run the same URI separately through the same `MediaCodecDeck` decoder/resampler and the AudioTrack PCM sink:
 
 ```kotlin
-val rate = /* use the prototype Oboe sample rate from NewAudioEngine.sampleRate */
-val reference = AudioTrackReferencePlayer(rate)
- suspend fun runReference(trackUri: Uri, trackDurationMs: Long) {
+suspend fun runReference(trackUri: Uri, trackDurationMs: Long) {
+    val reference = AudioTrackReferencePlayer(rate)
     val deck = MediaCodecDeck(context, 0, { error ->
         if (error != null) AppLog.w("AudioTrackReference", error)
     }, reference)
     deck.start(trackUri)
-    delay(trackDurationMs) // use the selected track's known duration for this diagnostic run
+    delay(trackDurationMs) // use the selected track's known duration
     deck.stop()
     deck.release()
     reference.close()
- }
+}
 ```
 
 This reference uses `AudioTrack` in streaming mode with float stereo PCM and no software gain. Keep the device route and Android media volume unchanged between the AudioTrack and Oboe runs. After the AudioTrack run completes, play the same URI through `NewAudioEngineSession` and call `logDiagnostics()`. The log reports RMS/peak in dBFS and the difference from the most recently closed AudioTrack reference run.
