@@ -34,11 +34,16 @@ object AppLog {
 
     fun i(tag: String, msg: String) = add('I', tag, msg)
     fun w(tag: String, msg: String) = add('W', tag, msg)
+    fun e(tag: String, msg: String) = add('E', tag, msg)
 
     @Synchronized
     private fun add(level: Char, tag: String, msg: String) {
         val line = "${fmt.format(Date())} $level/$tag $msg"
-        if (level == 'W') Log.w("SonicMixRun", "$tag $msg") else Log.i("SonicMixRun", "$tag $msg")
+        when (level) {
+            'E' -> Log.e("SonicMixRun", "$tag $msg")
+            'W' -> Log.w("SonicMixRun", "$tag $msg")
+            else -> Log.i("SonicMixRun", "$tag $msg")
+        }
         lines.addLast(line)
         while (lines.size > MAX_LINES) lines.removeFirst()
         runCatching { file?.appendText(line + "\n") }
