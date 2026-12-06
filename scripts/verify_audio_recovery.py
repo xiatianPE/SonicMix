@@ -75,10 +75,13 @@ assert "CallStaticVoidMethod" in bridge
 assert "onNativeOutputStateChanged" in native_audio
 assert "STREAM_STATE_STARTING = 3" in native_audio
 assert "STREAM_STATE_STARTED = 4" in native_audio
+audio_router = read("app/src/main/java/com/sonicmix/audio/PlaybackAudioRouter.kt")
 assert "ensureOutputReady" in controller
-assert "NativeAudio.nativeGetStreamState()" in controller
-assert "NativeAudio.STREAM_STATE_STARTING" in controller
-assert "NativeAudio.STREAM_STATE_STARTED" in controller
+# Output-state ownership moved from PlaybackController into PlaybackAudioRouter.
+assert "NativeAudio.nativeGetStreamState()" in audio_router
+assert "NativeAudio.STREAM_STATE_STARTING" in audio_router
+assert "NativeAudio.STREAM_STATE_STARTED" in audio_router
+assert "fun streamState(): Int" in audio_router
 assert "requestResumePlayback" in controller
 assert 'const val AUDIO_OUTPUT_UNAVAILABLE_STATUS = "音频输出不可用 · 点击重试"' in view_model
 assert "onRetryAudioOutput: () -> Unit" in ui
