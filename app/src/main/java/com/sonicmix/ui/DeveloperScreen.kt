@@ -122,7 +122,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("按峰值限制提升", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
                     Text(
-                        "开：峰值高的歌不会被抬过“天花板 + 限幅余量”，限幅器压得少，但这些歌调目标响度没用。关：永远按目标响度来，想多响有多响，由限幅器兜底。",
+                        "开：峰值高的歌不会被抬过“天花板 + 限幅余量”，限幅器压得少，但这些歌调目标响度没用。关：永远按目标响度来，想多响有多响，由限幅器兜底（可能压得很明显）。限幅器关闭时这一项始终按“开”处理。",
                         color = Muted, fontSize = 10.sp, lineHeight = 14.sp
                     )
                 }
@@ -132,7 +132,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
             DevSlider("最大提升", "安静的歌最多被抬高多少 dB。",
                 v.maxBoostDb, 0f..18f, 1f, "%.0f dB") { set(v.copy(maxBoostDb = it)) }
             DevDivider()
-            DevSlider("限幅余量", "“按峰值限制提升”开启时生效：峰值高的歌最多让限幅器削掉多少 dB。越大越响，压缩越明显。",
+            DevSlider("限幅余量", "“按峰值限制提升”开启时生效：峰值高的歌最多让限幅器削掉多少 dB。越大越响，压缩越明显；限幅器关闭时按 0 处理。",
                 v.limiterAllowanceDb, 0f..6f, 0.5f, "%.1f dB") { set(v.copy(limiterAllowanceDb = it)) }
         }
 
@@ -161,7 +161,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("启用限幅器", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
                     Text(
-                        "关闭后完全不限幅，也不再按峰值限制提升；超过 0 dBFS 的部分会直接削波（爆音失真），建议同时把路由增益调低些。",
+                        "关闭后不做限幅处理，但每首歌的提升会被严格封顶在天花板以内，所以不会削波失真；代价是动态大的歌无法再被抬高，会偏小声。想要又响又不炸，请打开并适当加大“限幅余量”。",
                         color = Muted, fontSize = 10.sp, lineHeight = 14.sp
                     )
                 }
