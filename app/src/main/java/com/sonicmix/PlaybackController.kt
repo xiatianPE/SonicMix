@@ -132,6 +132,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     // Automatic loudness normalization (no user-adjustable settings).
     private val loudnessStore by lazy { com.sonicmix.library.LoudnessStore(ctx) }
     private val loudnessById = HashMap<Long, com.sonicmix.library.LoudnessResult>()
+    // Quick estimates stay separate so they never suppress or stall the full-scan X/Y queue.
+    private val quickLoudnessById = HashMap<Long, com.sonicmix.library.LoudnessResult>()
     private val pendingLoudnessTracks = ArrayDeque<Track>()
     private val loudnessInFlight = HashSet<Long>()
     private val loudnessJobs = mutableSetOf<Job>()
@@ -506,7 +508,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val replayGainDb = (if (useAlbumTag) track.replayGainAlbumDb else track.replayGainTrackDb)?.takeIf { it.isFinite() }
         val tagGainDb = replayGainDb ?: track.soundCheckGainDb?.takeIf { it.isFinite() }
         val soundCheckTag = replayGainDb == null && track.soundCheckGainDb?.isFinite() == true
-        val measured = loudnessById[track.id]
+        val measured = loudnessById[track.id] ?: quickLoudnessById[track.id]
         val tuning = AudioTuning.values
         val gainDb: Float
         val peak: Float?
@@ -600,6 +602,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         pendingLoudnessTracks.clear()
         loudnessInFlight.clear()
         loudnessById.clear()
+        quickLoudnessById.clear()
         loudnessBatch.clear()
         loudnessDone = 0
         loudnessCacheHits = 0
@@ -646,7 +649,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      */
     private fun ensureQuickLoudness(track: Track) {
         if (hasReplayGainTag(track) || loudnessById.containsKey(track.id) ||
-            quickLoudnessJobs.containsKey(track.id)) return
+            quickLoudnessById.containsKey(track.id) || quickLoudnessJobs.containsKey(track.id)) return
         val cached = loudnessStore.get(track)
         if (cached != null) {
             loudnessById[track.id] = cached
@@ -668,8 +671,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     result.integratedLufs in -65f..6f &&
                     result.samplePeak.isFinite() && result.samplePeak > 0f &&
                     !loudnessById.containsKey(track.id)) {
-                    // Keep the quick estimate in memory only; persistent cache is reserved for full scans.
-                    loudnessById[track.id] = result
+                    // Keep quick results separate: the full-scan queue must still process this track.
+                    quickLoudnessById[track.id] = result
                     deckTrackIds.forEachIndexed { deckIndex, id ->
                         if (id == track.id) applyDeckNormalization(deckIndex, track)
                     }
@@ -722,6 +725,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     if (result != null) {
                         loudnessStore.put(track, result)
                         loudnessById[track.id] = result
+                        quickLoudnessById.remove(track.id)
                         loudnessSuccesses++
                         loudnessAnalyzedSuccesses++
                         loudnessDecodeMsTotal += result.decodeMs
