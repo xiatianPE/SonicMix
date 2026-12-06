@@ -1,6 +1,6 @@
 # SonicMix
 
-SonicMix is an Android local-music-player project targeting Android 10 (API 29) and newer. It uses MediaStore for the library, two MediaCodec decoder decks, and Oboe for native 48 kHz stereo output.
+SonicMix is an Android local-music-player project targeting Android 10 (API 29) and newer. It uses MediaStore for the library, two MediaCodec decoder decks, and selectable Oboe, native AAudio, and AudioTrack output backends.
 
 ## Toolchain
 
@@ -19,6 +19,8 @@ implementation("com.google.oboe:oboe:1.9.3")
 ```
 
 Prefab is enabled with `android.buildFeatures.prefab = true`, and CMake resolves it using `find_package(oboe REQUIRED CONFIG)`. Do not add an Oboe Git submodule or build a second copy from `third_party/oboe`; the two approaches must not be mixed.
+
+The experimental native AAudio backend uses Android's NDK-provided `<aaudio/AAudio.h>` API and links the platform `aaudio` library. It adds no downloaded library, Maven artifact, source dependency, or submodule. Oboe remains the normal new-engine backend and the fallback when direct AAudio cannot start.
 
 No `.gitmodules` file is required. The current FIR resampler is implemented in Kotlin and does not introduce SoundTouch or SpeexDSP source dependencies.
 

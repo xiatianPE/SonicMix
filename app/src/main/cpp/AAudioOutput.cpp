@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <climits>
-#include <ctime>
+#include <time.h>
 
 namespace sonicmix::audio {
 
@@ -37,6 +37,7 @@ bool AAudioOutput::open(int32_t requestedSampleRate,
     const aaudio_result_t result = AAudioStreamBuilder_openStream(builder, &stream_);
     AAudioStreamBuilder_delete(builder);
     if (result != AAUDIO_OK || stream_ == nullptr) {
+        if (stream_ != nullptr) AAudioStream_close(stream_);
         stream_ = nullptr;
         return false;
     }

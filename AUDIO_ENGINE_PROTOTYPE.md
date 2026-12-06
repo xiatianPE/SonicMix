@@ -1,15 +1,16 @@
 # New audio engine prototype
 
-This branch adds an isolated prototype. The existing `AudioEngine`, `AudioBridge`, `NativeAudio`, and `PlaybackController` remain the default playback path and are not replaced.
+This branch adds a selectable new playback engine while retaining the existing `AudioEngine`, `AudioBridge`, and `NativeAudio` path as the default and fallback. The new engine is routed through `PlaybackAudioRouter`; it does not replace the legacy engine.
 
 ## Architecture
 
-`MediaCodecDeck` → per-Deck SPSC PCM ring → `PrototypeMixer` → `PrototypeGainLimiter` → Oboe float output.
+`MediaCodecDeck` → per-Deck SPSC PCM ring → `PrototypeMixer` → `PrototypeGainLimiter` → selectable Oboe / native AAudio / AudioTrack float output.
 
 - `PrototypeMixer` owns the equal-power crossfade. When crossfade is inactive, the selected Deck is passed at exactly 1.0x.
 - `PrototypeGainLimiter` is a separate module. It does not reduce normal samples; only values with magnitude greater than 1.0 are clipped to the 0 dBFS boundary. Trigger count and maximum attenuation are reported.
 - Loudness normalization, route gain, master attenuation and headroom are not applied by this prototype.
-- The prototype uses Oboe from the existing Maven Prefab dependency; no new native dependency or submodule is added.
+- Oboe continues to come only from the existing Maven Prefab dependency. Direct AAudio uses the Android NDK system API and `aaudio` platform library; it adds no third-party dependency or submodule.
+- New-engine backend selection is experimental: AAudio failures fall back to Oboe, then to the retained legacy output. AudioTrack remains an independent high-priority pull thread.
 - `NewAudioEngineSession` is a debug harness only. It does not change the production controller.
 
 ## Debug playback
@@ -60,8 +61,8 @@ For a fair comparison, use the same decoded track, seek position, channel layout
 
 ## Diagnostics
 
-- Oboe negotiated sample rate, float/32-bit output, frames-per-burst and buffer size
-- Oboe xRun count and per-Deck ring underrun frames
+- Active backend, negotiated sample rate, float/32-bit output, frames-per-burst and buffer size
+- Oboe / AAudio xRun count and per-Deck ring underrun frames
 - Decode-thread PCM push worker cost (AppLog tag `NewAudioEngineDecode`)
 - Output RMS and peak (dBFS), limiter trigger count and maximum attenuation
 - AudioTrack-vs-Oboe RMS/peak deltas after both runs
