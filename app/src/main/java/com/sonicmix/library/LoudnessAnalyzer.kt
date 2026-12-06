@@ -24,7 +24,14 @@ import kotlin.math.pow
 import kotlin.math.tan
 
 /** Integrated loudness (ITU-R BS.1770-4 / EBU R128, LUFS) and sample peak (linear, 0..1+) of one track. */
-data class LoudnessResult(val integratedLufs: Float, val samplePeak: Float, val decodeMs: Long = 0L)
+data class LoudnessResult(
+    val integratedLufs: Float,
+    val samplePeak: Float,
+    val decodeMs: Long = 0L,
+    val sampleRate: Int = 0,
+    val channels: Int = 0,
+    val pcmEncoding: Int = 0
+)
 
 /**
  * Offline loudness measurement: decode -> same stereo fold-down as MediaCodecDeck
@@ -174,7 +181,7 @@ object LoudnessAnalyzer {
                 logAnalysis(path, logRate, logChannels, logEncoding, decodeNs, computeNs, startedNs, null, "fail")
                 return null
             }
-            val result = LoudnessResult(lufs.toFloat(), meter.peak, decodeNs / 1000000L)
+            val result = LoudnessResult(lufs.toFloat(), meter.peak, decodeNs / 1000000L, sampleRate, channels, encoding)
             logAnalysis(path, logRate, logChannels, logEncoding, decodeNs, computeNs, startedNs, result, "ok")
             return result
         } catch (timeout: TimeoutCancellationException) {

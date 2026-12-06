@@ -615,7 +615,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     loudnessCacheHits++
                     loudnessSuccesses++
                     val cachedNorm = normalization(track)
-                    val cacheLine = "path=${track.filePath} sampleRate=0 channels=0 pcmEncoding=0 lufs=${cached.integratedLufs} peak=${cached.samplePeak} appliedGain=${cachedNorm?.gain ?: 1f} limiterMaxCompressionDb=${cachedNorm?.peakOverDb ?: 0f} decodeMs=0 computeMs=0 totalMs=0 cacheHit=true status=ok"
+                    val cacheLine = "path=${track.filePath} sampleRate=${cached.sampleRate} channels=${cached.channels} pcmEncoding=${cached.pcmEncoding} lufs=${cached.integratedLufs} peak=${cached.samplePeak} appliedGain=${cachedNorm?.gain ?: 1f} limiterMaxCompressionDb=${cachedNorm?.peakOverDb ?: 0f} decodeMs=${cached.decodeMs} computeMs=0 totalMs=0 cacheHit=true status=ok"
                     Log.i("LoudnessPerf", cacheLine)
                     AppLog.i("LoudnessPerf", cacheLine)
                 }
