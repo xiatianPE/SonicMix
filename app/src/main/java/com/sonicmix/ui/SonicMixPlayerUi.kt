@@ -293,7 +293,7 @@ fun SonicMixPlayerUi(
         val capsuleHazeStyle = HazeStyle(
             backgroundColor = Color.Transparent,
             tints = emptyList(),
-            blurRadius = 5.dp,
+            blurRadius = 3.dp,
             noiseFactor = 0f,
             fallbackTint = HazeTint(Color.Transparent),
         )
