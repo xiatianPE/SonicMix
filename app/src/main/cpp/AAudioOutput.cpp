@@ -49,10 +49,10 @@ bool AAudioOutput::open(int32_t requestedSampleRate,
     const int32_t capacity = AAudioStream_getBufferCapacityInFrames(stream_);
     if (burst > 0 && capacity > 0) {
         const int32_t target = std::min(burst * 4, capacity);
-        if (AAudioStream_setBufferSizeInFrames(stream_, target) < 0) {
-            close();
-            return false;
-        }
+        // Best effort, like the Oboe backend: some devices refuse to resize the buffer
+        // but the stream is still perfectly usable. Failing here made the AAudio mode
+        // silently fall back to Oboe.
+        (void)AAudioStream_setBufferSizeInFrames(stream_, target);
     }
     return true;
 }

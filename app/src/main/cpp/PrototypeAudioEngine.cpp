@@ -54,6 +54,7 @@ bool AudioEngine::start(int32_t requestedRate){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
  sampleRate_.store(output_->actualFormat().sampleRate,std::memory_order_release);
+ limiter_.setSampleRate(output_->actualFormat().sampleRate);
  return sampleRate()>0;
 }
 bool AudioEngine::startAAudio(int32_t requestedRate){
@@ -69,13 +70,14 @@ bool AudioEngine::startAAudio(int32_t requestedRate){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
  sampleRate_.store(output_->actualFormat().sampleRate,std::memory_order_release);
+ limiter_.setSampleRate(output_->actualFormat().sampleRate);
  return sampleRate()>0;
 }
 bool AudioEngine::startAudioTrack(int32_t rate){
  if(rate<=0)return false;stop();
  sumSqMicro_.store(0,std::memory_order_relaxed);samples_.store(0,std::memory_order_relaxed);
  peak_.store(0,std::memory_order_relaxed);outputFrames_.store(0,std::memory_order_relaxed);limiter_.reset();
- sampleRate_.store(rate,std::memory_order_release);paused_.store(true,std::memory_order_release);return true;
+ sampleRate_.store(rate,std::memory_order_release);limiter_.setSampleRate(rate);paused_.store(true,std::memory_order_release);return true;
 }
 void AudioEngine::stop(){
  std::lock_guard<std::mutex> lock(outputMutex_);
