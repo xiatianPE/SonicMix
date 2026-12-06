@@ -19,6 +19,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.sonicmix.audio.AudioTuning
 import com.sonicmix.audio.NativeAudio
+import com.sonicmix.audio.PlaybackAudioRouter
 import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.Track
 import com.sonicmix.playback.MediaCodecDeck
@@ -110,7 +111,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 positionBaseMs = positionMs
                 isPlaying = false
                 lastClock = 0L
-                NativeAudio.nativeSetPaused(true)
+                audioEngine.setPaused(true)
                 status = "音频输出设备已断开 · 已暂停"
             }
         }
@@ -129,6 +130,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var scanJob: Job? = null
     private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
+    private val audioEngine by lazy { PlaybackAudioRouter(audioPrefs) }
     // Automatic loudness normalization (no user-adjustable settings).
     private val loudnessStore by lazy { com.sonicmix.library.LoudnessStore(ctx) }
     private val loudnessById = HashMap<Long, com.sonicmix.library.LoudnessResult>()
@@ -200,9 +202,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 if (now - lastUnderrunPoll >= 5_000L) {
                     lastUnderrunPoll = now
                     for (deckIndex in 0..1) {
-                        val count = NativeAudio.nativeGetUnderrunFrames(deckIndex)
+                        val count = audioEngine.underrunFrames(deckIndex)
                         if (count > lastUnderrunFrames[deckIndex]) {
-                            val stats = NativeAudio.nativeGetDeckStats(deckIndex)
+                            val stats = audioEngine.deckStats(deckIndex)
                             val available = stats.getOrNull(2) ?: -1L
                             Log.w("SonicMixAudio", "Deck $deckIndex underrun +${count - lastUnderrunFrames[deckIndex]} frames (total=$count, ringAvailable=$available)")
                             AppLog.w("欠载", "Deck $deckIndex +${count - lastUnderrunFrames[deckIndex]} 帧 (累计 $count, 环形缓冲剩余 $available 帧) — 解码/重采样没跟上")
@@ -210,8 +212,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         }
                     }
                     val snapTrack = tracks.getOrNull(currentIndex)
-                    AppLog.i("状态", "pos=${positionMs / 1000}s deck=$activeDeck 欠载帧=${NativeAudio.nativeGetUnderrunFrames(0)}/${NativeAudio.nativeGetUnderrunFrames(1)} 环形=${NativeAudio.nativeGetDeckStats(activeDeck).getOrNull(2) ?: -1} 曲目=${snapTrack?.title ?: "?"} | ${NativeAudio.nativeGetStreamInfo()}")
-                    val xRuns = NativeAudio.nativeGetXRunCount()
+                    AppLog.i("状态", "pos=${positionMs / 1000}s deck=$activeDeck 欠载帧=${audioEngine.underrunFrames(0)}/${audioEngine.underrunFrames(1)} 环形=${audioEngine.deckStats(activeDeck).getOrNull(2) ?: -1} 曲目=${snapTrack?.title ?: "?"} | ${audioEngine.streamInfo()}")
+                    val xRuns = audioEngine.outputXRunCount()
                     if (xRuns >= 0) {
                         if (lastOutputXRunCount >= 0 && xRuns > lastOutputXRunCount) {
                             Log.w("SonicMixAudio", "Oboe output XRun +${xRuns - lastOutputXRunCount} (total=$xRuns)")
@@ -233,9 +235,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     val oldDeck = activeDeck
                     val outgoing = cos(fraction * PI / 2.0).toFloat()
                     val incoming = sin(fraction * PI / 2.0).toFloat()
-                    NativeAudio.nativeSetGain(oldDeck, outgoing)
-                    NativeAudio.nativeSetGain(mixTargetDeck, incoming)
+                    audioEngine.setDeckGain(oldDeck, outgoing)
+                    audioEngine.setDeckGain(mixTargetDeck, incoming)
                     crossfadeValue = fraction
+                    audioEngine.setCrossfade(fraction, true)
                     // remaining <= 0 作为兜底：position 被钳在曲目时长上，不能只靠 fraction 判断结束
                     if (fraction >= 1f || remaining <= 0L) finishMix()
                 } else if (autoMixEnabled && !manualOverrideForTrack && remaining <= transitionSeconds * 1_000L && tracks.size > 1) {
@@ -248,7 +251,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     else {
                         isPlaying = false
                         status = "播放列表已结束"
-                        NativeAudio.nativeSetPaused(true)
+                        audioEngine.setPaused(true)
                     }
                 }
             } else {
@@ -267,10 +270,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     init {
         AudioTuning.load(ctx)
         AudioTuning.onChanged = { onAudioTuningChanged() }
-        deckA = MediaCodecDeck(ctx, 0) { error ->
+        audioEngine.applyTuning(AudioTuning.values)
+        val routedPcmOutput = audioEngine
+        deckA = MediaCodecDeck(ctx, 0, pcmOutput = routedPcmOutput) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
-        deckB = MediaCodecDeck(ctx, 1) { error ->
+        deckB = MediaCodecDeck(ctx, 1, pcmOutput = routedPcmOutput) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
         NativeAudio.setOutputRecoveryListener { state, failures ->
@@ -301,7 +306,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 lastClock = 0L
                 pendingResumePlayback = false
                 resumeRequestId++
-                NativeAudio.nativeSetPaused(true)
+                audioEngine.setPaused(true)
                 status = message
                 saveSession()
                 syncMedia(forceState = true)
@@ -310,7 +315,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             resumePlayback = {
                 requestResumePlayback("已恢复播放")
             },
-            setMasterGain = { gain -> NativeAudio.nativeSetMasterGain(gain) },
+            setMasterGain = { gain -> audioEngine.setMasterGain(gain) },
             setStatus = { status = it }
         )
         val controlFilter = IntentFilter().apply {
@@ -338,7 +343,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      * routes (including the speaker) fail closed to unity.
      */
     private fun updateOutputRouteGain(quiet: Boolean = false) {
-        val streamDeviceId = runCatching { NativeAudio.nativeGetOutputDeviceId() }.getOrDefault(-1)
+        val streamDeviceId = runCatching { audioEngine.outputDeviceId() }.getOrDefault(-1)
         val devices = runCatching {
             audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
         }.getOrDefault(emptyArray())
@@ -374,15 +379,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             else -> tuning.speakerGainDb
         }.coerceIn(0f, 12f)
         val routeGain = AudioTuning.dbToLinear(routeGainDb)
-        NativeAudio.nativeSetOutputRouteGain(routeGain)
+        audioEngine.setOutputRouteGain(routeGain)
         // Normalization needs to know the digital gain applied after it, so the limiter's
         // peak budget covers the whole chain and not just the normalization stage.
         val changed = kotlin.math.abs(downstreamGainDb - routeGainDb) > 0.01f
         downstreamGainDb = routeGainDb
         if (changed) reapplyDeckNormalization()
-        NativeAudio.nativeSetBluetoothOutput(isBluetoothOutput)
+        audioEngine.setBluetoothOutput(isBluetoothOutput)
         if (!quiet) {
-            AppLog.i("路由", "类型=$type 蓝牙=$isBluetoothOutput 有线=$isWiredHeadphoneOutput 路由增益=$routeGain 流设备=$streamDeviceId 匹配=${matched != null} | ${NativeAudio.nativeGetStreamInfo()}")
+            AppLog.i("路由", "类型=$type 蓝牙=$isBluetoothOutput 有线=$isWiredHeadphoneOutput 路由增益=$routeGain 流设备=$streamDeviceId 匹配=${matched != null} | ${audioEngine.streamInfo()}")
             Log.i(
                 "SonicMixRouteGain",
                 "streamDeviceId=$streamDeviceId matched=${matched != null} sinks=${sinks.map { it.type }} type=$type bluetooth=$isBluetoothOutput wired=$isWiredHeadphoneOutput gain=$routeGain"
@@ -399,6 +404,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     /** Called by the developer screen after [AudioTuning.update]. */
     fun onAudioTuningChanged() {
+        audioEngine.applyTuning(AudioTuning.values)
         updateOutputRouteGain(quiet = true)
         reapplyDeckNormalization()
     }
@@ -421,9 +427,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val heldPosition = positionMs
             val index = currentIndex
             val ok = withContext(Dispatchers.IO) {
-                runCatching { NativeAudio.nativeSetOutputConfig(rate, format, exclusive, engineStarted) }.getOrDefault(false)
+                runCatching { audioEngine.setOutputConfig(rate, format, exclusive, engineStarted) }.getOrDefault(false)
             }
-            AppLog.i("输出设置", "结果=${ok} 实际=${NativeAudio.nativeGetOutputSampleRate()}Hz 格式=${NativeAudio.nativeGetOutputFormat()} 状态=${NativeAudio.nativeGetOutputConfigStatus()} | ${NativeAudio.nativeGetStreamInfo()}")
+            AppLog.i("输出设置", "结果=${ok} 实际=${audioEngine.outputSampleRate()}Hz 格式=${audioEngine.outputFormat()} 状态=${audioEngine.outputConfigStatus()} | ${audioEngine.streamInfo()}")
             if (engineStarted && index in tracks.indices) {
                 playIndex(index, "output-config", startPaused = !wasPlaying, persistTrackChange = false, startPositionMs = heldPosition)
             }
@@ -585,7 +591,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             track.soundCheckGainDb?.isFinite() == true
 
     private fun applyDeckNormalization(deckIndex: Int, track: Track) {
-        NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
+        audioEngine.setNormalizationGain(deckIndex, normalizationGain(track))
     }
 
     private fun assignDeckTrack(deckIndex: Int, track: Track) {
@@ -954,7 +960,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         // Keep that work on Dispatchers.IO; all UI and Compose state stays on Main.
         isPlaying = false
         lastClock = 0L
-        if (engineStarted) NativeAudio.nativeSetPaused(true)
+        if (engineStarted) audioEngine.setPaused(true)
         status = "正在启动音频输出…"
         activityScope.launch {
             val started = runCatching { ensureOutputReady() }.getOrDefault(false)
@@ -969,7 +975,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 return@launch
             }
             if (pendingPlayRequest?.requestId == requestId) pendingPlayRequest = null
-            if (startPaused) NativeAudio.nativeSetPaused(true)
+            if (startPaused) audioEngine.setPaused(true)
             isMixing = false
             manualOverrideForTrack = false
             crossfadeValue = 0f
@@ -977,63 +983,59 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             deck(0).stop()
             deck(1).stop()
             activeDeck = 0
+            audioEngine.setActiveDeck(activeDeck)
+            audioEngine.setCrossfade(0f, false)
             mixTargetDeck = 1
             crossfadeValue = 0f
-            NativeAudio.nativeSetGain(0, 1f)
-            NativeAudio.nativeSetGain(1, 0f)
+            audioEngine.setDeckGain(0, 1f)
+            audioEngine.setDeckGain(1, 0f)
             deckTrackIds[0] = null
             deckTrackIds[1] = null
-            NativeAudio.nativeSetNormalizationGain(0, 1f)
-            NativeAudio.nativeSetNormalizationGain(1, 1f)
+            audioEngine.setNormalizationGain(0, 1f)
+            audioEngine.setNormalizationGain(1, 1f)
             assignDeckTrack(activeDeck, track)
             ensureQuickLoudness(track)
             positionMs = startPositionMs.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
             positionBaseMs = positionMs
-            positionAnchorFrames = NativeAudio.nativeGetOutputFrames()
+            positionAnchorFrames = audioEngine.outputFrames()
             deckBPositionMs = 0L
             lastClock = if (startPaused) 0L else SystemClock.elapsedRealtime()
             isPlaying = !startPaused
-            if (startPaused) NativeAudio.nativeSetPaused(true)
+            if (startPaused) audioEngine.setPaused(true)
             deck(activeDeck).start(track.uri, positionMs) {
                 // A non-zero extractor start failed; the deck has restarted from zero.
                 positionMs = 0L
                 positionBaseMs = 0L
-                positionAnchorFrames = NativeAudio.nativeGetOutputFrames()
+                positionAnchorFrames = audioEngine.outputFrames()
                 playbackViewModel.updateProgress(0L)
                 status = "上次进度恢复失败 · 已从头暂停"
                 syncMedia(forceState = true)
                 publishPlayerState()
             }
             onTrackChanged(track, index, source, progressOriginMs = positionMs)
-            NativeAudio.nativeSetPaused(startPaused)
+            audioEngine.setPaused(startPaused)
             status = if (startPaused) "已恢复上次曲目 · 暂停状态" else "正在播放 · 下一首已加入自动队列"
             loadUpcoming()
         }
     }
 
     private suspend fun ensureOutputReady(): Boolean {
-        val shouldStartEngine = !engineStarted
-        val ready = withContext(Dispatchers.IO) {
-            val state = NativeAudio.nativeGetStreamState()
-            if (state == NativeAudio.STREAM_STATE_STARTING ||
-                state == NativeAudio.STREAM_STATE_STARTED) {
-                true
-            } else if (shouldStartEngine) {
-                NativeAudio.nativeSetOutputConfig(
-                    audioPrefs.getInt("out_rate", 0),
-                    audioPrefs.getInt("out_format", 0),
-                    audioPrefs.getBoolean("out_exclusive", false),
-                    false
-                )
-                NativeAudio.nativeStart()
-            } else {
-                NativeAudio.nativeRestartOutput()
-            }
-        }
-        // engineStarted records the requested-running intent. Native recovery keeps
-        // retrying after a failed open, so release() must still stop that intent.
+        val ready = withContext(Dispatchers.IO) { audioEngine.ensureStarted() }
         engineStarted = true
-        if (ready) updateOutputRouteGain()
+        if (ready) {
+            audioEngine.setActiveDeck(activeDeck)
+            if (isMixing || crossfadeValue > 0f) {
+                audioEngine.setCrossfade(crossfadeValue, true)
+                audioEngine.setDeckGain(activeDeck, cos(crossfadeValue * PI / 2.0).toFloat())
+                audioEngine.setDeckGain(1 - activeDeck, sin(crossfadeValue * PI / 2.0).toFloat())
+            } else {
+                audioEngine.setCrossfade(0f, false)
+                audioEngine.setDeckGain(activeDeck, 1f)
+                audioEngine.setDeckGain(1 - activeDeck, 0f)
+            }
+            reapplyDeckNormalization()
+            updateOutputRouteGain()
+        }
         return ready
     }
 
@@ -1047,7 +1049,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     pendingResumePlayback = true
                     resumeRequestId++
                     lastClock = 0L
-                    NativeAudio.nativeSetPaused(true)
+                    audioEngine.setPaused(true)
                 }
                 if (status != AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                     status = "正在恢复音频输出…"
@@ -1094,11 +1096,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         isPlaying = true
         positionBaseMs = positionMs
         positionAnchorFrames = (
-            NativeAudio.nativeGetOutputFrames() -
-                NativeAudio.nativeGetOutputLatencyFrames()
+            audioEngine.outputFrames() -
+                audioEngine.outputLatencyFrames()
             ).coerceAtLeast(0L)
         lastClock = SystemClock.elapsedRealtime()
-        NativeAudio.nativeSetPaused(false)
+        audioEngine.setPaused(false)
         status = message
         syncMedia(forceState = true)
         publishPlayerState()
@@ -1130,12 +1132,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         outputRetryInFlight = true
         activityScope.launch {
             val ready = runCatching {
-                withContext(Dispatchers.IO) {
-                    val state = NativeAudio.nativeGetStreamState()
-                    state == NativeAudio.STREAM_STATE_STARTING ||
-                        state == NativeAudio.STREAM_STATE_STARTED ||
-                        NativeAudio.nativeRestartOutput()
-                }
+                withContext(Dispatchers.IO) { audioEngine.restartOutput() }
             }.getOrDefault(false)
             outputRetryInFlight = false
             engineStarted = true
@@ -1176,7 +1173,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val target = deck(targetDeck)
         if (target.currentUri == nextTrack.uri && target.isWorkerRunning) return
         mixTargetDeck = targetDeck
-        NativeAudio.nativeSetGain(mixTargetDeck, 0f)
+        audioEngine.setDeckGain(mixTargetDeck, 0f)
         ensureQuickLoudness(nextTrack)
         assignDeckTrack(mixTargetDeck, nextTrack)
         target.start(nextTrack.uri)
@@ -1192,17 +1189,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         mixTargetDeck = 1 - activeDeck
         isMixing = true
         crossfadeValue = 0f
+        audioEngine.setCrossfade(0f, true)
         mixCompleted = false
         mixStartPosition = positionMs
         // 过渡时长不能超过当前曲目剩余时间，否则 positionMs 到顶(=曲目时长)时 fraction 永远到不了 1，
         // finishMix 永远不触发，界面就停在旧歌上
         val remainingNow = (tracks[currentIndex].durationMs - positionMs).coerceAtLeast(0L)
         mixDurationMs = (transitionSeconds * 1_000L).coerceAtMost(remainingNow).coerceAtLeast(500L)
-        mixTargetAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+        mixTargetAnchorFrames = (audioEngine.outputFrames() - audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
         deckBPositionMs = 0L
         status = if (manual) "手动过渡 · 8 拍渐变（120 BPM 预设）" else "AutoMix · 8 拍渐变（120 BPM 预设）"
-        NativeAudio.nativeSetGain(mixTargetDeck, 0f)
-        NativeAudio.nativeSetPaused(false)
+        audioEngine.setDeckGain(mixTargetDeck, 0f)
+        audioEngine.setPaused(false)
     }
 
     private fun finishMix() {
@@ -1210,10 +1208,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val oldDeck = activeDeck
         val oldTrackDuration = tracks[currentIndex].durationMs
         activeDeck = mixTargetDeck
+        audioEngine.setActiveDeck(activeDeck)
+        audioEngine.setCrossfade(0f, false)
         val nextIndex = nextTrackIndex() ?: ((currentIndex + 1) % tracks.size)
-        val outputFrames = NativeAudio.nativeGetOutputFrames()
-        val latencyFrames = NativeAudio.nativeGetOutputLatencyFrames()
-        val sampleRate = NativeAudio.nativeGetOutputSampleRate().coerceAtLeast(1)
+        val outputFrames = audioEngine.outputFrames()
+        val latencyFrames = audioEngine.outputLatencyFrames()
+        val sampleRate = audioEngine.outputSampleRate().coerceAtLeast(1)
         positionAnchorFrames = mixTargetAnchorFrames
         positionBaseMs = 0L
         positionMs = ((outputFrames - mixTargetAnchorFrames - latencyFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
@@ -1224,8 +1224,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         crossfadeValue = 0f
         mixCompleted = true
         deck(oldDeck).stop()
-        NativeAudio.nativeSetGain(oldDeck, 0f)
-        NativeAudio.nativeSetGain(activeDeck, 1f)
+        audioEngine.setDeckGain(oldDeck, 0f)
+        audioEngine.setDeckGain(activeDeck, 1f)
         status = "无感过渡完成 · 已切换至下一首"
         loadUpcoming()
     }
@@ -1242,7 +1242,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             pendingResumePlayback = false
             resumeRequestId++
             lastClock = 0L
-            NativeAudio.nativeSetPaused(true)
+            audioEngine.setPaused(true)
             status = "已暂停"
             saveSession()
             syncMedia(forceState = true)
@@ -1258,9 +1258,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun updatePlaybackPosition() {
         if (currentIndex !in tracks.indices) return
-        val frames = NativeAudio.nativeGetOutputFrames()
-        val latency = NativeAudio.nativeGetOutputLatencyFrames()
-        val rate = NativeAudio.nativeGetOutputSampleRate().coerceAtLeast(1)
+        val frames = audioEngine.outputFrames()
+        val latency = audioEngine.outputLatencyFrames()
+        val rate = audioEngine.outputSampleRate().coerceAtLeast(1)
         val elapsedFrames = (frames - positionAnchorFrames - latency).coerceAtLeast(0L)
         positionMs = (positionBaseMs + elapsedFrames * 1_000L / rate).coerceIn(0L, tracks[currentIndex].durationMs)
         playbackViewModel.updateProgress(positionMs)
@@ -1277,16 +1277,17 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 isMixing = false
                 deck(mixTargetDeck).stop()
             }
+            audioEngine.setCrossfade(0f, false)
             // A manual crossfade can also leave the active deck at zero gain.
             // Every seek returns the output to the current deck before decoding.
             crossfadeValue = 0f
-            NativeAudio.nativeSetGain(activeDeck, 1f)
-            NativeAudio.nativeSetGain(1 - activeDeck, 0f)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(1 - activeDeck, 0f)
             val success = runCatching { deck(activeDeck).seekTo(target, requestId.toLong()) }.getOrDefault(false)
             if (requestId != seekRequestId) return@launch
             if (success) {
                 positionBaseMs = target
-                positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+                positionAnchorFrames = (audioEngine.outputFrames() - audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
                 positionMs = target
                 playbackViewModel.updateProgress(positionMs)
                 deckBPositionMs = 0L
@@ -1294,7 +1295,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 loadUpcoming()
                 syncMedia(forceState = true)
                 status = "已跳转至 " + (target / 1000L) + " 秒"
-                Log.i("SonicMixSeek", "complete id=$requestId targetMs=$target t=${SystemClock.elapsedRealtime()} outputFrames=${NativeAudio.nativeGetOutputFrames()} playing=$isPlaying mixing=$isMixing crossfade=$crossfadeValue")
+                Log.i("SonicMixSeek", "complete id=$requestId targetMs=$target t=${SystemClock.elapsedRealtime()} outputFrames=${audioEngine.outputFrames()} playing=$isPlaying mixing=$isMixing crossfade=$crossfadeValue")
             } else {
                 status = "跳转失败，请重试"
                 Log.w("SonicMixSeek", "failed id=$requestId targetMs=$target")
@@ -1305,9 +1306,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     override fun setManualCrossfade(value: Float) {
         val hasSecondDeck = tracks.size > 1 && nextTrackIndex() != null
         if (!hasSecondDeck) {
+            audioEngine.setCrossfade(0f, false)
             crossfadeValue = 0f
-            NativeAudio.nativeSetGain(activeDeck, 1f)
-            NativeAudio.nativeSetGain(1 - activeDeck, 0f)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(1 - activeDeck, 0f)
             return
         }
         val x = value.coerceIn(0f, 1f)
@@ -1317,8 +1319,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             status = "自动过渡已取消 · 手动交叉淡化"
         }
         crossfadeValue = x
-        NativeAudio.nativeSetGain(activeDeck, cos(x * PI / 2.0).toFloat())
-        NativeAudio.nativeSetGain(1 - activeDeck, sin(x * PI / 2.0).toFloat())
+        audioEngine.setCrossfade(x, true)
+        audioEngine.setDeckGain(activeDeck, cos(x * PI / 2.0).toFloat())
+        audioEngine.setDeckGain(1 - activeDeck, sin(x * PI / 2.0).toFloat())
     }
 
     override fun nextAction() {
@@ -1399,7 +1402,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val heldPosition = positionMs
         activityScope.launch {
             val restarted = try {
-                withContext(Dispatchers.IO) { NativeAudio.nativeRestartOutput() }
+                withContext(Dispatchers.IO) { audioEngine.restartOutput() }
             } catch (cancelled: CancellationException) {
                 routeRestartInFlight = false
                 throw cancelled
@@ -1413,7 +1416,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             } else {
                 updateOutputRouteGain()
                 positionBaseMs = heldPosition
-                positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+                positionAnchorFrames = (audioEngine.outputFrames() - audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
                 if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS || status == "正在恢复音频输出…") {
                     handleOutputAvailable()
                 }
@@ -1544,7 +1547,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         deckA.release()
         deckB.release()
         if (engineStarted) {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { NativeAudio.nativeStop() }
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { audioEngine.stop() }
             engineStarted = false
         }
         synchronized(Companion) { if (instance === this) instance = null }

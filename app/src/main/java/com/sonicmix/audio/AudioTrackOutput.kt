@@ -38,8 +38,8 @@ class AudioTrackOutput(
     private val pcm = ByteBuffer.allocateDirect(framesPerWrite * 2 * Float.SIZE_BYTES)
         .order(ByteOrder.nativeOrder())
 
-    @Volatile
-    private var worker: Thread? = null
+    @Volatile private var worker: Thread? = null
+    val isRunning: Boolean get() = running.get() && worker?.isAlive == true
 
     init {
         require(sampleRate > 0)

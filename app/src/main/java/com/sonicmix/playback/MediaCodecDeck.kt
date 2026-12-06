@@ -286,7 +286,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
     }
 
     private fun logBufferSnapshot(requestId: Long, phase: String) {
-        if (pcmOutput != null) { com.sonicmix.AppLog.i("NewAudioEngine", "seek id=$requestId deck=$deck phase=$phase prototype t=${android.os.SystemClock.elapsedRealtime()}"); return }
+        if (pcmOutput?.isPrototypeOutput == true) { com.sonicmix.AppLog.i("NewAudioEngine", "seek id=$requestId deck=$deck phase=$phase prototype t=${android.os.SystemClock.elapsedRealtime()}"); return }
         val stats = NativeAudio.nativeGetDeckStats(deck)
         Log.i("SonicMixBuffer", "id=$requestId deck=$deck phase=$phase readIndex=${stats.getOrElse(0) { -1L }} writeIndex=${stats.getOrElse(1) { -1L }} readableFrames=${stats.getOrElse(2) { -1L }} t=${android.os.SystemClock.elapsedRealtime()}")
     }

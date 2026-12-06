@@ -39,36 +39,46 @@ AudioEngine::~AudioEngine(){stop();}
 void AudioEngine::pullThunk(void* context,float* output,int32_t frames) noexcept {
  if(context)static_cast<AudioEngine*>(context)->render(output,frames);
 }
-bool AudioEngine::start(){
+bool AudioEngine::start(int32_t requestedRate){
  if(output_)return sampleRate()>0;
- sumSqMicro_.store(0,std::memory_order_relaxed);samples_.store(0,std::memory_order_relaxed);peak_.store(0,std::memory_order_relaxed);limiter_.reset();
+ sumSqMicro_.store(0,std::memory_order_relaxed);samples_.store(0,std::memory_order_relaxed);
+ peak_.store(0,std::memory_order_relaxed);outputFrames_.store(0,std::memory_order_relaxed);limiter_.reset();
  output_.reset(new(std::nothrow) sonicmix::audio::OboeAudioOutput());
  if(!output_)return false;
- if(!output_->open(0,&AudioEngine::pullThunk,this)||!output_->start()){
+ if(!output_->open(requestedRate,&AudioEngine::pullThunk,this)||!output_->start()){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
  sampleRate_.store(output_->actualFormat().sampleRate,std::memory_order_release);
+ paused_.store(true,std::memory_order_release);
  return sampleRate()>0;
 }
 bool AudioEngine::startAudioTrack(int32_t rate){
  if(rate<=0)return false;stop();
- sumSqMicro_.store(0,std::memory_order_relaxed);samples_.store(0,std::memory_order_relaxed);peak_.store(0,std::memory_order_relaxed);limiter_.reset();
- sampleRate_.store(rate,std::memory_order_release);return true;
+ sumSqMicro_.store(0,std::memory_order_relaxed);samples_.store(0,std::memory_order_relaxed);
+ peak_.store(0,std::memory_order_relaxed);outputFrames_.store(0,std::memory_order_relaxed);limiter_.reset();
+ sampleRate_.store(rate,std::memory_order_release);paused_.store(true,std::memory_order_release);return true;
 }
 void AudioEngine::stop(){
- sampleRate_.store(0,std::memory_order_release);
+ paused_.store(true,std::memory_order_release);sampleRate_.store(0,std::memory_order_release);
  if(output_){output_->stop();output_->close();output_.reset();}
 }
 bool AudioEngine::push(int deck,const float* pcm,uint32_t frames) noexcept{return deck>=0&&deck<2&&decks_[deck].write(pcm,frames);}
 void AudioEngine::clearDeck(int deck) noexcept{if(deck>=0&&deck<2)decks_[deck].clear();}
 int32_t AudioEngine::sampleRate() const noexcept{return sampleRate_.load(std::memory_order_acquire);}
+int32_t AudioEngine::latencyFrames() const noexcept{return output_?output_->latencyFrames():0;}
 void AudioEngine::render(float* output,int32_t frames) noexcept {
  if(!output||frames<=0)return;
  const uint32_t count=std::min<uint32_t>(static_cast<uint32_t>(frames),MAX_CB);
+ if(paused_.load(std::memory_order_acquire)){
+  decks_[0].serviceClear();decks_[1].serviceClear();
+  std::fill_n(output,static_cast<size_t>(frames)*2,0.0f);
+  outputFrames_.fetch_add(static_cast<uint64_t>(frames),std::memory_order_relaxed);return;
+ }
  if(mixer_.isCrossfading()){decks_[0].read(a_.data(),count);decks_[1].read(b_.data(),count);}
  else if(mixer_.activeDeck()==0){decks_[0].read(a_.data(),count);decks_[1].serviceClear();std::fill_n(b_.data(),count*2,0.0f);}
  else{decks_[1].read(b_.data(),count);decks_[0].serviceClear();std::fill_n(a_.data(),count*2,0.0f);}
- mixer_.process(a_.data(),b_.data(),mix_.data(),count);limiter_.process(mix_.data(),count*2);std::copy_n(mix_.data(),count*2,output);
+ mixer_.process(a_.data(),b_.data(),mix_.data(),count);limiter_.process(mix_.data(),count*2);
+ std::copy_n(mix_.data(),count*2,output);
  if(frames>static_cast<int32_t>(count))std::fill(output+count*2,output+frames*2,0.0f);
  double sumSquares=0.0;float peak=0.0f;
  for(uint32_t i=0;i<count*2;i++){const float v=output[i];sumSquares+=static_cast<double>(v)*v;peak=std::max(peak,std::fabs(v));}
@@ -76,6 +86,7 @@ void AudioEngine::render(float* output,int32_t frames) noexcept {
  samples_.fetch_add(count*2,std::memory_order_relaxed);
  float previous=peak_.load(std::memory_order_relaxed);
  while(peak>previous&&!peak_.compare_exchange_weak(previous,peak,std::memory_order_relaxed)){}
+ outputFrames_.fetch_add(static_cast<uint64_t>(frames),std::memory_order_relaxed);
 }
 uint32_t AudioEngine::bufferedFrames(int deck) const noexcept{return deck>=0&&deck<2?decks_[deck].available():0;}
 void AudioEngine::metrics(float* out) noexcept{
@@ -83,11 +94,13 @@ void AudioEngine::metrics(float* out) noexcept{
  out[0]=n?static_cast<float>(std::sqrt((static_cast<double>(sumSqMicro_.load(std::memory_order_relaxed))/1000000.0)/n)):0.0f;
  out[1]=peak_.load(std::memory_order_relaxed);
  const auto f=output_?output_->actualFormat():sonicmix::audio::AudioOutputFormat{};
- out[2]=static_cast<float>(f.sampleRate>0?f.sampleRate:sampleRate());out[3]=static_cast<float>(f.framesPerBurst);out[4]=static_cast<float>(f.bufferSizeFrames);out[5]=limiter_.maxAttenuationDb();
+ out[2]=static_cast<float>(f.sampleRate>0?f.sampleRate:sampleRate());
+ out[3]=static_cast<float>(f.framesPerBurst);out[4]=static_cast<float>(f.bufferSizeFrames);
+ out[5]=limiter_.maxAttenuationDb();
 }
 void AudioEngine::counters(int64_t* out) noexcept{
  if(!out)return;out[0]=static_cast<int64_t>(decks_[0].under.load(std::memory_order_relaxed));
- out[1]=static_cast<int64_t>(decks_[1].under.load(std::memory_order_relaxed));out[2]=static_cast<int64_t>(limiter_.triggers());
- out[3]=output_?output_->underrunCount():-1;
+ out[1]=static_cast<int64_t>(decks_[1].under.load(std::memory_order_relaxed));
+ out[2]=static_cast<int64_t>(limiter_.triggers());out[3]=output_?output_->underrunCount():-1;
 }
 }

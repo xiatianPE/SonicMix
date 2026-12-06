@@ -7,7 +7,7 @@ import kotlin.math.ln
 
 object NewAudioEngineNative {
     init { System.loadLibrary("sonicmix") }
-    external fun start(): Boolean
+    external fun start(sampleRate: Int): Boolean
     external fun startAudioTrack(sampleRate: Int): Boolean
     external fun stop()
     external fun pull(pcm: ByteBuffer, frames: Int): Boolean
@@ -15,24 +15,42 @@ object NewAudioEngineNative {
     external fun clearDeck(deck: Int)
     external fun setCrossfade(progress: Float, active: Boolean)
     external fun setActiveDeck(deck: Int)
+    external fun setDeckGain(deck: Int, gain: Float)
+    external fun setNormalizationGain(deck: Int, gain: Float)
+    external fun setMasterGain(gain: Float)
+    external fun setRouteGain(gain: Float)
+    external fun setGlobalGain(gain: Float)
+    external fun setLimiterParams(ceilingDb: Float, kneeDb: Float, attackMs: Float, releaseMs: Float)
+    external fun setLimiterEnabled(enabled: Boolean)
+    external fun setPaused(paused: Boolean)
     external fun sampleRate(): Int
+    external fun outputFrames(): Long
+    external fun latencyFrames(): Int
+    external fun isStarted(): Boolean
     external fun metrics(): FloatArray
     external fun counters(): LongArray
     external fun bufferedFrames(deck: Int): Int
 }
 
 class NewAudioEngine : PcmDeckOutput {
+    override val isPrototypeOutput: Boolean get() = true
     override val sampleRate: Int get() = NewAudioEngineNative.sampleRate()
 
-    fun start(): Boolean {
-        val ok = NewAudioEngineNative.start()
-        AppLog.i("NewAudioEngine", "start=$ok backend=Oboe rate=${sampleRate}Hz PCM_FLOAT gainChain=0dB-direct normalization=off")
+    fun start(sampleRate: Int = 48_000): Boolean {
+        val ok = NewAudioEngineNative.start(sampleRate)
+        AppLog.i("NewAudioEngine", "start=$ok backend=Oboe rate=${this.sampleRate}Hz PCM_FLOAT")
         return ok
     }
 
-    fun startAudioTrack(sampleRate: Int = 48000): AudioTrackOutput? {
+    fun startAudioTrack(sampleRate: Int = 48_000): AudioTrackOutput? {
         if (!NewAudioEngineNative.startAudioTrack(sampleRate)) return null
-        val output = AudioTrackOutput(sampleRate)
+        val output = try {
+            AudioTrackOutput(sampleRate)
+        } catch (error: Exception) {
+            AppLog.w("NewAudioEngine", "AudioTrack initialization failed: ${error.message}")
+            NewAudioEngineNative.stop()
+            return null
+        }
         if (!output.start()) {
             output.close()
             NewAudioEngineNative.stop()
@@ -43,11 +61,27 @@ class NewAudioEngine : PcmDeckOutput {
     }
 
     fun stop() = NewAudioEngineNative.stop()
-    override fun push(deck: Int, pcm: ByteBuffer, frames: Int) = NewAudioEngineNative.push(deck, pcm, frames)
+    override fun push(deck: Int, pcm: ByteBuffer, frames: Int) =
+        NewAudioEngineNative.push(deck, pcm, frames)
     override fun clearDeck(deck: Int) = NewAudioEngineNative.clearDeck(deck)
-    fun setCrossfade(progress: Float, active: Boolean) = NewAudioEngineNative.setCrossfade(progress.coerceIn(0f, 1f), active)
+    fun setCrossfade(progress: Float, active: Boolean) =
+        NewAudioEngineNative.setCrossfade(progress.coerceIn(0f, 1f), active)
     fun setActiveDeck(deck: Int) = NewAudioEngineNative.setActiveDeck(deck)
+    fun setDeckGain(deck: Int, gain: Float) = NewAudioEngineNative.setDeckGain(deck, gain)
+    fun setNormalizationGain(deck: Int, gain: Float) =
+        NewAudioEngineNative.setNormalizationGain(deck, gain)
+    fun setMasterGain(gain: Float) = NewAudioEngineNative.setMasterGain(gain)
+    fun setRouteGain(gain: Float) = NewAudioEngineNative.setRouteGain(gain)
+    fun setGlobalGain(gain: Float) = NewAudioEngineNative.setGlobalGain(gain)
+    fun setLimiterParams(ceilingDb: Float, kneeDb: Float, attackMs: Float, releaseMs: Float) =
+        NewAudioEngineNative.setLimiterParams(ceilingDb, kneeDb, attackMs, releaseMs)
+    fun setLimiterEnabled(enabled: Boolean) = NewAudioEngineNative.setLimiterEnabled(enabled)
+    fun setPaused(paused: Boolean) = NewAudioEngineNative.setPaused(paused)
+    fun outputFrames() = NewAudioEngineNative.outputFrames()
+    fun latencyFrames() = NewAudioEngineNative.latencyFrames()
+    fun isStarted() = NewAudioEngineNative.isStarted()
     fun bufferedFrames(deck: Int) = NewAudioEngineNative.bufferedFrames(deck)
+    fun counters() = NewAudioEngineNative.counters()
 
     fun logDiagnostics() {
         val m = NewAudioEngineNative.metrics()
