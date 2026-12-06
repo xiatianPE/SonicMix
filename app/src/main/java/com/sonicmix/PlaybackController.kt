@@ -495,7 +495,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      * Quiet tracks are boosted (up to the configured max boost) only while the peak stays under the
      * limiter ceiling plus the configured allowance, so the limiter never shaves more than that.
      */
-    private class Normalization(val gain: Float, val wantedGain: Float, val capped: Boolean)
+    private class Normalization(val gain: Float, val wantedGain: Float, val capped: Boolean, val peakOverDb: Float?)
 
     /** Route gain in dB currently applied after normalization (global gain is added separately). */
     @Volatile private var downstreamGainDb = 0f
@@ -521,18 +521,28 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         val wanted = Math.pow(10.0, gainDb.coerceIn(MIN_GAIN_DB, tuning.maxBoostDb).toDouble() / 20.0).toFloat()
         var gain = wanted
-        // Peak budget for the normalization stage only. Route/global gain are applied on top of it
-        // (and caught by the limiter), so those sliders really change the loudness.
-        if (tuning.limiterEnabled && tuning.peakAwareBoost && peak != null && peak.isFinite() && peak > 0f) {
-            // Total chain = normalization * route gain * global gain. Budget the peak at the end of
-            // the chain so the limiter shaves at most `limiterAllowanceDb`, however much route gain is set.
+        // Peak budget over the whole chain (normalization * route gain * global gain).
+        //  - Limiter ON  : the limiter may shave up to `limiterAllowanceDb` off a track's peaks
+        //                  (only when "peak aware boost" is enabled).
+        //  - Limiter OFF : nothing is allowed above the ceiling (allowance 0), always. Pure gain must
+        //                  never hard-clip; a loud/dynamic track simply gets less boost instead of distorting.
+        val budgetActive = !tuning.limiterEnabled || tuning.peakAwareBoost
+        if (budgetActive && peak != null && peak.isFinite() && peak > 0f) {
+            val allowanceDb = if (tuning.limiterEnabled) tuning.limiterAllowanceDb else 0f
             val chainDb = (downstreamGainDb + tuning.globalGainDb).coerceAtLeast(0f)
-            val budget = AudioTuning.dbToLinear(tuning.ceilingDb + tuning.limiterAllowanceDb - chainDb)
+            val budget = AudioTuning.dbToLinear(tuning.ceilingDb + allowanceDb - chainDb)
             gain = minOf(gain, budget / peak)
         }
         val wantedClamped = wanted.coerceIn(0.000001f, 64f)
         val finalGain = gain.coerceIn(0.000001f, 64f)
-        return Normalization(finalGain, wantedClamped, finalGain < wantedClamped * 0.999f)
+        // How far the chain's output peak ends up above the ceiling (= how hard the limiter must work).
+        val peakOverDb: Float? = if (peak != null && peak.isFinite() && peak > 0f) {
+            val chainLinear = AudioTuning.dbToLinear(downstreamGainDb + tuning.globalGainDb)
+            val outPeak = peak * finalGain * chainLinear
+            val ceilingLinear = AudioTuning.dbToLinear(tuning.ceilingDb)
+            if (outPeak > ceilingLinear) (20.0 * Math.log10((outPeak / ceilingLinear).toDouble())).toFloat() else 0f
+        } else null
+        return Normalization(finalGain, wantedClamped, finalGain < wantedClamped * 0.999f, peakOverDb)
     }
 
     private fun normalizationGain(track: Track): Float = normalization(track)?.gain ?: 1f
@@ -544,11 +554,21 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val n = normalization(track) ?: return "这首歌还没测完响度"
         fun db(x: Float) = 20.0 * Math.log10(x.toDouble())
         val applied = String.format(java.util.Locale.US, "%+.1f", db(n.gain))
+        val limiterNote = when {
+            !AudioTuning.values.limiterEnabled -> "；限幅器关闭：按峰值严格封顶，不会削波"
+            n.peakOverDb == null -> "；这首歌没有峰值信息"
+            n.peakOverDb < 0.1f -> "；限幅器基本不用压"
+            else -> String.format(java.util.Locale.US, "；限幅器峰值最多压约 %.1f dB", n.peakOverDb)
+        }
         return if (n.capped) {
+            val hint = if (AudioTuning.values.limiterEnabled)
+                "被峰值预算卡住了，调目标响度没用；要更响就加大“限幅余量”（压缩会更明显）"
+            else
+                "被峰值预算卡住了；限幅器关闭时峰值不能超过天花板，要更响请打开限幅器并加大“限幅余量”"
             "归一化 $applied dB（目标需要 " + String.format(java.util.Locale.US, "%+.1f", db(n.wantedGain)) +
-                " dB，被峰值预算卡住了，调目标响度没用；关掉“按峰值限制提升”或加大限幅余量）"
+                " dB，" + hint + "）" + limiterNote
         } else {
-            "归一化 $applied dB（按目标响度，没被卡住）"
+            "归一化 $applied dB（按目标响度，没被卡住）" + limiterNote
         }
     }
 
