@@ -29,6 +29,7 @@ class PlaybackAudioRouter(
         private set
 
     val isLegacyOutput: Boolean get() = !usingNewEngine
+    val isNewEngineActive: Boolean get() = usingNewEngine
     override val isPrototypeOutput: Boolean get() = usingNewEngine
     val actualEngine: String
         get() = if (usingNewEngine) ENGINE_NEW

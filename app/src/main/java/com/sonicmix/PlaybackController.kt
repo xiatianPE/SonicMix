@@ -419,6 +419,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      */
     fun outputEngineStatus(): String = audioEngine.outputStatusDescription()
 
+    fun isNewEngineActive(): Boolean = audioEngine.isNewEngineActive
+
     fun setOutputConfig(rate: Int, format: Int, exclusive: Boolean) {
         audioPrefs.edit().putInt("out_rate", rate).putInt("out_format", format)
             .putBoolean("out_exclusive", exclusive).apply()

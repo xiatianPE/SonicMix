@@ -190,6 +190,13 @@ fun SonicMixPlayerUi(
     val audioPreferences = remember(context) {
         context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
     }
+    val newEngineRouteMode by produceState(false) {
+        while (true) {
+            value = com.sonicmix.PlaybackController.peek()?.isNewEngineActive() == true ||
+                audioPreferences.getString("playback_engine", "legacy") == "new"
+            kotlinx.coroutines.delay(1000)
+        }
+    }
     var decoderMode by remember(context) { mutableStateOf(DecoderCatalog.readMode(context)) }
     val availableAudioDecoders = remember { DecoderCatalog.listAudioDecoders() }
     var showDecoderList by rememberSaveable { mutableStateOf(false) }
@@ -701,9 +708,9 @@ LiquidGlassIconButton(
                                             }
                                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                                 Text("播放输出", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                                Text(if (switchingOutputDevice) "正在切换输出设备…" else "选择声音播放到的设备", color = Muted, fontSize = 10.sp)
+                                                Text(if (switchingOutputDevice) "正在切换输出设备…" else if (newEngineRouteMode) "新引擎跟随系统默认输出" else "选择声音播放到的设备", color = Muted, fontSize = 10.sp)
                                             }
-                                            Text(if (switchingOutputDevice) "…" else "${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
+                                            Text(if (switchingOutputDevice) "…" else if (newEngineRouteMode) "默认" else "${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
                                         }
                                         Spacer(Modifier.height(10.dp))
                                         HorizontalDivider(color = Hairline)
@@ -713,10 +720,10 @@ LiquidGlassIconButton(
                                             icon = Icons.Rounded.VolumeUp,
                                             title = "系统默认",
                                             subtitle = "由 Android 自动选择当前输出",
-                                            selected = selectedOutputDeviceId == -1,
-                                            enabled = !switchingOutputDevice,
+                                            selected = newEngineRouteMode || selectedOutputDeviceId == -1,
+                                            enabled = !switchingOutputDevice && !newEngineRouteMode,
                                             onClick = {
-                                                if (!switchingOutputDevice) {
+                                                if (!switchingOutputDevice && !newEngineRouteMode) {
                                                     switchingOutputDevice = true
                                                     uiScope.launch {
                                                         val changed = try {
@@ -738,7 +745,13 @@ LiquidGlassIconButton(
                                         HorizontalDivider(color = Hairline)
                                         Spacer(Modifier.height(7.dp))
                                         Text("可用设备", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 5.dp, bottom = 4.dp))
-                                        if (outputDevices.isEmpty()) {
+                                        if (newEngineRouteMode) {
+                                            Text(
+                                                "新引擎将使用 Android 系统默认输出设备；手动指定设备仅在旧引擎下可用。",
+                                                color = Muted, fontSize = 11.sp, lineHeight = 16.sp,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                                            )
+                                        } else if (outputDevices.isEmpty()) {
                                             Row(
                                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
