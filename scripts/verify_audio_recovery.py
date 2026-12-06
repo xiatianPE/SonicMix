@@ -28,7 +28,11 @@ engine = read("app/src/main/cpp/AudioEngine.cpp")
 bridge = read("app/src/main/cpp/AudioBridge.cpp")
 native_audio = read("app/src/main/java/com/sonicmix/audio/NativeAudio.kt")
 controller = read("app/src/main/java/com/sonicmix/PlaybackController.kt")
-ui = read("app/src/main/java/com/sonicmix/ui/SonicMixPlayerUi.kt")
+# UI is split across several files in the ui/ package; check them as one source.
+ui = "\n".join(
+    path.read_text(encoding="utf-8")
+    for path in sorted((ROOT / "app/src/main/java/com/sonicmix/ui").glob("*.kt"))
+)
 main_activity = read("app/src/main/java/com/sonicmix/MainActivity.kt")
 readme = read("README.md")
 view_model = read("app/src/main/java/com/sonicmix/PlaybackViewModel.kt")
