@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include "AudioOutput.h"
 #include "PrototypeMixer.h"
 #include "PrototypeGainLimiter.h"
@@ -36,6 +37,7 @@ private:
   uint32_t available() const noexcept{return w.load(std::memory_order_acquire)-r.load(std::memory_order_acquire);}
  };
  static void pullThunk(void*,float*,int32_t) noexcept;
+ mutable std::mutex outputMutex_;
  std::unique_ptr<sonicmix::audio::AudioOutput> output_;
  std::atomic<int32_t>sampleRate_{0};std::atomic<bool>paused_{true};
  std::atomic<uint64_t>outputFrames_{0},sumSqMicro_{0},samples_{0};std::atomic<float>peak_{0};

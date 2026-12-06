@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <new>
+#include <mutex>
 namespace sonicmix::prototype {
 bool AudioEngine::Ring::write(const float* source,uint32_t frames) noexcept {
  if(!source||!frames||frames>CAP)return false;
@@ -40,6 +41,7 @@ void AudioEngine::pullThunk(void* context,float* output,int32_t frames) noexcept
  if(context)static_cast<AudioEngine*>(context)->render(output,frames);
 }
 bool AudioEngine::start(int32_t requestedRate){
+ std::lock_guard<std::mutex> lock(outputMutex_);
  if(output_)return sampleRate()>0;
  sumSqMicro_.store(0,std::memory_order_relaxed);samples_.store(0,std::memory_order_relaxed);
  peak_.store(0,std::memory_order_relaxed);outputFrames_.store(0,std::memory_order_relaxed);limiter_.reset();
@@ -59,13 +61,17 @@ bool AudioEngine::startAudioTrack(int32_t rate){
  sampleRate_.store(rate,std::memory_order_release);paused_.store(true,std::memory_order_release);return true;
 }
 void AudioEngine::stop(){
+ std::lock_guard<std::mutex> lock(outputMutex_);
  paused_.store(true,std::memory_order_release);sampleRate_.store(0,std::memory_order_release);
  if(output_){output_->stop();output_->close();output_.reset();}
 }
 bool AudioEngine::push(int deck,const float* pcm,uint32_t frames) noexcept{return deck>=0&&deck<2&&decks_[deck].write(pcm,frames);}
 void AudioEngine::clearDeck(int deck) noexcept{if(deck>=0&&deck<2)decks_[deck].clear();}
 int32_t AudioEngine::sampleRate() const noexcept{return sampleRate_.load(std::memory_order_acquire);}
-int32_t AudioEngine::latencyFrames() const noexcept{return output_?output_->latencyFrames():0;}
+int32_t AudioEngine::latencyFrames() const noexcept{
+ std::lock_guard<std::mutex> lock(outputMutex_);
+ return output_?output_->latencyFrames():0;
+}
 void AudioEngine::render(float* output,int32_t frames) noexcept {
  if(!output||frames<=0)return;
  const uint32_t count=std::min<uint32_t>(static_cast<uint32_t>(frames),MAX_CB);
@@ -90,7 +96,8 @@ void AudioEngine::render(float* output,int32_t frames) noexcept {
 }
 uint32_t AudioEngine::bufferedFrames(int deck) const noexcept{return deck>=0&&deck<2?decks_[deck].available():0;}
 void AudioEngine::metrics(float* out) noexcept{
- if(!out)return;const uint64_t n=samples_.load(std::memory_order_relaxed);
+ if(!out)return;
+ std::lock_guard<std::mutex> lock(outputMutex_);const uint64_t n=samples_.load(std::memory_order_relaxed);
  out[0]=n?static_cast<float>(std::sqrt((static_cast<double>(sumSqMicro_.load(std::memory_order_relaxed))/1000000.0)/n)):0.0f;
  out[1]=peak_.load(std::memory_order_relaxed);
  const auto f=output_?output_->actualFormat():sonicmix::audio::AudioOutputFormat{};
@@ -99,7 +106,8 @@ void AudioEngine::metrics(float* out) noexcept{
  out[5]=limiter_.maxAttenuationDb();
 }
 void AudioEngine::counters(int64_t* out) noexcept{
- if(!out)return;out[0]=static_cast<int64_t>(decks_[0].under.load(std::memory_order_relaxed));
+ if(!out)return;
+ std::lock_guard<std::mutex> lock(outputMutex_);out[0]=static_cast<int64_t>(decks_[0].under.load(std::memory_order_relaxed));
  out[1]=static_cast<int64_t>(decks_[1].under.load(std::memory_order_relaxed));
  out[2]=static_cast<int64_t>(limiter_.triggers());out[3]=output_?output_->underrunCount():-1;
 }
