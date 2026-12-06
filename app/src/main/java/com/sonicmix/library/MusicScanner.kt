@@ -74,7 +74,9 @@ object MusicScanner {
                     replayGainTrackDb = replayGain.trackGainDb,
                     replayGainAlbumDb = replayGain.albumGainDb,
                     replayGainTrackPeak = replayGain.trackPeak,
-                    replayGainAlbumPeak = replayGain.albumPeak
+                    replayGainAlbumPeak = replayGain.albumPeak,
+                    soundCheckGainDb = replayGain.soundCheckGainDb,
+                    soundCheckPeak = replayGain.soundCheckPeak
                 )
                 val fingerprint = "${title.trim().lowercase(Locale.ROOT)}_${artist.trim().lowercase(Locale.ROOT)}_${duration / 2000L}"
                 val existing = byFingerprint[fingerprint]

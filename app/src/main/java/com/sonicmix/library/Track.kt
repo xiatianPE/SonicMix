@@ -17,7 +17,9 @@ data class Track(
     val replayGainTrackDb: Float? = null,
     val replayGainAlbumDb: Float? = null,
     val replayGainTrackPeak: Float? = null,
-    val replayGainAlbumPeak: Float? = null
+    val replayGainAlbumPeak: Float? = null,
+    val soundCheckGainDb: Float? = null,
+    val soundCheckPeak: Float? = null
 ) {
     fun bpmCacheKey(): String = "$filePath|$modifiedTimeSec"
 

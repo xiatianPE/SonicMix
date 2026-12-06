@@ -20,7 +20,7 @@ constexpr int32_t kRecoveryStateUnavailable = 2;
 constexpr uint32_t kCapacityFrames = 131072; // ~0.68 s at 192 kHz, ~2.7 s at 48 kHz
 constexpr uint32_t kRingMask = kCapacityFrames - 1;
 constexpr int kChannels = 2;
-constexpr int kMaxLookaheadFrames = 1920; // storage for 10 ms at up to 192 kHz; actual look-ahead scales with the output rate
+constexpr int kMaxLookaheadFrames = 512; // fixed RT-safe storage; 1.5 ms at 192 kHz is 288 frames
 
 // One decoder coroutine is the sole producer; Oboe's callback is the sole
 // consumer. The callback owns readPos; the decoder owns writePos.
@@ -102,10 +102,11 @@ public:
     void setBluetoothOutput(bool enabled) noexcept;
     // Developer tuning (all lock-free; safe to call from any thread while playing).
     void setLimiterParams(float ceilingDb, float kneeDb, float attackMs, float releaseMs) noexcept {
-        limiterCeiling_.store(std::pow(10.0f, std::clamp(ceilingDb, -6.0f, 0.0f) / 20.0f), std::memory_order_relaxed);
+        const float safeCeilingDb = std::isfinite(ceilingDb) ? std::clamp(ceilingDb, -6.0f, 0.0f) : -1.0f;
+        limiterCeiling_.store(std::pow(10.0f, safeCeilingDb / 20.0f), std::memory_order_relaxed);
         limiterKneeDb_.store(std::clamp(kneeDb, 0.0f, 6.0f), std::memory_order_relaxed);
-        limiterAttackMs_.store(std::clamp(attackMs, 0.2f, 2.5f), std::memory_order_relaxed);
-        limiterReleaseMs_.store(std::clamp(releaseMs, 5.0f, 1000.0f), std::memory_order_relaxed);
+        (void) attackMs; // look-ahead peak prediction provides immediate attack; no attack slew.
+        limiterReleaseMs_.store(std::isfinite(releaseMs) ? std::clamp(releaseMs, 50.0f, 120.0f) : 100.0f, std::memory_order_relaxed);
     }
     void setLimiterEnabled(bool enabled) noexcept { limiterEnabled_.store(enabled, std::memory_order_relaxed); }
     void setGlobalGainDb(float db) noexcept {
@@ -170,8 +171,7 @@ private:
     std::atomic<float> limiterMinGainUi_{1.0f};
     std::atomic<float> limiterCeiling_{0.89125094f}; // -1 dBFS
     std::atomic<float> limiterKneeDb_{0.4f};
-    std::atomic<float> limiterAttackMs_{1.2f};
-    std::atomic<float> limiterReleaseMs_{70.0f};
+    std::atomic<float> limiterReleaseMs_{100.0f};
     std::atomic<bool> limiterEnabled_{true};
     std::atomic<float> globalGain_{1.0f};
     std::atomic<float> primeMs_{150.0f};
@@ -186,7 +186,10 @@ private:
     // the real-time callback allocation-free.
     std::array<float, kMaxLookaheadFrames + 1> limiterPeakValues_{};
     std::array<uint64_t, kMaxLookaheadFrames + 1> limiterPeakSequence_{};
-    uint32_t lookahead_{480};
+    uint32_t lookahead_{72};
+    oboe::AudioStream* limiterStream_{nullptr};
+    int32_t limiterSampleRate_{0};
+    int32_t limiterFormat_{-1};
     // Scratch + dither state for converting the float mix to an integer output format.
     std::array<float, 2048 * 2> floatScratch_{};
     uint32_t ditherState_{0x1234abcdu};

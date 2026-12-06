@@ -132,8 +132,8 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
             DevSlider("最大提升", "安静的歌最多被抬高多少 dB。",
                 v.maxBoostDb, 0f..18f, 1f, "%.0f dB") { set(v.copy(maxBoostDb = it)) }
             DevDivider()
-            DevSlider("限幅余量", "“按峰值限制提升”开启时生效：峰值高的歌最多让限幅器削掉多少 dB。越大越响，压缩越明显；限幅器关闭时按 0 处理。",
-                v.limiterAllowanceDb, 0f..6f, 0.5f, "%.1f dB") { set(v.copy(limiterAllowanceDb = it)) }
+            DevSlider("限幅余量", "“按峰值限制提升”开启时生效，自动限制在 0–3 dB，避免常规歌曲压缩过深；限幅器关闭时按 0 处理。",
+                v.limiterAllowanceDb, 0f..3f, 0.5f, "%.1f dB") { set(v.copy(limiterAllowanceDb = it)) }
         }
 
         Spacer(Modifier.height(18.dp))
@@ -161,7 +161,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("启用限幅器", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
                     Text(
-                        "关闭后不做限幅处理，但每首歌的提升会被严格封顶在天花板以内，所以不会削波失真；代价是动态大的歌无法再被抬高，会偏小声。想要又响又不炸，请打开并适当加大“限幅余量”。",
+                        "关闭后不做动态压缩，但仍会按混合后的峰值做即时静态衰减；每首歌也会按采样峰值限制增益，因此不会裸奔削波。动态大的歌曲可能会偏小声。",
                         color = Muted, fontSize = 10.sp, lineHeight = 14.sp
                     )
                 }
@@ -174,11 +174,13 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
             DevSlider("软膝宽度", "天花板之前开始平滑压缩的范围。0 为硬限幅，越大越柔和但更早开始压。",
                 v.kneeDb, 0f..3f, 0.1f, "%.1f dB") { set(v.copy(kneeDb = it)) }
             DevDivider()
-            DevSlider("启动时间", "峰值出现后限幅器压下去的速度。越短越保险，越长越柔和（上限 2.5 ms，须小于前瞻 10 ms）。",
-                v.attackMs, 0.2f..2.5f, 0.1f, "%.1f ms") { set(v.copy(attackMs = it)) }
+            Text(
+                "攻击由 1.5 ms 前瞻窗口内的峰值自动决定，不再使用独立攻击时间；深度压缩时释放会自适应延长至 200–300 ms。",
+                color = Muted, fontSize = 10.sp, lineHeight = 14.sp
+            )
             DevDivider()
-            DevSlider("释放时间", "压下去之后恢复的速度。太长会像整体被压住，太短低频可能有失真感。",
-                v.releaseMs, 10f..500f, 5f, "%.0f ms") { set(v.copy(releaseMs = it)) }
+            DevSlider("基础释放时间", "默认 100 ms；持续压缩较深时自动延长至 200–300 ms，降低泵感。",
+                v.releaseMs, 50f..120f, 5f, "%.0f ms") { set(v.copy(releaseMs = it)) }
         }
 
         Spacer(Modifier.height(18.dp))

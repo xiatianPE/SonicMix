@@ -135,6 +135,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val pendingLoudnessTracks = ArrayDeque<Track>()
     private val loudnessInFlight = HashSet<Long>()
     private val loudnessJobs = mutableSetOf<Job>()
+    private val quickLoudnessJobs = HashMap<Long, Job>()
     private var loudnessWorkers = 0
     private var loudnessGeneration = 0
     // Progress of the current scan's analysis batch (only tracks that actually need measuring).
@@ -502,7 +503,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun normalization(track: Track): Normalization? {
         val useAlbumTag = track.replayGainTrackDb?.isFinite() != true && track.replayGainAlbumDb?.isFinite() == true
-        val tagGainDb = (if (useAlbumTag) track.replayGainAlbumDb else track.replayGainTrackDb)?.takeIf { it.isFinite() }
+        val replayGainDb = (if (useAlbumTag) track.replayGainAlbumDb else track.replayGainTrackDb)?.takeIf { it.isFinite() }
+        val tagGainDb = replayGainDb ?: track.soundCheckGainDb?.takeIf { it.isFinite() }
+        val soundCheckTag = replayGainDb == null && track.soundCheckGainDb?.isFinite() == true
         val measured = loudnessById[track.id]
         val tuning = AudioTuning.values
         val gainDb: Float
@@ -510,8 +513,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         when {
             // ReplayGain tags bring a track to -18 LUFS; shift to our target.
             tagGainDb != null -> {
-                gainDb = tagGainDb + (tuning.targetLufs - REPLAY_GAIN_REFERENCE_LUFS)
-                peak = (if (useAlbumTag) track.replayGainAlbumPeak else track.replayGainTrackPeak) ?: measured?.samplePeak
+                gainDb = if (soundCheckTag) tagGainDb else tagGainDb + (tuning.targetLufs - REPLAY_GAIN_REFERENCE_LUFS)
+                peak = (if (useAlbumTag) track.replayGainAlbumPeak else track.replayGainTrackPeak)
+                    ?: track.soundCheckPeak
+                    ?: measured?.samplePeak
             }
             measured != null -> {
                 gainDb = tuning.targetLufs - measured.integratedLufs
@@ -528,7 +533,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         //                  never hard-clip; a loud/dynamic track simply gets less boost instead of distorting.
         val budgetActive = !tuning.limiterEnabled || tuning.peakAwareBoost
         if (budgetActive && peak != null && peak.isFinite() && peak > 0f) {
-            val allowanceDb = if (tuning.limiterEnabled) tuning.limiterAllowanceDb else 0f
+            val allowanceDb = if (tuning.limiterEnabled) tuning.limiterAllowanceDb.coerceIn(0f, 3f) else 0f
             val chainDb = (downstreamGainDb + tuning.globalGainDb).coerceAtLeast(0f)
             val budget = AudioTuning.dbToLinear(tuning.ceilingDb + allowanceDb - chainDb)
             gain = minOf(gain, budget / peak)
@@ -573,7 +578,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     private fun hasReplayGainTag(track: Track): Boolean =
-        track.replayGainTrackDb?.isFinite() == true || track.replayGainAlbumDb?.isFinite() == true
+        track.replayGainTrackDb?.isFinite() == true ||
+            track.replayGainAlbumDb?.isFinite() == true ||
+            track.soundCheckGainDb?.isFinite() == true
 
     private fun applyDeckNormalization(deckIndex: Int, track: Track) {
         NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
@@ -588,6 +595,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         loudnessGeneration++
         loudnessJobs.toList().forEach { it.cancel() }
         loudnessJobs.clear()
+        quickLoudnessJobs.values.toList().forEach { it.cancel() }
+        quickLoudnessJobs.clear()
         pendingLoudnessTracks.clear()
         loudnessInFlight.clear()
         loudnessById.clear()
@@ -605,10 +614,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     loudnessById[track.id] = cached
                     loudnessCacheHits++
                     loudnessSuccesses++
-                    Log.i("LoudnessPerf", "path=" + track.filePath + " sampleRate=0 channels=0 bitDepth=0 pcmEncoding=0 decodeMs=0 computeMs=0 totalMs=0 lufs=" + cached.integratedLufs + " gain=" + normalizationGain(track) + " cacheHit=true status=ok")
+                    val cachedNorm = normalization(track)
+                    val cacheLine = "path=${track.filePath} sampleRate=0 channels=0 pcmEncoding=0 lufs=${cached.integratedLufs} peak=${cached.samplePeak} appliedGain=${cachedNorm?.gain ?: 1f} limiterMaxCompressionDb=${cachedNorm?.peakOverDb ?: 0f} decodeMs=0 computeMs=0 totalMs=0 cacheHit=true status=ok"
+                    Log.i("LoudnessPerf", cacheLine)
+                    AppLog.i("LoudnessPerf", cacheLine)
                 }
-                hasReplayGainTag(track) -> loudnessSuccesses++ // embedded gain is already usable
-                loudnessStore.isFailed(track) -> loudnessFailures++
+                hasReplayGainTag(track) -> {
+                    loudnessSuccesses++
+                    val n = normalization(track)
+                    val line = "path=${track.filePath} sampleRate=0 channels=0 pcmEncoding=tag lufs=null peak=${track.replayGainTrackPeak ?: track.replayGainAlbumPeak ?: track.soundCheckPeak ?: "null"} appliedGain=${n?.gain ?: 1f} limiterMaxCompressionDb=${n?.peakOverDb ?: 0f} decodeMs=0 totalMs=0 source=tag status=ok"
+                    Log.i("LoudnessPerf", line)
+                    AppLog.i("LoudnessPerf", line)
+                }
                 else -> { pendingLoudnessTracks.addLast(track); loudnessBatch.add(track.id) }
             }
         }
@@ -623,19 +640,57 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         Log.i("LoudnessPerf", "scanSummary total=" + total + " success=" + loudnessSuccesses + " fail=" + loudnessFailures + " cacheHits=" + loudnessCacheHits + " cacheHitRate=" + String.format(java.util.Locale.US, "%.1f", hitRate) + "% averageDecodeMs=" + String.format(java.util.Locale.US, "%.1f", averageDecodeMs))
     }
 
-    /** Make sure a track gets measured. Urgent = a deck is about to play it, so skip the queue. */
-    private fun ensureLoudness(track: Track, urgent: Boolean) {
-        if (loudnessById.containsKey(track.id)) return
-        if (hasReplayGainTag(track)) return
-        if (loudnessStore.isFailed(track)) return
-        if (loudnessInFlight.contains(track.id)) return
-        pendingLoudnessTracks.remove(track)
-        if (urgent) {
-            loudnessInFlight.add(track.id)
-            launchLoudnessWorker(track, counted = false)
-        } else {
-            pendingLoudnessTracks.addFirst(track)
+    /**
+     * Fast prefix estimate for the active/upcoming deck. Full scan measurement and
+     * successful cache entries always win; this estimate is only a temporary fallback.
+     */
+    private fun ensureQuickLoudness(track: Track) {
+        if (hasReplayGainTag(track) || loudnessById.containsKey(track.id) ||
+            quickLoudnessJobs.containsKey(track.id)) return
+        val cached = loudnessStore.get(track)
+        if (cached != null) {
+            loudnessById[track.id] = cached
+            return
         }
+        val generation = loudnessGeneration
+        val job = activityScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    withTimeoutOrNull(2_500L) {
+                        com.sonicmix.library.LoudnessAnalyzer.analyze(
+                            ctx, track.uri, track.filePath, track.durationMs,
+                            prefixDurationMs = 12_000L,
+                            minimumActiveSeconds = 2.0
+                        )
+                    }
+                }
+                if (generation == loudnessGeneration && result != null &&
+                    result.integratedLufs in -65f..6f &&
+                    result.samplePeak.isFinite() && result.samplePeak > 0f &&
+                    !loudnessById.containsKey(track.id)) {
+                    // Keep the quick estimate in memory only; persistent cache is reserved for full scans.
+                    loudnessById[track.id] = result
+                    deckTrackIds.forEachIndexed { deckIndex, id ->
+                        if (id == track.id) applyDeckNormalization(deckIndex, track)
+                    }
+                    AppLog.i(
+                        "LoudnessPerf",
+                        "path=${track.filePath} source=quick-prefix prefixMs=12000 lufs=${result.integratedLufs} peak=${result.samplePeak} status=accepted"
+                    )
+                } else if (result == null) {
+                    AppLog.i("LoudnessPerf", "path=${track.filePath} source=quick-prefix status=insufficient-or-timeout; retryable")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                AppLog.w("LoudnessPerf", "path=${track.filePath} source=quick-prefix status=failed: ${error.message}")
+            } finally {
+                if (quickLoudnessJobs[track.id] === currentCoroutineContext()[Job]) {
+                    quickLoudnessJobs.remove(track.id)
+                }
+            }
+        }
+        quickLoudnessJobs[track.id] = job
     }
 
     private fun pumpLoudnessWorkers() {
@@ -675,7 +730,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                             if (id == track.id) applyDeckNormalization(deckIndex, track)
                         }
                     } else {
-                        loudnessStore.markFailed(track)
+                        // Failures are not persisted; later scans and playback may retry.
                         loudnessFailures++
                     }
                     if (loudnessBatch.remove(track.id)) {
@@ -927,6 +982,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             NativeAudio.nativeSetNormalizationGain(0, 1f)
             NativeAudio.nativeSetNormalizationGain(1, 1f)
             assignDeckTrack(activeDeck, track)
+            ensureQuickLoudness(track)
             positionMs = startPositionMs.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
             positionBaseMs = positionMs
             positionAnchorFrames = NativeAudio.nativeGetOutputFrames()
@@ -1117,6 +1173,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (target.currentUri == nextTrack.uri && target.isWorkerRunning) return
         mixTargetDeck = targetDeck
         NativeAudio.nativeSetGain(mixTargetDeck, 0f)
+        ensureQuickLoudness(nextTrack)
         assignDeckTrack(mixTargetDeck, nextTrack)
         target.start(nextTrack.uri)
     }
@@ -1474,6 +1531,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         bpmWorkerJobs.toList().forEach { it.cancel() }
         bpmWorkerJobs.clear()
         loudnessGeneration++
+        quickLoudnessJobs.values.toList().forEach { it.cancel() }
+        quickLoudnessJobs.clear()
         pendingLoudnessTracks.clear()
         loudnessJobs.toList().forEach { it.cancel() }
         loudnessJobs.clear()

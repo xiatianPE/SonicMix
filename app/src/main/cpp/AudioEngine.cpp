@@ -12,16 +12,22 @@
 
 namespace sonicmix {
 namespace {
+constexpr float kDefaultLimiterCeilingLinear = 0.89125094f; // -1.0 dBFS
+constexpr float kLimiterLookaheadMs = 1.5f;
+} // namespace
+namespace {
 // Last-resort safety stage that replaces the hard clamp. Identity below 0.95; above that a smooth
 // tanh knee (slope 1 at the join) that approaches, and never exceeds, 1.0. It only ever touches rare
 // overshoots (crossfade sums, resampler inter-sample peaks, limiter attack overshoot), so those
 // sound like mild saturation instead of the harsh click of a hard clip.
-inline float softSafetyClip(float x) noexcept {
-    constexpr float kStart = 0.95f;
-    constexpr float kRange = 1.0f - kStart;
+inline float softSafetyClip(float x, float ceiling) noexcept {
+    if (!std::isfinite(x)) return 0.0f;
+    const float safeCeiling = std::isfinite(ceiling) ? std::clamp(ceiling, 0.01f, 1.0f) : kDefaultLimiterCeilingLinear;
+    const float start = safeCeiling * 0.98f;
+    const float range = std::max(safeCeiling - start, 1.0e-5f);
     const float ax = std::fabs(x);
-    if (ax <= kStart) return x;
-    const float y = kStart + kRange * std::tanh((ax - kStart) / kRange);
+    if (ax <= start) return x;
+    const float y = start + range * std::tanh((ax - start) / range);
     return x < 0.0f ? -y : y;
 }
 
@@ -619,9 +625,15 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     outputFrames_.fetch_add(static_cast<int64_t>(numFrames), std::memory_order_relaxed);
     // Seek / track-change clears must be serviced even while paused, otherwise the
     // producer's write() is refused until playback resumes.
+    bool deckWasCleared = false;
     for (int d = 0; d < 2; ++d) {
-        if (decks_[d].serviceClear()) { deckPrimed_[d] = false; deckPrimeWait_[d] = 0; }
+        if (decks_[d].serviceClear()) {
+            deckPrimed_[d] = false;
+            deckPrimeWait_[d] = 0;
+            deckWasCleared = true;
+        }
     }
+    if (deckWasCleared) resetLimiter();
     if (paused_.load(std::memory_order_relaxed)) {
         std::memset(audioData, 0, static_cast<size_t>(numFrames) *
                     static_cast<size_t>(audioStream ? audioStream->getBytesPerFrame() : 8));
@@ -636,6 +648,18 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
 
     const float outputRate = audioStream && audioStream->getSampleRate() > 0
         ? static_cast<float>(audioStream->getSampleRate()) : 48000.0f;
+    const int32_t callbackRate = static_cast<int32_t>(outputRate);
+    const int32_t callbackFormat = audioStream
+        ? static_cast<int32_t>(audioStream->getFormat())
+        : static_cast<int32_t>(oboe::AudioFormat::Float);
+    // Stream reopen, sample-rate or output-format changes invalidate all delayed PCM.
+    if (limiterStream_ != audioStream || limiterSampleRate_ != callbackRate ||
+        limiterFormat_ != callbackFormat) {
+        limiterStream_ = audioStream;
+        limiterSampleRate_ = callbackRate;
+        limiterFormat_ = callbackFormat;
+        resetLimiter();
+    }
     if (numFrames > maxCallbackFrames_.load(std::memory_order_relaxed)) {
         maxCallbackFrames_.store(numFrames, std::memory_order_relaxed);
     }
@@ -667,9 +691,10 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
 
 void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexcept {
     {
-        // Keep the limiter look-ahead at ~10 ms regardless of the output rate.
+        // Fixed 1.5 ms look-ahead, converted from the actual Oboe output rate.
         const uint32_t desired = std::clamp<uint32_t>(
-            static_cast<uint32_t>(outputRate * 0.010f), 64u, static_cast<uint32_t>(kMaxLookaheadFrames));
+            static_cast<uint32_t>(std::lround(outputRate * (kLimiterLookaheadMs / 1000.0f))),
+            1u, static_cast<uint32_t>(kMaxLookaheadFrames));
         if (desired != lookahead_) {
             lookahead_ = desired;
             resetLimiter();
@@ -705,9 +730,15 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
 
     // Always service clear requests, but do not consume a preloaded deck while
     // its gain is zero. Otherwise Deck B would play silently before crossfade.
+    bool deckWasCleared = false;
     for (int d = 0; d < 2; ++d) {
-        if (decks_[d].serviceClear()) { deckPrimed_[d] = false; deckPrimeWait_[d] = 0; }
+        if (decks_[d].serviceClear()) {
+            deckPrimed_[d] = false;
+            deckPrimeWait_[d] = 0;
+            deckWasCleared = true;
+        }
     }
+    if (deckWasCleared) resetLimiter();
     // Pre-buffer ~150 ms before a freshly started/sought deck is consumed (give up after
     // 1.5 s so very short tracks or a slow decoder still start). A preloaded deck that is
     // already full primes instantly.
@@ -729,36 +760,51 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
         else std::fill(deckOut[d], deckOut[d] + numFrames * 2, 0.0f);
     }
 
-    // The delayed window provides 2 ms of lookahead. Smooth gain changes avoid
-    // the broadband distortion caused by an instantaneous limiter attack.
-    const float attackCoeff = std::exp(-1.0f / (limiterAttackMs_.load(std::memory_order_relaxed) * 0.001f * outputRate));
-    // Program-dependent release: brief transients recover at the configured (fast) release, while
-    // sustained gain reduction recovers up to 4x slower. A fixed ~70 ms release modulates bass
-    // cycles and is what made loud music sound squashed and "pumping".
-    const float releaseMsBase = limiterReleaseMs_.load(std::memory_order_relaxed);
+    // The 1.5 ms delay line gives the peak detector time to see upcoming samples.
+    // Attack is therefore immediate: the minimum safe gain of the whole look-ahead
+    // window is applied to both channels, avoiding transient overshoot and stereo drift.
+    const float releaseMsBase = std::clamp(
+        limiterReleaseMs_.load(std::memory_order_relaxed), 50.0f, 120.0f);
     const float releaseFast = std::exp(-1.0f / (releaseMsBase * 0.001f * outputRate));
-    const float releaseSlow = std::exp(-1.0f / (releaseMsBase * 4.0f * 0.001f * outputRate));
+    const float releaseSlowMs = std::clamp(releaseMsBase * 2.5f, 200.0f, 300.0f);
+    const float releaseSlow = std::exp(-1.0f / (releaseSlowMs * 0.001f * outputRate));
     const float avgCoeff = 1.0f - std::exp(-1.0f / (0.25f * outputRate));
-    const float limiterCeiling = limiterCeiling_.load(std::memory_order_relaxed);
-    const float kneeStart = limiterCeiling * std::pow(10.0f, -limiterKneeDb_.load(std::memory_order_relaxed) / 20.0f);
+    const float rawLimiterCeiling = limiterCeiling_.load(std::memory_order_relaxed);
+    const float limiterCeiling = std::isfinite(rawLimiterCeiling)
+        ? std::clamp(rawLimiterCeiling, 0.01f, 1.0f) : kDefaultLimiterCeilingLinear;
+    const float kneeStart = limiterCeiling * std::pow(
+        10.0f, -limiterKneeDb_.load(std::memory_order_relaxed) / 20.0f);
     const float kneeWidth = std::max(limiterCeiling - kneeStart, 1.0e-4f);
     const bool limiterOn = limiterEnabled_.load(std::memory_order_relaxed);
     float chunkMinGain = 1.0f;
     for (int frame = 0; frame < numFrames; ++frame) {
-        const uint32_t write = limiterWrite_;
         for (int deck = 0; deck < 2; ++deck) {
             if (normalizationRampRemaining_[deck] > 0) {
-                normalizationCurrent_[deck] += (normalizationRampTarget_[deck] - normalizationCurrent_[deck]) /
-                                               static_cast<float>(normalizationRampRemaining_[deck]);
+                normalizationCurrent_[deck] +=
+                    (normalizationRampTarget_[deck] - normalizationCurrent_[deck]) /
+                    static_cast<float>(normalizationRampRemaining_[deck]);
                 --normalizationRampRemaining_[deck];
             } else {
                 normalizationCurrent_[deck] = normalizationRampTarget_[deck];
             }
         }
-        limiterDelay_[write * 2u] = (a[frame * 2] * ga * normalizationCurrent_[0] + b[frame * 2] * gb * normalizationCurrent_[1]) * master;
-        limiterDelay_[write * 2u + 1u] = (a[frame * 2 + 1] * ga * normalizationCurrent_[0] + b[frame * 2 + 1] * gb * normalizationCurrent_[1]) * master;
+
+        const float aL = std::isfinite(a[frame * 2]) ? a[frame * 2] : 0.0f;
+        const float aR = std::isfinite(a[frame * 2 + 1]) ? a[frame * 2 + 1] : 0.0f;
+        const float bL = std::isfinite(b[frame * 2]) ? b[frame * 2] : 0.0f;
+        const float bR = std::isfinite(b[frame * 2 + 1]) ? b[frame * 2 + 1] : 0.0f;
+        const float mixedLeft =
+            (aL * ga * normalizationCurrent_[0] + bL * gb * normalizationCurrent_[1]) * master;
+        const float mixedRight =
+            (aR * ga * normalizationCurrent_[0] + bR * gb * normalizationCurrent_[1]) * master;
+        limiterDelay_[limiterWrite_ * 2u] =
+            std::isfinite(mixedLeft) ? mixedLeft : 0.0f;
+        limiterDelay_[limiterWrite_ * 2u + 1u] =
+            std::isfinite(mixedRight) ? mixedRight : 0.0f;
+
+        const uint32_t write = limiterWrite_;
         limiterWrite_ = (limiterWrite_ + 1u) % (lookahead_ + 1u);
-        if (limiterCount_ < lookahead_ + 1) ++limiterCount_;
+        if (limiterCount_ < lookahead_ + 1u) ++limiterCount_;
 
         if (limiterCount_ <= lookahead_) {
             out[frame * 2] = 0.0f;
@@ -766,12 +812,12 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
             continue;
         }
 
-        // Maintain the maximum stereo sample peak in a monotonic deque.
-        // Each frame enters once and leaves once: O(1) amortized instead of
-        // rescanning the complete look-ahead window for every output frame.
+        // Monotonic deque over the linked stereo peak: every frame is inserted
+        // and removed at most once (O(1) amortized).
         const uint64_t sequence = limiterInputFrames_++;
-        const float framePeak = std::max(std::abs(limiterDelay_[write * 2u]),
-                                         std::abs(limiterDelay_[write * 2u + 1u]));
+        const float framePeak = std::max(
+            std::fabs(limiterDelay_[write * 2u]),
+            std::fabs(limiterDelay_[write * 2u + 1u]));
         while (limiterPeakCount_ > 0) {
             const uint32_t front = limiterPeakHead_;
             if (limiterPeakSequence_[front] + lookahead_ >= sequence) break;
@@ -789,39 +835,54 @@ void AudioEngine::renderChunk(float* out, int numFrames, float outputRate) noexc
         limiterPeakSequence_[insert] = sequence;
         limiterPeakValues_[insert] = framePeak;
         ++limiterPeakCount_;
+
         const float peak = limiterPeakValues_[limiterPeakHead_];
-        // Rational soft knee: untouched below kneeStart, continuous slope, and it
-        // asymptotically approaches the ceiling so limited output never exceeds it.
-        float softPeak = peak;
-        if (peak > kneeStart) {
-            const float over = (peak - kneeStart) / kneeWidth;
-            softPeak = kneeStart + kneeWidth * (over / (1.0f + over));
+        float targetGain = 1.0f;
+        if (peak > 0.0f) {
+            if (limiterOn) {
+                // Soft knee starts below the ceiling but can never exceed it.
+                float softPeak = peak;
+                if (peak > kneeStart) {
+                    const float over = (peak - kneeStart) / kneeWidth;
+                    softPeak = kneeStart + kneeWidth * (over / (1.0f + over));
+                }
+                targetGain = std::min(1.0f, softPeak / peak);
+            } else {
+                // Limiter-off is not a naked bypass: apply only the instantaneous
+                // peak-budget attenuation required to keep the mixed signal safe.
+                targetGain = std::min(1.0f, limiterCeiling / peak);
+            }
         }
-        // Bypass: target unity so toggling ramps smoothly instead of clicking. The hard clamp
-        // below still prevents integer wrap-around when the signal exceeds full scale.
-        const float targetGain = (limiterOn && peak > 0.0f) ? std::min(1.0f, softPeak / peak) : 1.0f;
+
         if (targetGain < limiterGain_) {
-            limiterGain_ = targetGain + (limiterGain_ - targetGain) * attackCoeff;
-        } else {
+            // Look-ahead has already exposed the transient; do not slew the attack.
+            limiterGain_ = targetGain;
+        } else if (limiterOn) {
             const float depth = std::clamp(limiterAvgReduction_ / 0.2f, 0.0f, 1.0f);
             const float releaseCoeff = releaseFast + (releaseSlow - releaseFast) * depth;
-            limiterGain_ = 1.0f - (1.0f - limiterGain_) * releaseCoeff;
+            limiterGain_ = std::min(
+                targetGain, 1.0f - (1.0f - limiterGain_) * releaseCoeff);
+        } else {
+            limiterGain_ = targetGain;
         }
-        limiterAvgReduction_ += ((1.0f - limiterGain_) - limiterAvgReduction_) * avgCoeff;
+        limiterAvgReduction_ +=
+            ((1.0f - limiterGain_) - limiterAvgReduction_) * avgCoeff;
         chunkMinGain = std::min(chunkMinGain, limiterGain_);
 
         const uint32_t read = limiterRead_;
         const float limitedLeft = limiterDelay_[read * 2u] * limiterGain_;
         const float limitedRight = limiterDelay_[read * 2u + 1u] * limiterGain_;
-        // Final safety stage: finite output is guaranteed to stay inside (-1, 1), softly rather than hard-clipped.
         float resumeGain = 1.0f;
         if (resumeRampRemaining_ > 0) {
-            resumeGain = static_cast<float>(resumeRampTotalFrames_ - resumeRampRemaining_ + 1u) /
-                         static_cast<float>(resumeRampTotalFrames_);
+            resumeGain = static_cast<float>(
+                resumeRampTotalFrames_ - resumeRampRemaining_ + 1u) /
+                static_cast<float>(resumeRampTotalFrames_);
             --resumeRampRemaining_;
         }
-        out[frame * 2] = (std::isfinite(limitedLeft) ? softSafetyClip(limitedLeft) : 0.0f) * resumeGain;
-        out[frame * 2 + 1] = (std::isfinite(limitedRight) ? softSafetyClip(limitedRight) : 0.0f) * resumeGain;
+        out[frame * 2] =
+            softSafetyClip(limitedLeft, limiterCeiling) * resumeGain;
+        out[frame * 2 + 1] =
+            softSafetyClip(limitedRight, limiterCeiling) * resumeGain;
         limiterRead_ = (limiterRead_ + 1u) % (lookahead_ + 1u);
         --limiterCount_;
     }

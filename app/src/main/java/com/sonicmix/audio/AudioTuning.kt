@@ -15,19 +15,19 @@ object AudioTuning {
         /** On: never boost a track beyond ceiling + allowance (peak budget). Off: always honour the target LUFS. */
         val peakAwareBoost: Boolean = true,
         /** How many dB the limiter may shave off a track's peaks before normalization stops boosting it. */
-        val limiterAllowanceDb: Float = 4.0f,
+        val limiterAllowanceDb: Float = 3.0f,
         // Per-route digital gain (native clamps route gain to 0..+12 dB)
         val speakerGainDb: Float = 2f,
         val bluetoothGainDb: Float = 3f,
         val wiredGainDb: Float = 3f,
         val globalGainDb: Float = 0f,
         // Limiter
-        /** Off: no limiting; normalization then caps every track strictly at the ceiling (allowance 0), so nothing hard-clips. */
+        /** Off: no dynamic compression; normalization and the final mixed-peak safety stage still prevent clipping. */
         val limiterEnabled: Boolean = true,
         val ceilingDb: Float = -1f,
         val kneeDb: Float = 1.0f,
         val attackMs: Float = 1.5f,
-        val releaseMs: Float = 120f,
+        val releaseMs: Float = 100f,
         // Deck pre-buffer before a fresh track starts
         val primeMs: Float = 150f,
     )
@@ -38,7 +38,7 @@ object AudioTuning {
     )
     val PRESET_BALANCED = Values()
     val PRESET_LOUD = Values(
-        targetLufs = -9f, limiterAllowanceDb = 6f,
+        targetLufs = -9f, limiterAllowanceDb = 3f,
         speakerGainDb = 4f, bluetoothGainDb = 6f, wiredGainDb = 6f,
     )
 
@@ -52,7 +52,7 @@ object AudioTuning {
 
     private const val PREFS = "sonicmix_audio_tuning"
     /** Bump when defaults change so old saved values (e.g. the harsh limiter) are replaced. */
-    private const val TUNING_VERSION = 3
+    private const val TUNING_VERSION = 4
     private var loaded = false
 
     fun dbToLinear(db: Float): Float = 10.0.pow(db / 20.0).toFloat()
@@ -67,7 +67,7 @@ object AudioTuning {
         if (savedVersion < 2) {
             p.edit().clear().putInt("tuningVersion", TUNING_VERSION).apply()
         } else if (savedVersion < TUNING_VERSION) {
-            // v3: the limiter allowance default went up (2.5 -> 4 dB). Only that value is reset,
+            // v3/v4: reset the limiter allowance to the safer 3 dB default. Only that value is reset,
             // so the user's other tuning (route gains, target, on/off switches) is kept.
             p.edit().remove("limiterAllowanceDb").putInt("tuningVersion", TUNING_VERSION).apply()
         }
