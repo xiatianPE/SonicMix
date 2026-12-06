@@ -35,6 +35,9 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private val scope = CoroutineScope(SupervisorJob() + decodeDispatcher)
     private val mutex = Mutex()
     private var worker: Job? = null
+    private var decodePushWindowStartMs = 0L
+    private var decodePushWindowNs = 0L
+    private var decodePushWindowFrames = 0L
     var currentUri: Uri? = null
         private set
     val isWorkerRunning: Boolean
@@ -396,6 +399,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
     private fun clearOutputDeck() { if (pcmOutput != null) pcmOutput.clearDeck(deck) else NativeAudio.nativeClearDeck(deck) }
 
     private suspend fun pushAll(pcm: FloatArray, sampleCount: Int): DeckCommand.Seek? {
+        val pushStartedNs = android.os.SystemClock.elapsedRealtimeNanos()
         var offset = 0
         val total = sampleCount / 2
         while (offset < total) {
@@ -414,6 +418,18 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val onFini
                 delay(2)
             }
             offset += frames
+        }
+        if (pcmOutput != null) {
+            if (decodePushWindowStartMs == 0L) decodePushWindowStartMs = android.os.SystemClock.elapsedRealtime()
+            decodePushWindowNs += android.os.SystemClock.elapsedRealtimeNanos() - pushStartedNs
+            decodePushWindowFrames += total
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - decodePushWindowStartMs >= 1000L) {
+                com.sonicmix.AppLog.i("NewAudioEngineDecode", "deck=$deck frames=$decodePushWindowFrames pushWorkerCostMs=${decodePushWindowNs / 1_000_000.0}")
+                decodePushWindowStartMs = now
+                decodePushWindowNs = 0L
+                decodePushWindowFrames = 0L
+            }
         }
         return null
     }

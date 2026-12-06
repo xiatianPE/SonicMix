@@ -21,5 +21,5 @@ class NewAudioEngine:PcmDeckOutput{
   fun db(v:Float)=if(v<=0f)Double.NEGATIVE_INFINITY else 20.0*ln(v.toDouble())/ln(10.0)
   val rms=db(m[0]);val peak=db(m[1]);val ref=AudioTrackReferencePlayer.lastMetrics
   val delta=if(ref==null)"" else " AudioTrackDeltaRMS=${"%.2f".format(rms-ref.first)}dB AudioTrackDeltaPeak=${"%.2f".format(peak-ref.second)}dB"
-  AppLog.i("NewAudioEngine","Oboe rate=${m[2].toInt()}Hz burst=${m[3].toInt()} buffer=${m[4]}frames RMS=${"%.2f".format(rms)}dBFS peak=${"%.2f".format(peak)}dBFS underrunA=${c[0]} underrunB=${c[1]} xrun=${c[3]} limiterTriggers=${c[2]} maxAttenuation=${m[5]}dB$delta")}
+  AppLog.i("NewAudioEngine","Oboe format=PCM_FLOAT/32-bit rate=${m[2].toInt()}Hz burst=${m[3].toInt()} buffer=${m[4]}frames RMS=${"%.2f".format(rms)}dBFS peak=${"%.2f".format(peak)}dBFS underrunA=${c[0]} underrunB=${c[1]} xrun=${c[3]} limiterTriggers=${c[2]} maxAttenuation=${m[5]}dB$delta")}
 }
