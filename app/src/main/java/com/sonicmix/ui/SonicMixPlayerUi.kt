@@ -394,8 +394,8 @@ fun SonicMixPlayerUi(
                     label = "dock-content-collapse",
                 )
                 // 底部悬浮栏的玻璃节点在搜索期间被淡出到 alpha=0，返回后其 Haze/AGSL 图层可能失效；
-                // 用 key 在关闭搜索时整体重建这一排（HazeState 保持不变，数据源不受影响）。
-                key(Unit) {
+                // 搜索开合时重建底部玻璃节点，确保 alpha 恢复后 Haze/AGSL 效果重新附着。
+                key(showSearch) {
                 Row(
                     Modifier.fillMaxWidth().graphicsLayer {
                         alpha = dockContentProgress
@@ -616,14 +616,14 @@ LiquidGlassIconButton(
                     Box(Modifier.fillMaxWidth().height(56.dp).clipToBounds().liquidGlassFrame(RoundedCornerShape(50))) {
                     LiquidGlassBackdrop(hazeState, capsuleHazeStyle)
                     Row(
-                        Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
+                        Modifier.fillMaxSize().padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Rounded.Search, null, tint = Muted, modifier = Modifier.padding(start = 7.dp).size(20.dp))
                         OutlinedTextField(
                             value = query,
                             onValueChange = { query = it },
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            modifier = Modifier.weight(1f).height(56.dp),
                             singleLine = true,
                             placeholder = { Text("搜索歌名或歌手", fontSize = 12.sp) },
                             shape = CircleShape,
