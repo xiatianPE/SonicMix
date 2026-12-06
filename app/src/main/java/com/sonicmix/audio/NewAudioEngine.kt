@@ -43,12 +43,15 @@ class NewAudioEngine : PcmDeckOutput {
     }
 
     fun startAudioTrack(sampleRate: Int = 48_000): AudioTrackOutput? {
-        if (!NewAudioEngineNative.startAudioTrack(sampleRate)) return null
         val output = try {
             AudioTrackOutput(sampleRate)
         } catch (error: Exception) {
             AppLog.w("NewAudioEngine", "AudioTrack initialization failed: ${error.message}")
-            NewAudioEngineNative.stop()
+            return null
+        }
+        val actualRate = output.actualSampleRate
+        if (!NewAudioEngineNative.startAudioTrack(actualRate)) {
+            output.close()
             return null
         }
         if (!output.start()) {
@@ -56,7 +59,7 @@ class NewAudioEngine : PcmDeckOutput {
             NewAudioEngineNative.stop()
             return null
         }
-        AppLog.i("NewAudioEngine", "started backend=AudioTrack rate=${sampleRate}Hz PCM_FLOAT")
+        AppLog.i("NewAudioEngine", "started backend=AudioTrack rate=${actualRate}Hz PCM_FLOAT")
         return output
     }
 
