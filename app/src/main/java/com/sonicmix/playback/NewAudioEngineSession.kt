@@ -19,8 +19,9 @@ class NewAudioEngineSession(context:Context):AutoCloseable{
   return engine.bufferedFrames(deck)>=required
  }
  suspend fun playAndPrime(deck:Int,uri:Uri,positionMs:Long=0L):Boolean{
-  play(deck,uri,positionMs)
+  require(deck in 0..1);decks[deck].start(uri,positionMs)
   val ready=awaitDeckReady(deck)
+  if(ready){active=deck;engine.setActiveDeck(deck)}else decks[deck].stop()
   AppLog.i("NewAudioEngine","deck=$deck prebufferReady=$ready frames=${engine.bufferedFrames(deck)}")
   return ready
  }
