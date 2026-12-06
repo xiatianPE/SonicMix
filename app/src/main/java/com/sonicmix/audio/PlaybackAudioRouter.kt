@@ -160,7 +160,7 @@ class PlaybackAudioRouter(
             Thread.sleep(500)
             val frames1 = newEngine.outputFrames()
             val t1 = System.nanoTime()
-            val nominal = newEngine.sampleRate().coerceAtLeast(1)
+            val nominal = newEngine.sampleRate.coerceAtLeast(1)
             val ratio = (frames1 - frames0) * 1_000_000_000.0 / (t1 - t0).coerceAtLeast(1L) / nominal
             val ok = ratio in 0.8..1.25
             AppLog.i(TAG, "rate check requested=${requested}Hz nominal=${nominal}Hz consumeRatio=${"%.3f".format(ratio)} ok=$ok")
