@@ -23,6 +23,12 @@ class PlaybackAudioRouter(
     @Volatile private var audioTrackOutput: AudioTrackOutput? = null
     @Volatile private var tuningSnapshot: AudioTuning.Values = AudioTuning.values
     @Volatile private var masterGainValue: Float = 1f
+    // Native start()/startAudioTrack() always leave the engine paused. Remember what the
+    // controller last asked for so a route-change/retry restart does not leave a playing
+    // track silent.
+    @Volatile private var pausedIntent = true
+    // High output rate the device was measured to mis-clock; the session uses SAFE_RATE instead.
+    @Volatile private var rejectedRate = 0
     @Volatile private var activeSelectionNewEngine = false
     @Volatile private var activeSelectionBackend = BACKEND_LEGACY
     @Volatile var actualBackend: String = BACKEND_LEGACY
@@ -79,7 +85,7 @@ class PlaybackAudioRouter(
         return startSelectedNewEngine()
     }
 
-    private fun startSelectedNewEngine(): Boolean {
+    private fun startSelectedNewEngine(rateOverride: Int = 0): Boolean {
         if (legacyStarted || actualBackend == BACKEND_LEGACY_FALLBACK) {
             NativeAudio.nativeStop()
             legacyStarted = false
@@ -87,7 +93,13 @@ class PlaybackAudioRouter(
         if (usingNewEngine || audioTrackOutput != null) stopNewEngine()
 
         val backend = requestedBackend
-        val rate = preferences.getInt(KEY_RATE, 0).takeIf { it > 0 } ?: 48_000
+        val requestedRate = preferences.getInt(KEY_RATE, 0).takeIf { it > 0 } ?: 48_000
+        if (requestedRate != rejectedRate) rejectedRate = 0
+        val rate = when {
+            rateOverride > 0 -> rateOverride
+            requestedRate == rejectedRate -> SAFE_RATE
+            else -> requestedRate
+        }
         if (backend == BACKEND_AUDIOTRACK) {
             val output = runCatching { newEngine.startAudioTrack(rate) }.getOrNull()
             if (output != null) {
@@ -95,15 +107,21 @@ class PlaybackAudioRouter(
                 usingNewEngine = true
                 actualBackend = BACKEND_AUDIOTRACK
                 applyNewTuning()
+                newEngine.setPaused(pausedIntent)
                 AppLog.i(TAG, "selected AudioTrack backend started at ${rate}Hz")
                 return true
             }
             AppLog.w(TAG, "AudioTrack backend failed; falling back to new-engine Oboe")
         } else if (backend == BACKEND_AAUDIO) {
             if (runCatching { newEngine.startAAudio(rate) }.getOrDefault(false)) {
+                if (rateOverride == 0 && !consumeRateMatches(rate)) {
+                    newEngine.stop()
+                    return startSelectedNewEngine(SAFE_RATE)
+                }
                 usingNewEngine = true
                 actualBackend = BACKEND_AAUDIO
                 applyNewTuning()
+                newEngine.setPaused(pausedIntent)
                 AppLog.i(TAG, "selected AAudio backend started at ${newEngine.sampleRate}Hz")
                 return true
             }
@@ -111,15 +129,50 @@ class PlaybackAudioRouter(
         }
 
         if (runCatching { newEngine.start(rate) }.getOrDefault(false)) {
+            if (rateOverride == 0 && !consumeRateMatches(rate)) {
+                newEngine.stop()
+                return startSelectedNewEngine(SAFE_RATE)
+            }
             usingNewEngine = true
             actualBackend = BACKEND_OBOE
             applyNewTuning()
+            newEngine.setPaused(pausedIntent)
             AppLog.i(TAG, "new-engine Oboe backend started at ${newEngine.sampleRate}Hz")
             return true
         }
 
         AppLog.w(TAG, "new-engine Oboe failed; falling back to legacy Oboe")
         return startLegacy(restart = false)
+    }
+
+    /**
+     * Some devices accept a high output rate (e.g. 192 kHz) yet drain the stream about twice as
+     * fast as the reported rate, which plays audio at double speed. For high rates, measure how
+     * fast the freshly started stream really consumes frames; on a mismatch the caller falls back
+     * to [SAFE_RATE]. Runs on the caller's background thread; normal rates are not checked.
+     */
+    private fun consumeRateMatches(requested: Int): Boolean {
+        if (requested < HIGH_RATE_CHECK_HZ) return true
+        return try {
+            Thread.sleep(150) // let the initial buffer pre-fill burst pass
+            val frames0 = newEngine.outputFrames()
+            val t0 = System.nanoTime()
+            Thread.sleep(500)
+            val frames1 = newEngine.outputFrames()
+            val t1 = System.nanoTime()
+            val nominal = newEngine.sampleRate().coerceAtLeast(1)
+            val ratio = (frames1 - frames0) * 1_000_000_000.0 / (t1 - t0).coerceAtLeast(1L) / nominal
+            val ok = ratio in 0.8..1.25
+            AppLog.i(TAG, "rate check requested=${requested}Hz nominal=${nominal}Hz consumeRatio=${"%.3f".format(ratio)} ok=$ok")
+            if (!ok) {
+                rejectedRate = requested
+                AppLog.w(TAG, "${requested}Hz stream drains at ${"%.2f".format(ratio)}x the reported rate; falling back to ${SAFE_RATE}Hz")
+            }
+            ok
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            true
+        }
     }
 
     private fun startLegacy(restart: Boolean): Boolean {
@@ -209,6 +262,7 @@ class PlaybackAudioRouter(
     }
 
     fun setPaused(paused: Boolean) {
+        pausedIntent = paused
         if (usingNewEngine) newEngine.setPaused(paused) else NativeAudio.nativeSetPaused(paused)
     }
     fun setDeckGain(deck: Int, gain: Float) {
@@ -292,8 +346,9 @@ class PlaybackAudioRouter(
                 ?: newEngine.counters().getOrElse(3) { -1L }.toInt()
             val latency = outputLatencyFrames()
             val latencyText = if (latency > 0L) "$latency 帧" else "未测量"
+            val rateNote = if (rejectedRate > 0) " · 设备在 ${rejectedRate} Hz 下实际消耗速率异常，已自动回退 48 kHz" else ""
             return "当前生效：新引擎 · $actualBackend · ${sampleRate} Hz · PCM_FLOAT 32-bit · " +
-                "缓冲 $bufferFrames 帧 · 延迟 $latencyText · 输出欠载 $underruns$pendingNote"
+                "缓冲 $bufferFrames 帧 · 延迟 $latencyText · 输出欠载 $underruns$rateNote$pendingNote"
         }
 
         val formatName = when (NativeAudio.nativeGetOutputFormat()) {
@@ -310,7 +365,7 @@ class PlaybackAudioRouter(
     fun outputFrames(): Long =
         if (usingNewEngine) newEngine.outputFrames() else NativeAudio.nativeGetOutputFrames()
     fun outputLatencyFrames(): Long =
-        if (usingNewEngine) newEngine.latencyFrames().toLong()
+        if (usingNewEngine) (audioTrackOutput?.latencyFrames() ?: newEngine.latencyFrames()).toLong()
         else NativeAudio.nativeGetOutputLatencyFrames()
     fun outputSampleRate(): Int = sampleRate
     fun streamState(): Int =
@@ -350,6 +405,8 @@ class PlaybackAudioRouter(
         const val BACKEND_AUDIOTRACK = "audiotrack"
         const val BACKEND_LEGACY = "legacy"
         const val BACKEND_LEGACY_FALLBACK = "legacy-fallback"
+        private const val SAFE_RATE = 48_000
+        private const val HIGH_RATE_CHECK_HZ = 88_200
         private const val TAG = "AudioEngineRouter"
     }
 }

@@ -9,6 +9,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /** Pull-driven AudioTrack backend, driven by its own audio-priority worker. */
 class AudioTrackOutput(
@@ -18,6 +19,7 @@ class AudioTrackOutput(
     private val running = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
     private val failureCode = AtomicInteger(0)
+    private val framesWritten = AtomicLong(0)
     private val minBytes = AudioTrack.getMinBufferSize(
         sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT
     ).coerceAtLeast(framesPerWrite * 2 * Float.SIZE_BYTES)
@@ -43,6 +45,14 @@ class AudioTrackOutput(
     val actualSampleRate: Int get() = track.sampleRate
     val bufferSizeInFrames: Int get() = track.bufferSizeInFrames
     val underrunCount: Int get() = track.underrunCount
+
+    /** Frames handed to the track that have not been played yet (for position compensation). */
+    fun latencyFrames(): Int {
+        val head = runCatching { track.playbackHeadPosition.toLong() and 0xFFFFFFFFL }.getOrDefault(0L)
+        val queued = ((framesWritten.get() and 0xFFFFFFFFL) - head) and 0xFFFFFFFFL
+        val capacity = track.bufferSizeInFrames.toLong()
+        return if (queued > capacity * 2) 0 else minOf(queued, capacity).toInt()
+    }
 
     init {
         require(sampleRate > 0)
@@ -89,13 +99,16 @@ class AudioTrackOutput(
                     running.set(false)
                     break
                 }
+                framesWritten.addAndGet((written / (2 * Float.SIZE_BYTES)).toLong())
             }
         }
     }
 
     fun pause() {
         running.set(false)
-        runCatching { track.pause() }
+        // The writer is normally parked inside a blocking write() on a full buffer; a paused
+        // track never drains, so flush to release it instead of waiting out the join timeout.
+        runCatching { track.pause(); track.flush() }
         worker?.let { thread ->
             if (thread !== Thread.currentThread()) runCatching { thread.join(500) }
         }

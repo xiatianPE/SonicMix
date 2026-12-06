@@ -93,7 +93,18 @@ class NewAudioEngine : PcmDeckOutput {
     fun bufferedFrames(deck: Int) = NewAudioEngineNative.bufferedFrames(deck)
     fun counters() = NewAudioEngineNative.counters()
 
+    private var lastDiagFrames = -1L
+    private var lastDiagNs = 0L
+
     fun logDiagnostics() {
+        val nowNs = System.nanoTime()
+        val frames = NewAudioEngineNative.outputFrames()
+        if (lastDiagFrames >= 0 && nowNs > lastDiagNs && frames >= lastDiagFrames) {
+            val measured = (frames - lastDiagFrames) * 1_000_000_000.0 / (nowNs - lastDiagNs)
+            AppLog.i("NewAudioEngine", "measuredConsumeRate=${measured.toLong()}Hz nominal=${NewAudioEngineNative.sampleRate()}Hz ratio=${"%.3f".format(measured / NewAudioEngineNative.sampleRate().coerceAtLeast(1))}")
+        }
+        lastDiagFrames = frames
+        lastDiagNs = nowNs
         val m = NewAudioEngineNative.metrics()
         val c = NewAudioEngineNative.counters()
         fun db(v: Float) = if (v <= 0f) Double.NEGATIVE_INFINITY else 20.0 * ln(v.toDouble()) / ln(10.0)
