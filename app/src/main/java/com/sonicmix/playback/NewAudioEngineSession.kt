@@ -12,7 +12,7 @@ class NewAudioEngineSession(context:Context):AutoCloseable{
   MediaCodecDeck(context,1,pcmOutput=engine){e->if(e!=null)AppLog.w("NewAudioEngine","Deck B: $e")})
  @Volatile private var active=0
  fun start()=engine.start().also{if(it)engine.setActiveDeck(active)}
- fun play(deck:Int,uri:Uri,positionMs:Long=0){require(deck in 0..1);decks[deck].start(uri,positionMs);active=deck;engine.setActiveDeck(deck)}
+ fun play(deck:Int,uri:Uri,positionMs:Long=0){require(deck in 0..1);decks[deck].start(uri,positionMs);active=deck;engine.setActiveDeck(deck);engine.setPaused(false)}
  private suspend fun awaitDeckReady(deck:Int,minMs:Long=150,maxWaitMs:Long=3000):Boolean{
   val required=(engine.sampleRate.coerceAtLeast(1)*minMs/1000L).toInt()
   repeat((maxWaitMs/20L).toInt()){if(engine.bufferedFrames(deck)>=required)return true;delay(20)}
@@ -21,7 +21,7 @@ class NewAudioEngineSession(context:Context):AutoCloseable{
  suspend fun playAndPrime(deck:Int,uri:Uri,positionMs:Long=0L):Boolean{
   require(deck in 0..1);decks[deck].start(uri,positionMs)
   val ready=awaitDeckReady(deck)
-  if(ready){active=deck;engine.setActiveDeck(deck)}else decks[deck].stop()
+  if(ready){active=deck;engine.setActiveDeck(deck);engine.setPaused(false)}else decks[deck].stop()
   AppLog.i("NewAudioEngine","deck=$deck prebufferReady=$ready frames=${engine.bufferedFrames(deck)}")
   return ready
  }
