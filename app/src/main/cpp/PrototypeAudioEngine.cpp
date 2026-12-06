@@ -6,7 +6,7 @@ bool AudioEngine::Ring::write(const float*s,uint32_t n) noexcept{
  if(!s||!n||n>CAP)return false;uint32_t g=gen.load(std::memory_order_acquire);if(g!=ack.load(std::memory_order_acquire))return false;
  uint32_t w0=w.load(std::memory_order_relaxed),r0=r.load(std::memory_order_acquire);if(n>CAP-(w0-r0))return false;
  uint32_t at=(w0&MASK)*2,c=n*2,first=std::min(c,CAP*2-at);std::copy_n(s,first,data.data()+at);if(first<c)std::copy_n(s+first,c-first,data.data());
- if(gen.load(std::memory_order_acquire)!=g)return false;w.store(w0+n,std::memory_order_release);if(gen.load(std::memory_order_acquire)!=g){generation.fetch_add(1,std::memory_order_release);return false;}return true;
+ if(gen.load(std::memory_order_acquire)!=g)return false;w.store(w0+n,std::memory_order_release);if(gen.load(std::memory_order_acquire)!=g){gen.fetch_add(1,std::memory_order_release);return false;}return true;
 }
 void AudioEngine::Ring::serviceClear() noexcept{uint32_t g=gen.load(std::memory_order_acquire);if(g!=ack.load(std::memory_order_relaxed)){r.store(w.load(std::memory_order_acquire),std::memory_order_release);ack.store(g,std::memory_order_release);}}
 void AudioEngine::Ring::read(float*d,uint32_t n) noexcept{
