@@ -12,7 +12,7 @@ data class ReplayGainTags(val trackGainDb:Float?=null,val albumGainDb:Float?=nul
 
 object ReplayGainReader {
     private const val MAX_BYTES=32*1024*1024
-    private val keys=setOf("REPLAYGAIN_TRACK_GAIN","REPLAYGAIN_ALBUM_GAIN","REPLAYGAIN_TRACK_PEAK","REPLAYGAIN_ALBUM_PEAK","R128_TRACK_GAIN","ITUNNORM")
+    private val keys=setOf("REPLAYGAIN_TRACK_GAIN","REPLAYGAIN_ALBUM_GAIN","REPLAYGAIN_TRACK_PEAK","REPLAYGAIN_ALBUM_PEAK","R128_TRACK_GAIN","R128_ALBUM_GAIN","ITUNNORM")
     fun read(context:Context,uri:Uri):ReplayGainTags? {
         val bytes=try { context.contentResolver.openInputStream(uri)?.use { input ->
             val out=ByteArrayOutputStream(); val buf=ByteArray(32768); var total=0
@@ -20,10 +20,11 @@ object ReplayGainReader {
         }}catch(_:Throwable){null}?:return null
         val v=when { starts(bytes,"fLaC")->flac(bytes);starts(bytes,"ID3")->id3(bytes);starts(bytes,"OggS")->ogg(bytes);else->mp4(bytes) }
         val r128=v["R128_TRACK_GAIN"]?.toFloatOrNull()?.div(256f)?.plus(5f)
+        val r128Album = v["R128_ALBUM_GAIN"]?.toFloatOrNull()?.div(256f)?.plus(5f)
         val soundCheck = v["ITUNNORM"]?.let(::parseSoundCheck)
         return ReplayGainTags(
             v["REPLAYGAIN_TRACK_GAIN"]?.num() ?: r128,
-            v["REPLAYGAIN_ALBUM_GAIN"]?.num(),
+            v["REPLAYGAIN_ALBUM_GAIN"]?.num() ?: r128Album,
             v["REPLAYGAIN_TRACK_PEAK"]?.num(),
             v["REPLAYGAIN_ALBUM_PEAK"]?.num(),
             soundCheck?.first,

@@ -23,7 +23,7 @@ namespace {
 inline float softSafetyClip(float x, float ceiling) noexcept {
     if (!std::isfinite(x)) return 0.0f;
     const float safeCeiling = std::isfinite(ceiling) ? std::clamp(ceiling, 0.01f, 1.0f) : kDefaultLimiterCeilingLinear;
-    const float start = safeCeiling * 0.98f;
+    const float start = safeCeiling * 0.999f;
     const float range = std::max(safeCeiling - start, 1.0e-5f);
     const float ax = std::fabs(x);
     if (ax <= start) return x;
