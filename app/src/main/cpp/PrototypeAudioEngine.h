@@ -29,7 +29,7 @@ public:
  void metrics(float* output) noexcept; void counters(int64_t* output) noexcept;
  uint32_t bufferedFrames(int deck) const noexcept;
 private:
- static constexpr uint32_t CAP=65536,MASK=CAP-1,MAX_CB=8192;
+ static constexpr uint32_t CAP=131072,MASK=CAP-1,MAX_CB=8192;
  struct Ring {
   std::array<float,CAP*2> data{};std::atomic<uint32_t>w{0},r{0},gen{0},ack{0};std::atomic<uint64_t>under{0};
   bool write(const float*,uint32_t) noexcept;void clear() noexcept {gen.fetch_add(1,std::memory_order_release);}
