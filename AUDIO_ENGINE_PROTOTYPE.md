@@ -19,13 +19,13 @@ Create and start the prototype session, then supply the same library URI to eith
 ```kotlin
 val session = NewAudioEngineSession(context)
 check(session.start())
-session.play(0, trackUri)
+session.playAndPrime(0, trackUri)
 session.crossfadeTo(nextTrackUri, durationMs = 4000)
 session.seek(30_000L)
 session.logDiagnostics()
 ```
 
-The prototype session currently primes the incoming Deck for 250 ms before starting its crossfade. This is a prototype heuristic, not a measured prebuffer guarantee.
+The incoming Deck must queue at least 150 ms of PCM before crossfade starts (up to a 3 s wait); otherwise the transition is cancelled and logged. Seeking also waits for the Deck to refill before returning.
 
 ## AudioTrack reference comparison
 
@@ -35,9 +35,12 @@ Run the same URI separately through the same `MediaCodecDeck` decoder/resampler 
 val rate = /* use the prototype Oboe sample rate from NewAudioEngine.sampleRate */
 val reference = AudioTrackReferencePlayer(rate)
 val deck = MediaCodecDeck(context, 0, { error ->
-    if (error == null) reference.close()
+    if (error != null) AppLog.w("AudioTrackReference", error)
 }, reference)
 deck.start(trackUri)
+// After the comparison playback finishes, stop the decoder and close the reference sink.
+deck.stop()
+reference.close()
 ```
 
 This reference uses `AudioTrack` in streaming mode with float stereo PCM and no software gain. Keep the device route and Android media volume unchanged between the AudioTrack and Oboe runs. After the AudioTrack run completes, play the same URI through `NewAudioEngineSession` and call `logDiagnostics()`. The log reports RMS/peak in dBFS and the difference from the most recently closed AudioTrack reference run.

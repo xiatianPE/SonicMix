@@ -13,8 +13,22 @@ class NewAudioEngineSession(context:Context):AutoCloseable{
  @Volatile private var active=0
  fun start()=engine.start().also{if(it)engine.setActiveDeck(active)}
  fun play(deck:Int,uri:Uri,positionMs:Long=0){require(deck in 0..1);decks[deck].start(uri,positionMs);active=deck;engine.setActiveDeck(deck)}
- suspend fun seek(positionMs:Long,requestId:Long=System.nanoTime())=decks[active].seekTo(positionMs,requestId)
- fun crossfadeTo(uri:Uri,durationMs:Long=4000){val from=active;val to=1-from;decks[to].start(uri);scope.launch{delay(250)
+ private suspend fun awaitDeckReady(deck:Int,minMs:Long=150,maxWaitMs:Long=3000):Boolean{
+  val required=(engine.sampleRate.coerceAtLeast(1)*minMs/1000L).toInt()
+  repeat((maxWaitMs/20L).toInt()){if(engine.bufferedFrames(deck)>=required)return true;delay(20)}
+  return engine.bufferedFrames(deck)>=required
+ }
+ suspend fun playAndPrime(deck:Int,uri:Uri,positionMs:Long=0L):Boolean{
+  play(deck,uri,positionMs)
+  val ready=awaitDeckReady(deck)
+  AppLog.i("NewAudioEngine","deck=$deck prebufferReady=$ready frames=${engine.bufferedFrames(deck)}")
+  return ready
+ }
+ suspend fun seek(positionMs:Long,requestId:Long=System.nanoTime()):Boolean{
+  val ok=decks[active].seekTo(positionMs,requestId)
+  return ok && awaitDeckReady(active)
+ }
+ fun crossfadeTo(uri:Uri,durationMs:Long=4000){val from=active;val to=1-from;decks[to].start(uri);scope.launch{if(!awaitDeckReady(to)){AppLog.w("NewAudioEngine","incoming Deck $to did not prebuffer; crossfade cancelled");decks[to].stop();return@launch}
   val steps=(durationMs.coerceAtLeast(200)/20).toInt().coerceAtLeast(1)
   for(i in 0..steps){val t=i.toFloat()/steps;engine.setCrossfade(if(from==0)t else 1f-t,true);delay(20)}
   engine.setActiveDeck(to);engine.setCrossfade(if(to==0)0f else 1f,false);decks[from].stop();active=to

@@ -29,6 +29,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream*,void*data,
  mixer_.process(a_.data(),b_.data(),mix_.data(),n);limiter_.process(mix_.data(),n*2);std::copy_n(mix_.data(),n*2,out);
  if(frames>int32_t(n))std::fill(out+n*2,out+frames*2,0.f);double ss=0;float pk=0;for(uint32_t i=0;i<n*2;i++){float v=out[i];ss+=double(v)*v;pk=std::max(pk,std::fabs(v));}
  sumSqMicro_.fetch_add(static_cast<uint64_t>(ss*1000000.0),std::memory_order_relaxed);samples_.fetch_add(n*2,std::memory_order_relaxed);float old=peak_.load(std::memory_order_relaxed);while(pk>old&&!peak_.compare_exchange_weak(old,pk,std::memory_order_relaxed)){}return oboe::DataCallbackResult::Continue;}
+uint32_t AudioEngine::bufferedFrames(int d)const noexcept{return d>=0&&d<2?decks_[d].available():0;}
 void AudioEngine::metrics(float*out)noexcept{if(!out)return;uint64_t n=samples_.load(std::memory_order_relaxed);out[0]=n?float(std::sqrt((double(sumSqMicro_.load(std::memory_order_relaxed))/1000000.0)/n)):0;out[1]=peak_.load(std::memory_order_relaxed);out[2]=float(sampleRate());out[3]=stream_?float(stream_->getFramesPerBurst()):0;out[4]=stream_?float(stream_->getBufferSizeInFrames()):0;out[5]=limiter_.maxAttenuationDb();}
 void AudioEngine::counters(int64_t*out)noexcept{if(!out)return;out[0]=decks_[0].under.load(std::memory_order_relaxed);out[1]=decks_[1].under.load(std::memory_order_relaxed);out[2]=limiter_.triggers();out[3]=-1;if(stream_){auto x=stream_->getXRunCount();out[3]=x?x.value():-1;}}
 }
