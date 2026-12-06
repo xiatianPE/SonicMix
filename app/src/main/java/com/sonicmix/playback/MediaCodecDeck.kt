@@ -22,7 +22,7 @@ import kotlin.math.*
  * PCM conversion, FIR resampling and direct-buffer writes run on Dispatchers.IO.
  * Oboe's callback is the sole ring consumer and never enters JNI.
  */
-class MediaCodecDeck(context: Context, private val deck: Int, private val onFinished: (String?) -> Unit, private val pcmOutput: PcmDeckOutput? = null) {
+class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOutput: PcmDeckOutput? = null, private val onFinished: (String?) -> Unit) {
     private val app = context.applicationContext
     // Dedicated audio-priority thread: decoding + sinc resampling must not be starved by
     // other IO work, otherwise the ring buffer underruns (audible as stutter, esp. on Bluetooth).

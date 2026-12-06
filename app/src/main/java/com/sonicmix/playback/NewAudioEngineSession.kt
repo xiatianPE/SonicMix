@@ -8,8 +8,8 @@ import kotlinx.coroutines.*
 class NewAudioEngineSession(context:Context):AutoCloseable{
  private val engine=NewAudioEngine();private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
  private val decks=arrayOf(
-  MediaCodecDeck(context,0,{e->if(e!=null)AppLog.w("NewAudioEngine","Deck A: $e")},engine),
-  MediaCodecDeck(context,1,{e->if(e!=null)AppLog.w("NewAudioEngine","Deck B: $e")},engine))
+  MediaCodecDeck(context,0,pcmOutput=engine){e->if(e!=null)AppLog.w("NewAudioEngine","Deck A: $e")},
+  MediaCodecDeck(context,1,pcmOutput=engine){e->if(e!=null)AppLog.w("NewAudioEngine","Deck B: $e")})
  @Volatile private var active=0
  fun start()=engine.start().also{if(it)engine.setActiveDeck(active)}
  fun play(deck:Int,uri:Uri,positionMs:Long=0){require(deck in 0..1);decks[deck].start(uri,positionMs);active=deck;engine.setActiveDeck(deck)}
