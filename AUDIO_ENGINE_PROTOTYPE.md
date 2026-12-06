@@ -43,9 +43,9 @@ Run the same URI separately through the same `MediaCodecDeck` decoder/resampler 
 ```kotlin
 suspend fun runReference(trackUri: Uri, trackDurationMs: Long) {
     val reference = AudioTrackReferencePlayer(rate)
-    val deck = MediaCodecDeck(context, 0, { error ->
+    val deck = MediaCodecDeck(context, 0, pcmOutput = reference) { error ->
         if (error != null) AppLog.w("AudioTrackReference", error)
-    }, reference)
+    }
     deck.start(trackUri)
     delay(trackDurationMs) // use the selected track's known duration
     deck.stop()
