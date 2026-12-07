@@ -5,6 +5,9 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import com.sonicmix.library.LyricLine
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -158,7 +161,7 @@ internal fun LyricsScreen(
         label = "lyricBrowse"
     )
     val blurLevels = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) listOf(2f, 4f, 7f).map {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) listOf(1.5f, 3f, 4.5f, 6.5f, 9f).map {
             PlatformRenderEffect.createBlurEffect(it, it, Shader.TileMode.CLAMP).asComposeRenderEffect()
         } else null
     }
@@ -188,7 +191,7 @@ internal fun LyricsScreen(
         snapshotFlow { activeIndex.value }.collect { index ->
             if (index < 0) return@collect
             if (abs(index - focus.value) > 2.5f) focus.snapTo(index.toFloat())
-            else focus.animateTo(index.toFloat(), tween(420, easing = FastOutSlowInEasing))
+            else focus.animateTo(index.toFloat(), spring(dampingRatio = .88f, stiffness = Spring.StiffnessLow))
         }
     }
     // 自动滚动：把当前行放到焦点位置
@@ -333,11 +336,7 @@ internal fun LyricsScreen(
                                         scaleX = scale
                                         scaleY = scale
                                         renderEffect = if (blurLevels != null && b < .5f && distance > 0.5f) {
-                                            blurLevels[when {
-                                                distance < 1.5f -> 0
-                                                distance < 3.5f -> 1
-                                                else -> 2
-                                            }]
+                                            blurLevels[((distance - .5f) * 1.25f).toInt().coerceIn(0, blurLevels.lastIndex)]
                                         } else null
                                     } else {
                                         alpha = .92f
@@ -347,14 +346,30 @@ internal fun LyricsScreen(
                                 }
                                 .padding(vertical = 5.dp, horizontal = 4.dp)
                         ) {
-                            Text(
-                                text = line.originalText,
-                                color = TextMain,
-                                fontSize = 26.sp,
-                                lineHeight = 34.sp,
-                                letterSpacing = (-0.2).sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Box {
+                                // 底层：未唱到的暗色字
+                                Text(
+                                    text = line.originalText,
+                                    color = TextMain.copy(alpha = .35f),
+                                    fontSize = 26.sp,
+                                    lineHeight = 34.sp,
+                                    letterSpacing = (-0.2).sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                // 上层：按进度裁切的亮色字，只在绘制阶段读取进度，不触发重组
+                                Text(
+                                    text = line.originalText,
+                                    color = TextMain,
+                                    fontSize = 26.sp,
+                                    lineHeight = 34.sp,
+                                    letterSpacing = (-0.2).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.drawWithContent {
+                                        val fill = karaokeFill(index, lines, activeIndex, positionMs, synced)
+                                        clipRect(right = size.width * fill) { this@drawWithContent.drawContent() }
+                                    }
+                                )
+                            }
                             if (showTranslation && line.translatedText.isNotBlank()) {
                                 Text(
                                     text = line.translatedText,
@@ -398,7 +413,7 @@ private suspend fun LazyListState.centerOn(index: Int) {
     val target = start + (end - start) * FOCUS_ANCHOR
     val delta = item.offset + item.size / 2f - target
     if (abs(delta) < 1f) return
-    if (smooth) animateScrollBy(delta, tween(480, easing = FastOutSlowInEasing))
+    if (smooth) animateScrollBy(delta, spring(dampingRatio = .9f, stiffness = Spring.StiffnessLow))
     else scrollBy(delta)
 }
 
@@ -458,6 +473,21 @@ private fun LyricsFlowBackground(primary: Color, secondary: Color, tertiary: Col
     val b = rememberUpdatedState(secondary)
     val c = rememberUpdatedState(tertiary)
     Box(Modifier.fillMaxSize().ambientBackground(a, b, c, animate = animate, strength = 1.25f, extras = extras))
+}
+
+/** 当前行的演唱进度 0..1：从本行开始时间线性推进到下一行开始时间（LRC 无逐字时间，这里按整行近似）。非当前行恒为 1。 */
+private fun karaokeFill(
+    index: Int,
+    lines: List<LyricLine>,
+    active: State<Int>,
+    positionMs: () -> Long,
+    synced: Boolean,
+): Float {
+    if (!synced || active.value != index) return 1f
+    val start = lines[index].timeMs
+    val end = lines.getOrNull(index + 1)?.timeMs ?: (start + 4_000L)
+    if (end <= start) return 1f
+    return ((positionMs() + 120L - start).toFloat() / (end - start)).coerceIn(0f, 1f)
 }
 
 private fun lyricTime(ms: Long): String {

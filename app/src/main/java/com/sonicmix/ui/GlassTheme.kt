@@ -53,6 +53,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.runtime.staticCompositionLocalOf as scl
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -157,6 +161,9 @@ private val DarkPalette = SonicPalette(
 
 internal val LocalSonicPalette = staticCompositionLocalOf { DarkPalette }
 
+/** 当前歌曲的模糊封面底图；为 null 时回退到色块流光。 */
+internal val LocalArtworkBackdrop = staticCompositionLocalOf<ImageBitmap?> { null }
+
 // 为了让页面代码保持简洁，沿用原来的颜色名；它们现在会随主题自动切换。
 internal val Ink: Color @Composable get() = LocalSonicPalette.current.background
 internal val SurfaceCard: Color @Composable get() = LocalSonicPalette.current.glassSolid
@@ -229,7 +236,7 @@ private fun SonicPalette.withSystemColors(system: ColorScheme): SonicPalette = c
  * @param forceLight 没有音乐状态（还没有选中任何歌曲）时为 true：整套界面（文字、状态栏图标、玻璃材质）
  *                   统一切到浅色，配合 [ambientBackground] 的 idle 模式呈现「高级白」。
  */
-internal fun SonicTheme(mode: ThemeMode, forceLight: Boolean = false, content: @Composable () -> Unit) {
+internal fun SonicTheme(mode: ThemeMode, forceLight: Boolean = false, backdrop: ImageBitmap? = null, content: @Composable () -> Unit) {
     val dark = if (forceLight) false else when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
@@ -260,14 +267,14 @@ internal fun SonicTheme(mode: ThemeMode, forceLight: Boolean = false, content: @
     }
     CompositionLocalProvider(LocalSonicPalette provides palette) {
         MaterialTheme(colorScheme = palette.toColorScheme()) {
-            CompositionLocalProvider(LocalContentColor provides palette.textMain) {
+            CompositionLocalProvider(LocalContentColor provides palette.textMain, LocalArtworkBackdrop provides backdrop) {
                 content()
             }
         }
     }
 }
 
-/** 流光里的一团光：围绕 (cx, cy) 沿李萨如曲线漂移，频率取整数，循环时首尾无缝衔接。 */
+/** 流光里的一团色块：围绕 (cx, cy) 沿李萨如曲线缓慢漂移，频率取整数，循环首尾无缝衔接。 */
 private class FlowOrb(
     val cx: Float, val cy: Float,
     val ax: Float, val ay: Float,
@@ -276,19 +283,18 @@ private class FlowOrb(
     val radius: Float, val alpha: Float,
 )
 
+// 色块数量少、半径大、边缘极柔：靠大面积的相互渗透产生“晕染”感，而不是一颗颗发光的球。
 private val FlowOrbs = listOf(
-    FlowOrb(.22f, .16f, .34f, .22f, 1, 1, .00f, .25f, .95f, .80f),
-    FlowOrb(.82f, .30f, .26f, .28f, 1, 2, .30f, .00f, .90f, .76f),
-    FlowOrb(.26f, .72f, .34f, .24f, 2, 1, .55f, .10f, .98f, .72f),
-    FlowOrb(.80f, .86f, .28f, .24f, 1, 1, .80f, .60f, .85f, .68f),
-    FlowOrb(.50f, .48f, .30f, .30f, 1, 1, .15f, .65f, .70f, .58f),
-    FlowOrb(.12f, .50f, .30f, .26f, 2, 1, .40f, .20f, .75f, .62f),
-    FlowOrb(.90f, .62f, .24f, .30f, 1, 2, .70f, .35f, .78f, .62f),
+    FlowOrb(.20f, .18f, .30f, .20f, 1, 1, .00f, .25f, 1.10f, .85f),
+    FlowOrb(.82f, .28f, .26f, .24f, 1, 2, .30f, .00f, 1.05f, .80f),
+    FlowOrb(.28f, .74f, .32f, .22f, 2, 1, .55f, .10f, 1.15f, .78f),
+    FlowOrb(.80f, .84f, .26f, .22f, 1, 1, .80f, .60f, 1.00f, .72f),
+    FlowOrb(.52f, .50f, .28f, .26f, 1, 1, .15f, .65f, .95f, .62f),
 )
 
-private const val FLOW_PERIOD_MS = 14_000L
+private const val FLOW_PERIOD_MS = 16_000L
 
-/** 所有流光背景共用同一个时钟：主页、设置页、播放列表页在同一时刻的光团位置完全一致，页面切换时不会出现“断层”。 */
+/** 所有流光背景共用同一个时钟：页面切换时光团位置一致，不会断层。 */
 private fun flowClockPhase(): Float =
     (android.os.SystemClock.uptimeMillis() % FLOW_PERIOD_MS).toFloat() / FLOW_PERIOD_MS
 
@@ -303,12 +309,11 @@ private fun rememberFlowPhase(animate: Boolean): State<Float>? {
 }
 
 /**
- * 苹果式流光底景：几团大面积、柔边的彩色光在背景里缓慢漂移、呼吸、交融。
+ * 苹果式流光底景：大面积柔和色块缓慢漂移、相互晕染。
  *
- * - [tintA]/[tintB]/[tintC] 为空时使用当前主题的系统主题色；传入封面取色则光随歌曲变色。
- * - [idle] 为 true（没有音乐状态）时不画彩色光，而是呈现「高级白」：珍珠白底 + 极淡的冷暖柔光。
- * - [animate] 为 false 时停在当前位置，且不再触发重绘（被其它页面盖住或用户关闭动效时省电）。
- * - 相位与颜色都在绘制阶段读取：流动期间只重绘、不重组。
+ * - [tintA]/[tintB]/[tintC] 为空时使用当前主题色；传入封面取色则随歌曲变色。
+ * - [idle] 为 true（没有音乐状态）时呈现「高级白」：近乎纯白，只有极淡的雾色缓慢变化。
+ * - [animate] 为 false 时停在当前位置，不再重绘，省电。
  */
 @Composable
 internal fun Modifier.ambientBackground(
@@ -321,94 +326,67 @@ internal fun Modifier.ambientBackground(
     idle: Boolean = false,
 ): Modifier {
     val p = LocalSonicPalette.current
-    val phase = rememberFlowPhase(animate)
+    val art = LocalArtworkBackdrop.current
+    val phase = rememberFlowPhase(animate && art == null)
     val frozen = remember { floatArrayOf(flowClockPhase()) }
     return drawBehind {
         val t = if (phase != null) phase.value.also { frozen[0] = it } else frozen[0]
         if (idle) {
-            drawPremiumWhite(t)
+            drawIdleWhite(t)
             return@drawBehind
         }
-        drawRect(p.background)
         val w = size.width
         val h = size.height
+        if (art != null) {
+            // 模糊封面底图 + 轻遮罩，保证上层文字可读
+            drawImage(art, dstSize = IntSize(w.toInt(), h.toInt()), filterQuality = FilterQuality.Medium)
+            drawRect(if (p.dark) Color.Black.copy(alpha = .30f) else Color.White.copy(alpha = .14f))
+            return@drawBehind
+        }
         val r = maxOf(w, h)
+        val tau = (2.0 * PI).toFloat()
         val a = vividTint(tintA?.value ?: p.orbA, p.dark)
         val b = vividTint(tintB?.value ?: p.orbB, p.dark)
         val c = vividTint(tintC?.value ?: p.orbC, p.dark)
-        val tau = (2.0 * PI).toFloat()
-        val gain = if (p.dark) 1.35f else 1.2f
-        // 深色模式用“滤色”叠加：光团重叠处越叠越亮，黑底上颜色更鲜明；浅色模式用常规叠加
-        val blend = if (p.dark) BlendMode.Screen else BlendMode.SrcOver
-        // 底色先铺一层淡淡的主题色渐变，避免光团之间露出大块纯黑/纯灰
-        drawRect(Brush.verticalGradient(listOf(a.copy(alpha = if (p.dark) .30f else .20f), c.copy(alpha = if (p.dark) .24f else .16f))))
         val ex = extras?.value?.takeIf { it.size >= 3 }?.map { vividTint(it, p.dark) }
-        // 有封面额外色时：相邻光团色相错开，7 团光至少用上 6 种颜色；否则沿用主题色的混合
-        val cols = if (ex != null) listOf(a, ex[0], b, ex[1], c, ex[2], lerp(ex[0], ex[2], .5f))
-                   else listOf(a, b, c, lerp(a, b, .5f), lerp(b, c, .5f), lerp(a, c, .5f), a)
+        val cols = if (ex != null) listOf(a, ex[0], b, ex[1], c)
+                   else listOf(a, b, c, lerp(a, b, .5f), lerp(b, c, .5f))
+        // 底色：深色模式用近黑，浅色模式用极浅的雾白，色块在上面晕染
+        drawRect(if (p.dark) Color(0xFF060609) else Color(0xFFF7F7FA))
+        val blend = if (p.dark) BlendMode.Screen else BlendMode.SrcOver
+        val gain = (if (p.dark) .75f else .60f) * strength.coerceAtMost(1.3f)
         FlowOrbs.forEachIndexed { i, o ->
-            val color = cols[i % cols.size]
             val x = w * (o.cx + o.ax * sin(tau * (o.kx * t + o.px)))
             val y = h * (o.cy + o.ay * sin(tau * (o.ky * t + o.py)))
-            val breathe = 1f + .08f * sin(tau * (2f * t + o.px))
-            drawOrb(color, Offset(x, y), r * o.radius * breathe, (o.alpha * strength * gain).coerceAtMost(.96f), blend)
+            val breathe = 1f + .06f * sin(tau * (2f * t + o.px))
+            softBlob(cols[i % cols.size], Offset(x, y), r * o.radius * breathe, (o.alpha * gain).coerceAtMost(.9f), blend)
         }
-        // 斜向光带：沿对角线缓慢扫过整个界面，是“流光”最直观的部分
-        val sweep = (t % 1f) * 1.8f - .4f
-        val bandCenter = Offset(w * sweep, h * (1f - sweep))
-        val bandHalf = r * .55f
-        val bandColor = lerp(a, Color.White, if (p.dark) .30f else .55f)
-        val bandAlpha = (if (p.dark) .42f else .46f) * strength.coerceAtMost(1.3f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(bandColor.copy(alpha = bandAlpha), bandColor.copy(alpha = bandAlpha * .35f), Color.Transparent),
-                center = bandCenter,
-                radius = bandHalf,
-            ),
-            radius = bandHalf,
-            center = bandCenter,
-            blendMode = blend,
-        )
     }
 }
 
-/** 把封面取色统一调成“鲜明”：保证足够的饱和度，亮度落在既不发黑也不发白的区间；近乎灰色的颜色保持中性。 */
+/** 把封面取色统一调成鲜明但不刺眼：保证饱和度，亮度落在合适区间；近乎灰色的颜色保持中性。 */
 private fun vividTint(color: Color, dark: Boolean): Color {
     val hsl = FloatArray(3)
     androidx.core.graphics.ColorUtils.colorToHSL(color.toArgb(), hsl)
-    if (hsl[1] > .08f) hsl[1] = hsl[1].coerceIn(.62f, .98f)
-    hsl[2] = hsl[2].coerceIn(if (dark) .50f else .52f, if (dark) .66f else .68f)
+    if (hsl[1] > .08f) hsl[1] = hsl[1].coerceIn(.55f, .95f)
+    hsl[2] = hsl[2].coerceIn(if (dark) .50f else .58f, if (dark) .66f else .72f)
     return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
 }
 
-/** 「高级白」：珍珠白底，叠几团极淡的冷蓝 / 粉雾 / 薄荷光斑缓慢漂移，再扫过一道高光——干净、通透、有质感，但不带任何鲜艳色。 */
-private fun DrawScope.drawPremiumWhite(t: Float) {
-    val w = size.width
-    val h = size.height
-    val r = maxOf(w, h)
-    val tau = (2.0 * PI).toFloat()
-    drawRect(Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF6F7FC), Color(0xFFFCFCFE))))
-    drawOrb(Color(0xFFD9E2F7), Offset(w * (.88f + .06f * sin(tau * t)), h * (.16f + .05f * sin(tau * (t + .25f)))), r * .78f, .60f)
-    drawOrb(Color(0xFFF2E3F1), Offset(w * (.10f + .06f * sin(tau * (t + .50f))), h * (.80f + .05f * sin(tau * (t + .10f)))), r * .82f, .58f)
-    drawOrb(Color(0xFFDDF0EF), Offset(w * (.55f + .08f * sin(tau * (t + .75f))), h * (.52f + .06f * sin(tau * (2f * t)))), r * .60f, .40f)
-    val sweep = (t % 1f) * 1.8f - .4f
-    val center = Offset(w * sweep, h * (1f - sweep))
-    val half = r * .50f
+/**
+ * 柔和色块：多级缓动衰减（而不是两三个停止点的线性渐变），边缘没有可见的圆形轮廓，
+ * 这是“苹果式”晕染和普通径向渐变球最大的区别。
+ */
+private fun DrawScope.softBlob(color: Color, center: Offset, radius: Float, alpha: Float, blend: BlendMode) {
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(Color.White.copy(alpha = .95f), Color.White.copy(alpha = .30f), Color.Transparent),
-            center = center,
-            radius = half,
-        ),
-        radius = half,
-        center = center,
-    )
-}
-
-private fun DrawScope.drawOrb(color: Color, center: Offset, radius: Float, alpha: Float, blend: BlendMode = BlendMode.SrcOver) {
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * .62f), color.copy(alpha = alpha * .22f), Color.Transparent),
+            colorStops = arrayOf(
+                0f to color.copy(alpha = alpha),
+                .35f to color.copy(alpha = alpha * .72f),
+                .60f to color.copy(alpha = alpha * .34f),
+                .82f to color.copy(alpha = alpha * .09f),
+                1f to color.copy(alpha = 0f),
+            ),
             center = center,
             radius = radius,
         ),
@@ -416,6 +394,17 @@ private fun DrawScope.drawOrb(color: Color, center: Offset, radius: Float, alpha
         center = center,
         blendMode = blend,
     )
+}
+
+/** 「高级白」：近乎纯白，只有两团极淡的冷雾与暖雾缓慢呼吸，几乎察觉不到颜色，干净而有层次。 */
+private fun DrawScope.drawIdleWhite(t: Float) {
+    val w = size.width
+    val h = size.height
+    val r = maxOf(w, h)
+    val tau = (2.0 * PI).toFloat()
+    drawRect(Color.White)
+    softBlob(Color(0xFFE6ECF8), Offset(w * (.85f + .04f * sin(tau * t)), h * (.12f + .03f * sin(tau * (t + .3f)))), r * .85f, .45f, BlendMode.SrcOver)
+    softBlob(Color(0xFFF6EAF2), Offset(w * (.12f + .04f * sin(tau * (t + .6f))), h * (.86f + .03f * sin(tau * t))), r * .90f, .40f, BlendMode.SrcOver)
 }
 
 /**

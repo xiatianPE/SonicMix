@@ -75,6 +75,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import coil.compose.AsyncImage
 import com.sonicmix.AUDIO_OUTPUT_UNAVAILABLE_STATUS
 import com.sonicmix.audio.NativeAudio
@@ -141,6 +143,23 @@ internal fun extractArtworkColors(context: Context, uri: Uri?): ArtworkColors {
         }
     } catch (_: Throwable) {
         DefaultArtworkColors
+    }
+}
+
+/**
+ * 生成“模糊封面”底图：把封面缩到 24×24 再由绘制时双线性放大，得到不依赖 GPU 模糊的柔和晕染（与苹果/B 站歌词页同源）。
+ */
+internal fun loadBlurredArtwork(context: Context, uri: Uri?): ImageBitmap? {
+    if (uri == null) return null
+    return try {
+        val options = BitmapFactory.Options().apply { inSampleSize = 8 }
+        val src = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: return null
+        val small = android.graphics.Bitmap.createScaledBitmap(src, 24, 24, true)
+        if (small !== src) src.recycle()
+        small.asImageBitmap()
+    } catch (_: Throwable) {
+        null
     }
 }
 

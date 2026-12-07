@@ -164,6 +164,7 @@ fun SonicMixPlayerUi(
     var lyricsResult by remember { mutableStateOf(LyricsResult(emptyList(), false, "尚未加载")) }
     var lyricsLoading by remember { mutableStateOf(false) }
     var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
+    var artworkBlur by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     val artworkColorCache = remember(context) { mutableMapOf<String, ArtworkColors>() }
     val animatedPrimary = androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
     val animatedSecondary = androidx.compose.animation.animateColorAsState(artworkColors.secondary, tween(1300), label = "artwork-secondary")
@@ -177,6 +178,7 @@ fun SonicMixPlayerUi(
         artworkColors = artworkColorCache[key] ?: withContext(Dispatchers.IO) {
             extractArtworkColors(context, currentSong?.albumArtUri)
         }.also { artworkColorCache[key] = it }
+        artworkBlur = withContext(Dispatchers.IO) { loadBlurredArtwork(context, currentSong?.albumArtUri) }
     }
     val preferences = remember(context) {
         context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
@@ -276,7 +278,7 @@ fun SonicMixPlayerUi(
 
     // 没有音乐状态（还没有选中任何歌曲）时整套界面呈现「高级白」；用户在设置里显式选了深色则尊重选择。
     val idleWhite = current == null && themeMode != ThemeMode.DARK
-    SonicTheme(themeMode, forceLight = idleWhite) {
+    SonicTheme(themeMode, forceLight = idleWhite, backdrop = if (idleWhite) null else artworkBlur) {
         SharedTransitionLayout {
         // 纯净 Haze：不叠加白色/黑色/专辑色 Tint，让胶囊中心只显示实时模糊背景。
         val capsuleHazeStyle = HazeStyle(
