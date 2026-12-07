@@ -225,6 +225,20 @@ fun SonicMixPlayerUi(
         displayOrder[(queuePosition + 1) % displayOrder.size]
     } else tracks.indices.firstOrNull { it != currentIndex } ?: -1
     val next = tracks.getOrNull(nextIndex)
+    // 播放页位于 BoxWithConstraints（子组合）里，闭包捕获的普通参数可能停留在旧值：
+    // 日志显示外层已收到新曲目，播放页内部却仍是上一首。改为在子组合里通过 State 读取，保证随时最新。
+    val currentState = rememberUpdatedState(currentSong)
+    val nextState = rememberUpdatedState(next)
+    val tracksState = rememberUpdatedState(tracks)
+    val isPlayingState = rememberUpdatedState(isPlaying)
+    val isMixingState = rememberUpdatedState(isMixing)
+    val statusState = rememberUpdatedState(status)
+    val activeDeckState = rememberUpdatedState(activeDeck)
+    val hasDeckBState = rememberUpdatedState(hasDeckB)
+    val crossfadeState = rememberUpdatedState(crossfadeValue)
+    val autoMixState = rememberUpdatedState(autoMixEnabled)
+    val durationState = rememberUpdatedState(currentDurationMs)
+    val bpmState = rememberUpdatedState(bpmById)
     val indexById = remember(tracks) {
         HashMap<Long, Int>(tracks.size * 2).also { map -> tracks.forEachIndexed { index, track -> map[track.id] = index } }
     }
@@ -428,6 +442,18 @@ fun SonicMixPlayerUi(
                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                     )
                 ) {
+                    val current = currentState.value
+                    val next = nextState.value
+                    val tracks = tracksState.value
+                    val isPlaying = isPlayingState.value
+                    val isMixing = isMixingState.value
+                    val status = statusState.value
+                    val activeDeck = activeDeckState.value
+                    val hasDeckB = hasDeckBState.value
+                    val crossfadeValue = crossfadeState.value
+                    val autoMixEnabled = autoMixState.value
+                    val currentDurationMs = durationState.value
+                    val bpmById = bpmState.value
                     Box(
                         Modifier.fillMaxSize().ambientBackground(
                             tintA = animatedPrimary,
