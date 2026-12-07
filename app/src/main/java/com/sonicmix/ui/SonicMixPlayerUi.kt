@@ -303,7 +303,9 @@ fun SonicMixPlayerUi(
         )
         Box(Modifier.fillMaxSize()) {
             // 流光底景同时作为 Haze 源：胶囊后面始终有不透明的彩色内容可供高斯模糊与折射。
-            key(Unit) {
+            // Haze 源与底部栏的玻璃效果节点必须同批重建（搜索开合 / 首次播放时），
+            // 否则新建的效果节点取不到源图层，表现为模糊整体失效、背后的文字清晰可见。
+            key(showSearch, current != null) {
             Box(
                 Modifier.fillMaxSize()
                     .hazeSource(state = hazeState)
@@ -319,7 +321,7 @@ fun SonicMixPlayerUi(
             }
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                key(Unit) {
+                key(showSearch, current != null) {
                 LazyColumn(
                     state = libraryListState,
                     modifier = Modifier.fillMaxSize().hazeSource(state = hazeState),
