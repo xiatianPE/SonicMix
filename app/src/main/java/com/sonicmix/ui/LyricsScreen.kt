@@ -503,7 +503,7 @@ private fun LyricsFlowBackground(primary: Color, secondary: Color, tertiary: Col
     Box(Modifier.fillMaxSize().ambientBackground(a, b, c, animate = animate, strength = 1.25f, extras = extras))
 }
 
-/** 当前行的演唱进度 0..1：从本行开始时间线性推进到下一行开始时间（LRC 无逐字时间，这里按整行近似）。非当前行恒为 1。 */
+/** 当前行演唱进度 0..1。优先按真实逐字时间戳推进；普通 LRC 回退为整行时间估算。 */
 private fun karaokeFill(
     index: Int,
     lines: List<LyricLine>,
@@ -512,10 +512,32 @@ private fun karaokeFill(
     synced: Boolean,
 ): Float {
     if (!synced || active.value != index) return 1f
-    val start = lines[index].timeMs
+    val line = lines[index]
+    val now = positionMs() + 120L
+    val words = line.wordTimings
+    if (words.isNotEmpty()) {
+        val totalWeight = words.sumOf { it.text.length.coerceAtLeast(1) }.toFloat()
+        if (totalWeight <= 0f) return 1f
+        var completedWeight = 0f
+        words.forEachIndexed { wordIndex, word ->
+            val weight = word.text.length.coerceAtLeast(1).toFloat()
+            val nextStart = words.getOrNull(wordIndex + 1)?.timeMs
+                ?: (lines.getOrNull(index + 1)?.timeMs ?: (word.timeMs + 1_000L))
+            when {
+                now >= nextStart || nextStart <= word.timeMs -> completedWeight += weight
+                now >= word.timeMs -> {
+                    val wordProgress = ((now - word.timeMs).toFloat() /
+                        (nextStart - word.timeMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                    completedWeight += weight * wordProgress
+                }
+            }
+        }
+        return (completedWeight / totalWeight).coerceIn(0f, 1f)
+    }
+    val start = line.timeMs
     val end = lines.getOrNull(index + 1)?.timeMs ?: (start + 4_000L)
     if (end <= start) return 1f
-    return ((positionMs() + 120L - start).toFloat() / (end - start)).coerceIn(0f, 1f)
+    return ((now - start).toFloat() / (end - start)).coerceIn(0f, 1f)
 }
 
 private fun lyricTime(ms: Long): String {
