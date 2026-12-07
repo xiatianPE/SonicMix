@@ -420,7 +420,10 @@ fun SonicMixPlayerUi(
                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                     )
                 ) {
-                    ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras)
+                    AppleMusicFluidBackground(
+                        cover = current?.albumArtUri,
+                        modifier = Modifier.fillMaxSize()
+                    )
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .00f), Ink.copy(alpha = .08f), Ink.copy(alpha = .34f)))))
                     val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
                     val coverScale by animateFloatAsState(
