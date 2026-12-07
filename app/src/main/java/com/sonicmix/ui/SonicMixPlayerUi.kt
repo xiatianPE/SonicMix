@@ -814,6 +814,7 @@ fun SonicMixPlayerUi(
                     positionMs = positionMs,
                     durationMs = currentDurationMs,
                     isPlaying = isPlaying,
+                    status = status,
                     primary = artworkColors.primary,
                     secondary = artworkColors.secondary,
                     tertiary = artworkColors.tertiary,

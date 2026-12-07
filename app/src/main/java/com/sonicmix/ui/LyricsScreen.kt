@@ -5,6 +5,7 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import com.sonicmix.library.LyricLine
@@ -97,11 +98,47 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+import com.sonicmix.AppLog
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.min
 
 private val LyricTextColor: Color @Composable get() = TextMain
 
 /** 当前行在可视区域内的“焦点”位置（0 = 顶，1 = 底）。 */
 private const val FOCUS_ANCHOR = 0.36f
+
+/** 与主界面 LYRIC_LOOKAHEAD_MS 保持一致：抵消显示/输出延迟，让高亮更跟手。 */
+private const val WORD_LEAD_MS = 120L
+
+/** 切行时，当前行之后的每一行比上一行晚多少毫秒开始弹起（Apple Music 式“瀑布”错峰）。 */
+private const val STAGGER_MS = 34L
+private const val STAGGER_MAX_MS = 240L
+
+/** 歌词行位移用的弹簧：略带回弹，稳而不飘。 */
+private val LineSpring = spring<Float>(dampingRatio = 0.74f, stiffness = 190f)
+
+/** 逐字：当前字“弹起”与“落回”的弹簧。弹起更有弹性，落回更柔和。 */
+private val WordRiseSpring = spring<Float>(dampingRatio = 0.46f, stiffness = 420f)
+private val WordFallSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 220f)
 
 /** 与主界面底部胶囊一致的纯净 Haze 样式（只做高斯模糊，不叠色）。 */
 private val LyricsCapsuleHazeStyle = HazeStyle(
@@ -131,6 +168,7 @@ internal fun LyricsScreen(
     positionMs: () -> Long,
     durationMs: Long,
     isPlaying: Boolean,
+    status: String = "",
     primary: Color,
     secondary: Color,
     tertiary: Color,
@@ -192,13 +230,18 @@ internal fun LyricsScreen(
         snapshotFlow { activeIndex.value }.collect { index ->
             if (index < 0) return@collect
             if (abs(index - focus.value) > 2.5f) focus.snapTo(index.toFloat())
-            else focus.animateTo(index.toFloat(), spring(dampingRatio = .88f, stiffness = Spring.StiffnessLow))
+            else focus.animateTo(index.toFloat(), spring(dampingRatio = .72f, stiffness = 170f))
         }
     }
+    // 每一行一个位移弹簧：切行时列表瞬间滚到位，再让每一行从“旧位置”带着错峰弹回 0，
+    // 这就是 Apple Music 歌词那种一行一行弹上来的效果。
+    val shifts = remember(result) { List(lines.size) { Animatable(0f) } }
+    // 平滑后的播放进度（逐帧外推），逐字高亮靠它才能顺滑；原始进度只有 ~5fps
+    val smoothPos = rememberSmoothPositionMs(positionMs, isPlaying, enabled = synced && lines.isNotEmpty() && !loading)
     // 自动滚动：把当前行放到焦点位置
     LaunchedEffect(result) {
         snapshotFlow { activeIndex.value to userBrowsing }.collectLatest { (index, browsing) ->
-            if (index >= 0 && !browsing && lines.isNotEmpty()) listState.centerOn(index)
+            if (index >= 0 && !browsing && lines.isNotEmpty()) listState.centerOn(index, shifts)
         }
     }
 
@@ -316,16 +359,28 @@ internal fun LyricsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
-                        val sweepEdgeColor = TextMain
+                        val bright = TextMain
+                        val itemInteraction = remember { MutableInteractionSource() }
+                        val pressed by itemInteraction.collectIsPressedAsState()
+                        val pressScale by animateFloatAsState(
+                            targetValue = if (pressed && synced) .965f else 1f,
+                            animationSpec = spring(dampingRatio = .5f, stiffness = Spring.StiffnessMedium),
+                            label = "lyricLinePress"
+                        )
                         Column(
                             Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable(enabled = synced) {
+                                .clickable(
+                                    interactionSource = itemInteraction,
+                                    indication = null,
+                                    enabled = synced
+                                ) {
                                     onSeek(line.timeMs)
                                     userBrowsing = false
                                 }
                                 .graphicsLayer {
                                     val b = browse.value
+                                    translationY = shifts.getOrNull(index)?.value ?: 0f
                                     if (synced) {
                                         val distance = abs(index - focus.value)
                                         val near = (1f - distance).coerceIn(0f, 1f)
@@ -333,8 +388,8 @@ internal fun LyricsScreen(
                                         val restAlpha = .52f - .24f * far + .48f * near
                                         val restScale = .93f + .07f * near
                                         // 浏览时平滑过渡到“全部清晰”，自动滚动时 b 恒为 0，层次保持
-                                        alpha = restAlpha + (.9f + .1f * near - restAlpha) * b
-                                        val scale = restScale + (1f - restScale) * b
+                                        alpha = (restAlpha + (.9f + .1f * near - restAlpha) * b).coerceIn(0f, 1f)
+                                        val scale = (restScale + (1f - restScale) * b) * pressScale
                                         scaleX = scale
                                         scaleY = scale
                                         renderEffect = if (blurLevels != null && b < .5f && distance > 0.5f) {
@@ -342,62 +397,23 @@ internal fun LyricsScreen(
                                         } else null
                                     } else {
                                         alpha = .92f
+                                        scaleX = pressScale
+                                        scaleY = pressScale
                                         renderEffect = null
                                     }
                                     transformOrigin = TransformOrigin(0f, .5f)
                                 }
                                 .padding(vertical = 5.dp, horizontal = 4.dp)
                         ) {
-                            Box {
-                                // 底层：未唱到的暗色字
-                                Text(
-                                    text = line.originalText,
-                                    color = TextMain.copy(alpha = .35f),
-                                    fontSize = 26.sp,
-                                    lineHeight = 34.sp,
-                                    letterSpacing = (-0.2).sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                // 上层：按进度裁切的亮色字，只在绘制阶段读取进度，不触发重组
-                                Text(
-                                    text = line.originalText,
-                                    color = TextMain,
-                                    fontSize = 26.sp,
-                                    lineHeight = 34.sp,
-                                    letterSpacing = (-0.2).sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.drawWithContent {
-                                        val fill = karaokeFill(index, lines, activeIndex, positionMs, synced)
-                                        val revealRight = size.width * fill
-                                        // 逐行高亮保留原有的低成本裁切；在扫光前沿加一条柔和的
-                                        // 羽化亮边，让文字高亮不再像硬切遮罩。
-                                        clipRect(right = revealRight) {
-                                            this@drawWithContent.drawContent()
-                                        }
-                                        if (synced && activeIndex.value == index && fill > 0f && fill < 1f) {
-                                            val edgeWidth = 18.dp.toPx()
-                                            val edgeLeft = (revealRight - edgeWidth).coerceAtLeast(0f)
-                                            drawRect(
-                                                brush = Brush.horizontalGradient(
-                                                    colors = listOf(
-                                                        Color.Transparent,
-                                                        sweepEdgeColor.copy(alpha = .10f),
-                                                        sweepEdgeColor.copy(alpha = .22f),
-                                                        Color.Transparent
-                                                    ),
-                                                    startX = edgeLeft,
-                                                    endX = revealRight + edgeWidth * .35f
-                                                ),
-                                                topLeft = Offset(edgeLeft, 0f),
-                                                size = androidx.compose.ui.geometry.Size(
-                                                    (edgeWidth * 1.35f).coerceAtMost(size.width - edgeLeft),
-                                                    size.height
-                                                )
-                                            )
-                                        }
-                                    }
-                                )
-                            }
+                            KaraokeLineText(
+                                line = line,
+                                nextLineStartMs = lines.getOrNull(index + 1)?.timeMs,
+                                index = index,
+                                synced = synced,
+                                activeIndex = activeIndex,
+                                smoothPos = smoothPos,
+                                bright = bright,
+                            )
                             if (showTranslation && line.translatedText.isNotBlank()) {
                                 Text(
                                     text = line.translatedText,
@@ -422,27 +438,211 @@ internal fun LyricsScreen(
                 onSeek = onSeek,
                 onTogglePlayback = onTogglePlayback
             )
+            // 播放/恢复输出的状态在歌词页也要看得到，否则点了播放没有任何反馈
+            if (status.isNotBlank() && status != "已暂停") {
+                Text(
+                    status, color = Muted, fontSize = 11.sp, maxLines = 1,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
             }
         }
     }
 }
 
-/** 把第 [index] 行滚动到列表“焦点位置”；不在屏幕内时先跳转再微调。 */
-private suspend fun LazyListState.centerOn(index: Int) {
-    var smooth = true
+
+/** 把第 [index] 行滚动到焦点位置。滚动瞬间完成，每一行从旧位置用弹簧弹回新位置，并按距离错峰。 */
+private suspend fun LazyListState.centerOn(index: Int, shifts: List<Animatable<Float, AnimationVector1D>>) {
+    val visibleBefore = layoutInfo.visibleItemsInfo.map { it.index }
     var item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
     if (item == null) {
+        // 目标不在屏幕内：直接跳过去，不做弹簧位移
+        shifts.forEach { it.snapTo(0f) }
         scrollToItem(index)
         item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return
-        smooth = false
+        val start = layoutInfo.viewportStartOffset
+        val end = layoutInfo.viewportEndOffset
+        val target = start + (end - start) * FOCUS_ANCHOR
+        val fix = item.offset + item.size / 2f - target
+        if (abs(fix) >= 1f) scrollBy(fix)
+        return
     }
     val start = layoutInfo.viewportStartOffset
     val end = layoutInfo.viewportEndOffset
     val target = start + (end - start) * FOCUS_ANCHOR
     val delta = item.offset + item.size / 2f - target
     if (abs(delta) < 1f) return
-    if (smooth) animateScrollBy(delta, spring(dampingRatio = .9f, stiffness = Spring.StiffnessLow))
-    else scrollBy(delta)
+    // 先把可见行“钉”在旧位置，再瞬间滚动；随后每行弹回 0
+    visibleBefore.forEach { i -> shifts.getOrNull(i)?.snapTo(-delta) }
+    scrollBy(delta)
+    coroutineScope {
+        visibleBefore.forEach { i ->
+            val anim = shifts.getOrNull(i) ?: return@forEach
+            launch {
+                delay(min(abs(i - index) * STAGGER_MS, STAGGER_MAX_MS))
+                anim.animateTo(0f, LineSpring)
+            }
+        }
+    }
+}
+
+/**
+ * 平滑播放进度：播放时每帧外推（进度原本约 200ms 才更新一次，逐字动画会一顿一顿），
+ * 暂停或拖动时直接跟随真实进度。只在绘制阶段读取，不会触发歌词列表重组。
+ */
+@Composable
+private fun rememberSmoothPositionMs(positionMs: () -> Long, isPlaying: Boolean, enabled: Boolean): () -> Long {
+    val smooth = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(isPlaying, enabled) {
+        if (!enabled) return@LaunchedEffect
+        if (!isPlaying) {
+            snapshotFlow { positionMs() }.collect { smooth.longValue = it }
+            return@LaunchedEffect
+        }
+        var anchorPos = positionMs()
+        var anchorNanos = -1L
+        smooth.longValue = anchorPos
+        while (true) {
+            withFrameNanos { now ->
+                val raw = positionMs()
+                if (anchorNanos < 0L || raw != anchorPos) {
+                    anchorPos = raw
+                    anchorNanos = now
+                }
+                val elapsedMs = ((now - anchorNanos) / 1_000_000L).coerceIn(0L, 400L)
+                smooth.longValue = anchorPos + elapsedMs
+            }
+        }
+    }
+    return { smooth.longValue }
+}
+
+/** 逐字高亮行。有逐字时间戳：每个字独立扫光，并在开唱时“弹起”；普通 LRC 退化为整行扫光。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KaraokeLineText(
+    line: LyricLine,
+    nextLineStartMs: Long?,
+    index: Int,
+    synced: Boolean,
+    activeIndex: State<Int>,
+    smoothPos: () -> Long,
+    bright: Color,
+) {
+    val style = TextStyle(
+        fontSize = 26.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.2).sp,
+        fontWeight = FontWeight.Bold,
+    )
+    val words = line.wordTimings
+
+    if (words.isEmpty()) {
+        Box {
+            Text(line.originalText, color = bright.copy(alpha = .35f), style = style)
+            Text(
+                line.originalText, color = bright, style = style,
+                modifier = Modifier.drawWithContent {
+                    val fill = lineFill(index, activeIndex, synced, line, nextLineStartMs, smoothPos())
+                    clipRect(right = size.width * fill) { this@drawWithContent.drawContent() }
+                }
+            )
+        }
+        return
+    }
+
+    // 每个字一个弹簧：开唱时放大、上浮，再弹回。只在有逐字时间戳时启用。
+    val pops = remember(line) { List(words.size) { Animatable(0f) } }
+    LaunchedEffect(line, synced) {
+        if (!synced) return@LaunchedEffect
+        var started = -1
+        snapshotFlow { if (activeIndex.value == index) smoothPos() else Long.MIN_VALUE }
+            .collect { now ->
+                if (now == Long.MIN_VALUE) return@collect
+                val count = words.count { it.timeMs <= now + WORD_LEAD_MS }
+                if (started < 0) {
+                    // 第一次进入（或从中间 seek 进来）：已唱过的字不再弹
+                    started = count
+                    return@collect
+                }
+                if (count < started) {
+                    // 回拖：把弹起的字复位
+                    started = count
+                    pops.forEach { it.snapTo(0f) }
+                    return@collect
+                }
+                while (started < count) {
+                    val i = started++
+                    launch {
+                        pops[i].animateTo(1f, WordRiseSpring)
+                        pops[i].animateTo(0f, WordFallSpring)
+                    }
+                }
+            }
+    }
+
+    FlowRow {
+        words.forEachIndexed { wi, word ->
+            if (wi > 0 && needsSpace(words[wi - 1].text, word.text)) Spacer(Modifier.width(6.dp))
+            val nextStart = words.getOrNull(wi + 1)?.timeMs
+                ?: nextLineStartMs ?: (word.timeMs + 1_000L)
+            Box(
+                Modifier.graphicsLayer {
+                    val p = pops[wi].value
+                    val s = 1f + .07f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = -3.dp.toPx() * p
+                    transformOrigin = TransformOrigin(.5f, 1f)
+                }
+            ) {
+                Text(word.text, color = bright.copy(alpha = .35f), style = style)
+                Text(
+                    word.text, color = bright, style = style,
+                    modifier = Modifier.drawWithContent {
+                        val fill = wordFill(index, activeIndex, synced, word.timeMs, nextStart, smoothPos())
+                        clipRect(right = size.width * fill) { this@drawWithContent.drawContent() }
+                    }
+                )
+            }
+        }
+    }
+}
+
+private fun needsSpace(prev: String, next: String): Boolean {
+    if (prev.isEmpty() || next.isEmpty()) return false
+    val a = prev.last()
+    val b = next.first()
+    return a.code < 128 && b.code < 128 && a.isLetterOrDigit() && b.isLetterOrDigit()
+}
+
+/** 整行扫光的比例：已唱过的行全亮，未唱的行全暗，当前行按时间线性推进。 */
+private fun lineFill(
+    index: Int, active: State<Int>, synced: Boolean, line: LyricLine, nextStart: Long?, positionMs: Long,
+): Float {
+    if (!synced) return 1f
+    val cur = active.value
+    if (index < cur) return 1f
+    if (index > cur) return 0f
+    val start = line.timeMs
+    val end = nextStart ?: (start + 4_000L)
+    if (end <= start) return 1f
+    return ((positionMs + WORD_LEAD_MS - start).toFloat() / (end - start)).coerceIn(0f, 1f)
+}
+
+/** 单个字的扫光比例。 */
+private fun wordFill(
+    index: Int, active: State<Int>, synced: Boolean, wordStart: Long, wordEnd: Long, positionMs: Long,
+): Float {
+    if (!synced) return 1f
+    val cur = active.value
+    if (index < cur) return 1f
+    if (index > cur) return 0f
+    val now = positionMs + WORD_LEAD_MS
+    if (now >= wordEnd) return 1f
+    if (now <= wordStart) return 0f
+    return ((now - wordStart).toFloat() / (wordEnd - wordStart).coerceAtLeast(1L)).coerceIn(0f, 1f)
 }
 
 @Composable
@@ -501,43 +701,6 @@ private fun LyricsFlowBackground(primary: Color, secondary: Color, tertiary: Col
     val b = rememberUpdatedState(secondary)
     val c = rememberUpdatedState(tertiary)
     Box(Modifier.fillMaxSize().ambientBackground(a, b, c, animate = animate, strength = 1.25f, extras = extras))
-}
-
-/** 当前行演唱进度 0..1。优先按真实逐字时间戳推进；普通 LRC 回退为整行时间估算。 */
-private fun karaokeFill(
-    index: Int,
-    lines: List<LyricLine>,
-    active: State<Int>,
-    positionMs: () -> Long,
-    synced: Boolean,
-): Float {
-    if (!synced || active.value != index) return 1f
-    val line = lines[index]
-    val now = positionMs() + 120L
-    val words = line.wordTimings
-    if (words.isNotEmpty()) {
-        val totalWeight = words.sumOf { it.text.length.coerceAtLeast(1) }.toFloat()
-        if (totalWeight <= 0f) return 1f
-        var completedWeight = 0f
-        words.forEachIndexed { wordIndex, word ->
-            val weight = word.text.length.coerceAtLeast(1).toFloat()
-            val nextStart = words.getOrNull(wordIndex + 1)?.timeMs
-                ?: (lines.getOrNull(index + 1)?.timeMs ?: (word.timeMs + 1_000L))
-            when {
-                now >= nextStart || nextStart <= word.timeMs -> completedWeight += weight
-                now >= word.timeMs -> {
-                    val wordProgress = ((now - word.timeMs).toFloat() /
-                        (nextStart - word.timeMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
-                    completedWeight += weight * wordProgress
-                }
-            }
-        }
-        return (completedWeight / totalWeight).coerceIn(0f, 1f)
-    }
-    val start = line.timeMs
-    val end = lines.getOrNull(index + 1)?.timeMs ?: (start + 4_000L)
-    if (end <= start) return 1f
-    return ((now - start).toFloat() / (end - start)).coerceIn(0f, 1f)
 }
 
 private fun lyricTime(ms: Long): String {
