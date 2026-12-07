@@ -130,6 +130,7 @@ internal fun LyricsScreen(
     primary: Color,
     secondary: Color,
     tertiary: Color,
+    extras: State<List<Color>>? = null,
     showTranslation: Boolean,
     flowMotion: Boolean = true,
     onToggleTranslation: () -> Unit,
@@ -199,7 +200,7 @@ internal fun LyricsScreen(
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().hazeSource(state = hazeState)) {
-        LyricsFlowBackground(primary, secondary, tertiary, flowMotion)
+        LyricsFlowBackground(primary, secondary, tertiary, flowMotion, extras)
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -452,11 +453,11 @@ private fun LyricsTransportControls(
 }
 
 @Composable
-private fun LyricsFlowBackground(primary: Color, secondary: Color, tertiary: Color, animate: Boolean) {
+private fun LyricsFlowBackground(primary: Color, secondary: Color, tertiary: Color, animate: Boolean, extras: State<List<Color>>? = null) {
     val a = rememberUpdatedState(primary)
     val b = rememberUpdatedState(secondary)
     val c = rememberUpdatedState(tertiary)
-    Box(Modifier.fillMaxSize().ambientBackground(a, b, c, animate = animate, strength = 1.25f))
+    Box(Modifier.fillMaxSize().ambientBackground(a, b, c, animate = animate, strength = 1.25f, extras = extras))
 }
 
 private fun lyricTime(ms: Long): String {

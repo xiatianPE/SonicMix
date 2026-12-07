@@ -168,6 +168,10 @@ fun SonicMixPlayerUi(
     val animatedPrimary = androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
     val animatedSecondary = androidx.compose.animation.animateColorAsState(artworkColors.secondary, tween(1300), label = "artwork-secondary")
     val animatedTertiary = androidx.compose.animation.animateColorAsState(artworkColors.tertiary, tween(1500), label = "artwork-tertiary")
+    val animatedExtra1 = androidx.compose.animation.animateColorAsState(artworkColors.extras.getOrElse(0) { artworkColors.primary }, tween(1200), label = "artwork-extra1")
+    val animatedExtra2 = androidx.compose.animation.animateColorAsState(artworkColors.extras.getOrElse(1) { artworkColors.secondary }, tween(1400), label = "artwork-extra2")
+    val animatedExtra3 = androidx.compose.animation.animateColorAsState(artworkColors.extras.getOrElse(2) { artworkColors.tertiary }, tween(1600), label = "artwork-extra3")
+    val animatedExtras = remember { derivedStateOf { listOf(animatedExtra1.value, animatedExtra2.value, animatedExtra3.value) } }
     LaunchedEffect(currentSong?.id, currentSong?.albumArtUri) {
         val key = currentSong?.albumArtUri?.toString().orEmpty()
         artworkColors = artworkColorCache[key] ?: withContext(Dispatchers.IO) {
@@ -301,6 +305,7 @@ fun SonicMixPlayerUi(
                         tintA = if (current != null) animatedPrimary else null,
                         tintB = if (current != null) animatedSecondary else null,
                         tintC = if (current != null) animatedTertiary else null,
+                        extras = if (current != null) animatedExtras else null,
                         animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
                         strength = 1.3f,
                     )
@@ -406,8 +411,8 @@ fun SonicMixPlayerUi(
                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                     )
                 ) {
-                    ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion)
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .04f), Ink.copy(alpha = .40f), Ink.copy(alpha = .88f)))))
+                    ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .00f), Ink.copy(alpha = .22f), Ink.copy(alpha = .62f)))))
                     val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
                     val coverScale by animateFloatAsState(
                         targetValue = if (isPlaying && coverMotion) 1f else .97f,
@@ -757,6 +762,7 @@ fun SonicMixPlayerUi(
                     primary = artworkColors.primary,
                     secondary = artworkColors.secondary,
                     tertiary = artworkColors.tertiary,
+                    extras = animatedExtras,
                     showTranslation = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual",
                     flowMotion = flowMotion,
                     onToggleTranslation = {
@@ -781,7 +787,7 @@ fun SonicMixPlayerUi(
                     playlists = updated
                     PlaylistStore.save(context, updated)
                 }
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion).statusBarsPadding().navigationBarsPadding()) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras).statusBarsPadding().navigationBarsPadding()) {
                     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             GlassIconButton(Icons.Rounded.ArrowBack, "返回", {
@@ -953,7 +959,7 @@ fun SonicMixPlayerUi(
                 enter = androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(tween(300)) { it / 7 },
                 exit = androidx.compose.animation.fadeOut(tween(160)) + androidx.compose.animation.slideOutVertically(tween(220)) { it / 7 },
             ) {
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion)) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras)) {
                     Column(
                         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                             .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
@@ -1346,7 +1352,7 @@ fun SonicMixPlayerUi(
             ) {
                 DeveloperScreen(
                     onBack = { showDeveloper = false },
-                    modifier = Modifier.ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = false),
+                    modifier = Modifier.ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = false, extras = animatedExtras),
                 )
             }
         }

@@ -266,10 +266,13 @@ private class FlowOrb(
 )
 
 private val FlowOrbs = listOf(
-    FlowOrb(.20f, .16f, .22f, .14f, 1, 1, .00f, .25f, .85f, .46f),
-    FlowOrb(.84f, .30f, .16f, .20f, 1, 2, .30f, .00f, .80f, .40f),
-    FlowOrb(.26f, .74f, .24f, .14f, 2, 1, .55f, .10f, .88f, .38f),
-    FlowOrb(.82f, .88f, .18f, .16f, 1, 1, .80f, .60f, .72f, .34f),
+    FlowOrb(.22f, .16f, .34f, .22f, 1, 1, .00f, .25f, .95f, .72f),
+    FlowOrb(.82f, .30f, .26f, .28f, 1, 2, .30f, .00f, .90f, .66f),
+    FlowOrb(.26f, .72f, .34f, .24f, 2, 1, .55f, .10f, .98f, .62f),
+    FlowOrb(.80f, .86f, .28f, .24f, 1, 1, .80f, .60f, .85f, .58f),
+    FlowOrb(.50f, .48f, .30f, .30f, 1, 1, .15f, .65f, .70f, .50f),
+    FlowOrb(.12f, .50f, .30f, .26f, 2, 1, .40f, .20f, .75f, .52f),
+    FlowOrb(.90f, .62f, .24f, .30f, 1, 2, .70f, .35f, .78f, .52f),
 )
 
 /**
@@ -286,13 +289,14 @@ internal fun Modifier.ambientBackground(
     tintC: State<Color>? = null,
     animate: Boolean = true,
     strength: Float = 1f,
+    extras: State<List<Color>>? = null,
 ): Modifier {
     val p = LocalSonicPalette.current
     val phase: State<Float>? = if (animate) {
         rememberInfiniteTransition(label = "flowing-light").animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(28_000, easing = LinearEasing)),
+            animationSpec = infiniteRepeatable(tween(14_000, easing = LinearEasing)),
             label = "flowing-light-phase",
         )
     } else null
@@ -307,24 +311,38 @@ internal fun Modifier.ambientBackground(
         val b = softTint(tintB?.value ?: p.orbB, p.dark)
         val c = softTint(tintC?.value ?: p.orbC, p.dark)
         val tau = (2.0 * PI).toFloat()
-        val gain = if (p.dark) .85f else 1f
+        val gain = if (p.dark) 1.1f else 1.15f
+        val ex = extras?.value?.takeIf { it.size >= 3 }?.map { softTint(it, p.dark) }
+        // 有封面额外色时：相邻光团色相错开，7 团光至少用上 6 种颜色；否则沿用主题色的混合
+        val cols = if (ex != null) listOf(a, ex[0], b, ex[1], c, ex[2], lerp(ex[0], ex[2], .5f))
+                   else listOf(a, b, c, lerp(a, b, .5f), lerp(b, c, .5f), lerp(a, c, .5f), a)
         FlowOrbs.forEachIndexed { i, o ->
-            val color = when (i) {
-                0 -> a
-                1 -> b
-                2 -> c
-                else -> lerp(a, b, .5f)
-            }
+            val color = cols[i % cols.size]
             val x = w * (o.cx + o.ax * sin(tau * (o.kx * t + o.px)))
             val y = h * (o.cy + o.ay * sin(tau * (o.ky * t + o.py)))
             val breathe = 1f + .08f * sin(tau * (2f * t + o.px))
-            drawOrb(color, Offset(x, y), r * o.radius * breathe, (o.alpha * strength * gain).coerceAtMost(.85f))
+            drawOrb(color, Offset(x, y), r * o.radius * breathe, (o.alpha * strength * gain).coerceAtMost(.95f))
         }
+        // 斜向光带：沿对角线缓慢扫过整个界面，是“流光”最直观的部分
+        val sweep = ((t * 1.0f) % 1f) * 1.8f - .4f
+        val bandCenter = Offset(w * sweep, h * (1f - sweep))
+        val bandHalf = r * .55f
+        val bandColor = lerp(a, Color.White, if (p.dark) .35f else .6f)
+        val bandAlpha = (if (p.dark) .30f else .42f) * strength.coerceAtMost(1.3f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(bandColor.copy(alpha = bandAlpha), bandColor.copy(alpha = bandAlpha * .35f), Color.Transparent),
+                center = bandCenter,
+                radius = bandHalf,
+            ),
+            radius = bandHalf,
+            center = bandCenter,
+        )
     }
 }
 
 private fun softTint(color: Color, dark: Boolean): Color =
-    lerp(color, Color.White, if (dark) .10f else .45f)
+    lerp(color, Color.White, if (dark) .04f else .22f)
 
 private fun DrawScope.drawOrb(color: Color, center: Offset, radius: Float, alpha: Float) {
     drawCircle(
