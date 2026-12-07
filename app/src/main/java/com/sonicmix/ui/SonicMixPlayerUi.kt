@@ -134,17 +134,19 @@ fun SonicMixPlayerUi(
     onRetryAudioOutput: () -> Unit,
     onRefresh: () -> Unit,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var showSearch by rememberSaveable { mutableStateOf(false) }
-    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
-    var showSettings by rememberSaveable { mutableStateOf(false) }
-    var showDeveloper by rememberSaveable { mutableStateOf(false) }
-    var showPlaylists by rememberSaveable { mutableStateOf(false) }
-    var selectedPlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
-    var showCreatePlaylist by rememberSaveable { mutableStateOf(false) }
-    var showAddTracks by rememberSaveable { mutableStateOf(false) }
-    var renamingPlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
-    var playlistName by rememberSaveable { mutableStateOf("") }
+    // 页面 / 覆盖层状态集中在 OverlayState；下面用属性委托保留原来的局部变量名，读写点无需改动。
+    val ui = rememberOverlayState()
+    var query by ui::query
+    var showSearch by ui::showSearch
+    var showNowPlaying by ui::showNowPlaying
+    var showSettings by ui::showSettings
+    var showDeveloper by ui::showDeveloper
+    var showPlaylists by ui::showPlaylists
+    var selectedPlaylistId by ui::selectedPlaylistId
+    var showCreatePlaylist by ui::showCreatePlaylist
+    var showAddTracks by ui::showAddTracks
+    var renamingPlaylistId by ui::renamingPlaylistId
+    var playlistName by ui::playlistName
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
     var trackChangeDirection by remember { mutableIntStateOf(1) }
@@ -153,7 +155,7 @@ fun SonicMixPlayerUi(
     val libraryListState = rememberLazyListState() // 提到 key 外面，重建列表时滚动位置不丢
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
-    var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var showLyrics by ui::showLyrics
     var showOutputDeviceMenu by remember { mutableStateOf(false) }
     var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(-1) }
     var switchingOutputDevice by remember { mutableStateOf(false) }
@@ -250,22 +252,7 @@ fun SonicMixPlayerUi(
         ).joinToString("\n").ifBlank { if (lyricsLoading) "正在获取歌词…" else "暂无双语歌词" }
         else -> current?.artist.orEmpty()
     }
-    fun closeSearch() {
-        showSearch = false
-        query = ""
-    }
-
-    BackHandler(enabled = showSearch || showLyrics || showDeveloper || showSettings || showPlaylists || showNowPlaying) {
-        when {
-            showDeveloper -> showDeveloper = false
-            showSearch -> closeSearch()
-            showLyrics -> showLyrics = false
-            showSettings -> showSettings = false
-            showPlaylists && selectedPlaylistId != null -> selectedPlaylistId = null
-            showPlaylists -> showPlaylists = false
-            else -> showNowPlaying = false
-        }
-    }
+    BackHandler(enabled = ui.hasOverlay) { ui.back() }
 
     fun skipNextWithFeedback() {
         trackChangeDirection = 1
@@ -305,7 +292,7 @@ fun SonicMixPlayerUi(
             // 流光底景同时作为 Haze 源：胶囊后面始终有不透明的彩色内容可供高斯模糊与折射。
             // Haze 源与底部栏的玻璃效果节点必须同批重建（搜索开合 / 首次播放时），
             // 否则新建的效果节点取不到源图层，表现为模糊整体失效、背后的文字清晰可见。
-            key(if (GlassDebug.rebuildGlass) showSearch to (current != null) else Unit) {
+            key(showSearch, current != null) {
             Box(
                 Modifier.fillMaxSize()
                     .hazeSource(state = hazeState)
@@ -314,14 +301,14 @@ fun SonicMixPlayerUi(
                         tintA = if (current != null) animatedPrimary else null,
                         tintB = if (current != null) animatedSecondary else null,
                         tintC = if (current != null) animatedTertiary else null,
-                        animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics || (GlassDebug.pauseFlowWhileSearching && showSearch)),
+                        animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
                         strength = 1.3f,
                     )
             )
             }
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                key(if (GlassDebug.rebuildGlass) showSearch to (current != null) else Unit) {
+                key(showSearch, current != null) {
                 LazyColumn(
                     state = libraryListState,
                     modifier = Modifier.fillMaxSize().hazeSource(state = hazeState),
@@ -398,7 +385,7 @@ fun SonicMixPlayerUi(
                 uiScope = uiScope,
                 onOpenSettings = { showSettings = true },
                 onOpenSearch = { showSearch = true },
-                onCloseSearch = { closeSearch() },
+                onCloseSearch = { ui.closeSearch() },
                 onQueryChange = { query = it },
                 onOpenNowPlaying = { showNowPlaying = true },
                 onTogglePlayback = onTogglePlayback,
@@ -1088,32 +1075,6 @@ fun SonicMixPlayerUi(
                                 description = "背景光晕缓慢流动；关闭可省电",
                                 checked = flowMotion,
                                 onCheckedChange = { flowMotion = it; savePreference("flow_motion", it) }
-                            )
-                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
-                            Text("玻璃模糊调试（临时）", color = Muted, fontSize = 11.sp)
-                            Spacer(Modifier.height(8.dp))
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.AutoAwesome,
-                                title = "关闭水滴折射",
-                                description = "只保留高斯模糊，用来判断是不是折射着色器导致",
-                                checked = GlassDebug.noRefraction,
-                                onCheckedChange = { GlassDebug.noRefraction = it }
-                            )
-                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.AutoAwesome,
-                                title = "搜索/播放时重建玻璃",
-                                description = "默认开；关闭后恢复为不重建，用来对比",
-                                checked = GlassDebug.rebuildGlass,
-                                onCheckedChange = { GlassDebug.rebuildGlass = it }
-                            )
-                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.AutoAwesome,
-                                title = "搜索时暂停流光",
-                                description = "搜索页打开期间暂停背景动画",
-                                checked = GlassDebug.pauseFlowWhileSearching,
-                                onCheckedChange = { GlassDebug.pauseFlowWhileSearching = it }
                             )
                         }
                         Spacer(Modifier.height(24.dp))

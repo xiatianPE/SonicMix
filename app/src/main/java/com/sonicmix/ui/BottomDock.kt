@@ -144,7 +144,7 @@ internal fun SharedTransitionScope.BottomDock(
             // 搜索期间开始播放时 current 由 null 变为非空，胶囊的玻璃节点是在 alpha≈0 的图层里首次创建的，
             // 返回后 Haze 不会重新取景；因此把 current 是否存在也加入 key，并且 alpha 不再降到 0
             // （alpha==0 时整层被跳过绘制，Haze/AGSL 的缓存图层得不到刷新）。
-            key(if (GlassDebug.rebuildGlass) showSearch to (current != null) else Unit) {
+            key(showSearch, current != null) {
             Row(
                 Modifier.fillMaxWidth().graphicsLayer {
                     alpha = dockContentProgress.coerceAtLeast(0.01f)
