@@ -970,7 +970,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         isPlaying = false
         lastClock = 0L
         if (engineStarted) audioEngine.setPaused(true)
+
+        // Publish the selected track immediately. Do not wait for output startup,
+        // decoder creation, or PCM prebuffering: otherwise the UI keeps showing
+        // the previous song (including its artwork-derived fluid colors).
+        positionMs = startPositionMs.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
+        positionBaseMs = positionMs
+        deckBPositionMs = 0L
         status = "正在启动音频输出…"
+        onTrackChanged(track, index, source, progressOriginMs = positionMs, persistSession = false)
+
         activityScope.launch {
             val started = runCatching { ensureOutputReady() }.getOrDefault(false)
             if (requestId != playRequestId) return@launch
@@ -1025,9 +1034,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             if (audioEngine.isPrototypeOutput && !primed) {
                 AppLog.w("NewAudioEngine", "active Deck $activeDeck did not reach prebuffer target; continuing playback")
             }
-            onTrackChanged(track, index, source, progressOriginMs = positionMs)
+            // Track identity was already published when the request was accepted.
+            // Persist the now-started track without publishing a second track change.
+            if (source != "session-restore") saveSession()
             audioEngine.setPaused(startPaused)
             status = if (startPaused) "已恢复上次曲目 · 暂停状态" else "正在播放 · 下一首已加入自动队列"
+            publishPlayerState()
             loadUpcoming()
         }
     }
@@ -1196,9 +1208,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
-    private fun onTrackChanged(track: Track, index: Int, source: String, progressOriginMs: Long) {
+    private fun onTrackChanged(
+        track: Track,
+        index: Int,
+        source: String,
+        progressOriginMs: Long,
+        persistSession: Boolean = true
+    ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            handler.post { onTrackChanged(track, index, source, progressOriginMs) }
+            handler.post { onTrackChanged(track, index, source, progressOriginMs, persistSession) }
             return
         }
         if (index !in tracks.indices || tracks[index].id != track.id) return
@@ -1206,7 +1224,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         playbackViewModel.onTrackChanged(track, index, progressOriginMs)
         Log.i("SonicMixTrack", "onTrackChanged reached source=$source index=$index id=${track.id} durationMs=${track.durationMs} progressReset=true")
         loadArtwork(track)
-        if (source != "session-restore") saveSession()
+        if (persistSession && source != "session-restore") saveSession()
         syncMedia(forceState = true)
         publishPlayerState()
     }
