@@ -1227,6 +1227,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (index !in tracks.indices || tracks[index].id != track.id) return
         currentIndex = index
         playbackViewModel.onTrackChanged(track, index, progressOriginMs)
+        AppLog.i("切歌", "onTrackChanged src=$source #$index ${track.title}")
         Log.i("SonicMixTrack", "onTrackChanged reached source=$source index=$index id=${track.id} durationMs=${track.durationMs} progressReset=true")
         loadArtwork(track)
         if (persistSession && source != "session-restore") saveSession()
@@ -1285,6 +1286,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val idx = nextTrackIndex() ?: return
         if (idx !in tracks.indices) return
         mixLabelIndex = idx
+        AppLog.i("切歌", "过渡过半，展示切到 #$idx ${tracks[idx].title}")
         loadArtwork(tracks[idx])
         syncMedia(forceState = true)
         publishPlayerState()
