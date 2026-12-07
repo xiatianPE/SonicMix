@@ -274,7 +274,9 @@ fun SonicMixPlayerUi(
         preferences.edit().putBoolean(key, value).apply()
     }
 
-    SonicTheme(themeMode) {
+    // 没有音乐状态（还没有选中任何歌曲）时整套界面呈现「高级白」；用户在设置里显式选了深色则尊重选择。
+    val idleWhite = current == null && themeMode != ThemeMode.DARK
+    SonicTheme(themeMode, forceLight = idleWhite) {
         SharedTransitionLayout {
         // 纯净 Haze：不叠加白色/黑色/专辑色 Tint，让胶囊中心只显示实时模糊背景。
         val capsuleHazeStyle = HazeStyle(
@@ -308,18 +310,23 @@ fun SonicMixPlayerUi(
                         extras = if (current != null) animatedExtras else null,
                         animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
                         strength = 1.3f,
+                        idle = current == null,
                     )
             )
             }
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            Box(Modifier.fillMaxSize().statusBarsPadding()) {
+            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            // 不再给外层 Box 加 statusBarsPadding：那会让列表在状态栏下沿被硬裁断（产生一条“隔断线”）。
+            // 改为让列表一直铺到屏幕顶端，顶部留出状态栏高度作为内边距，滚动内容在状态栏区域内渐隐。
+            Box(Modifier.fillMaxSize()) {
                 key(showSearch, current != null) {
                 LazyColumn(
                     state = libraryListState,
-                    modifier = Modifier.fillMaxSize().hazeSource(state = hazeState),
-                    // 底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
+                    modifier = Modifier.fillMaxSize().statusBarFade().hazeSource(state = hazeState),
+                    // 顶部让出状态栏；底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
                     contentPadding = PaddingValues(
                         start = 12.dp, end = 12.dp,
+                        top = statusTop,
                         bottom = navBottom + 92.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -412,7 +419,7 @@ fun SonicMixPlayerUi(
                     )
                 ) {
                     ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras)
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .00f), Ink.copy(alpha = .22f), Ink.copy(alpha = .62f)))))
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .00f), Ink.copy(alpha = .08f), Ink.copy(alpha = .34f)))))
                     val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
                     val coverScale by animateFloatAsState(
                         targetValue = if (isPlaying && coverMotion) 1f else .97f,
@@ -420,8 +427,9 @@ fun SonicMixPlayerUi(
                         label = "cover-breathe"
                     )
                     Column(
-                        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                        Modifier.fillMaxSize().statusBarFade()
                             .verticalScroll(rememberScrollState())
+                            .statusBarsPadding().navigationBarsPadding()
                             .padding(horizontal = 22.dp).padding(bottom = 18.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -779,15 +787,15 @@ fun SonicMixPlayerUi(
 
             AnimatedVisibility(
                 visible = showPlaylists,
-                enter = androidx.compose.animation.fadeIn(tween(180)) + androidx.compose.animation.slideInVertically(tween(260)) { it / 8 },
-                exit = androidx.compose.animation.fadeOut(tween(140)),
+                enter = androidx.compose.animation.fadeIn(tween(220)),
+                exit = androidx.compose.animation.fadeOut(tween(160)),
             ) {
                 val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
                 fun persistPlaylists(updated: List<UserPlaylist>) {
                     playlists = updated
                     PlaylistStore.save(context, updated)
                 }
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras).statusBarsPadding().navigationBarsPadding()) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null).statusBarsPadding().navigationBarsPadding()) {
                     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             GlassIconButton(Icons.Rounded.ArrowBack, "返回", {
@@ -956,13 +964,15 @@ fun SonicMixPlayerUi(
 
             AnimatedVisibility(
                 visible = showSettings,
-                enter = androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(tween(300)) { it / 7 },
-                exit = androidx.compose.animation.fadeOut(tween(160)) + androidx.compose.animation.slideOutVertically(tween(220)) { it / 7 },
+                enter = androidx.compose.animation.fadeIn(tween(240)),
+                exit = androidx.compose.animation.fadeOut(tween(180)),
             ) {
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras)) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null)) {
                     Column(
-                        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                            .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+                        Modifier.fillMaxSize().statusBarFade()
+                            .verticalScroll(rememberScrollState())
+                            .statusBarsPadding().navigationBarsPadding()
+                            .padding(horizontal = 20.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             GlassIconButton(Icons.Rounded.ArrowBack, "返回", { showSettings = false })
@@ -1352,7 +1362,7 @@ fun SonicMixPlayerUi(
             ) {
                 DeveloperScreen(
                     onBack = { showDeveloper = false },
-                    modifier = Modifier.ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = false, extras = animatedExtras),
+                    modifier = Modifier.ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = false, extras = animatedExtras, idle = current == null),
                 )
             }
         }

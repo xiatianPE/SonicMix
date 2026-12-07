@@ -58,8 +58,10 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
     }
 
     Column(
-        modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+        modifier.fillMaxSize().statusBarFade()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 20.dp)
     ) {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             GlassIconButton(Icons.Rounded.ArrowBack, "返回", onBack)

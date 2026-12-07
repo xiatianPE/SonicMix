@@ -105,8 +105,8 @@ internal data class ArtworkColors(
 )
 
 internal val DefaultArtworkColors = ArtworkColors(
-    Color(0xFF245A70), Color(0xFF4B315F), Color(0xFF142C3A),
-    listOf(Color(0xFF2E8B8B), Color(0xFF8A4F9E), Color(0xFF3D6FA8)),
+    Color(0xFFFF4D8D), Color(0xFF18C8E0), Color(0xFF8B5CFF),
+    listOf(Color(0xFFFFA23A), Color(0xFF3DDC97), Color(0xFF3D7BFF)),
 )
 
 @Composable
@@ -129,11 +129,12 @@ internal fun extractArtworkColors(context: Context, uri: Uri?): ArtworkColors {
         } ?: return DefaultArtworkColors
         try {
             val palette = Palette.from(bitmap).maximumColorCount(24).generate()
-            val dominant = palette.dominantSwatch?.rgb ?: 0xFF31566A.toInt()
-            val primary = palette.vibrantSwatch?.rgb ?: palette.lightVibrantSwatch?.rgb ?: dominant
-            val secondary = palette.mutedSwatch?.rgb ?: palette.darkVibrantSwatch?.rgb ?: dominant
-            val tertiary = palette.darkMutedSwatch?.rgb ?: palette.darkVibrantSwatch?.rgb ?: dominant
-            val main = listOf(Color(primary), Color(secondary), Color(tertiary))
+            val dominant = palette.dominantSwatch?.rgb ?: 0xFF3D7BFF.toInt()
+            // 优先取“鲜艳”系色板；暗淡系（muted）只作后备，再统一提亮提饱和，避免流光发灰发暗
+            val primary = palette.vibrantSwatch?.rgb ?: palette.lightVibrantSwatch?.rgb ?: palette.darkVibrantSwatch?.rgb ?: dominant
+            val secondary = palette.lightVibrantSwatch?.rgb ?: palette.mutedSwatch?.rgb ?: palette.darkVibrantSwatch?.rgb ?: dominant
+            val tertiary = palette.darkVibrantSwatch?.rgb ?: palette.darkMutedSwatch?.rgb ?: palette.mutedSwatch?.rgb ?: dominant
+            val main = listOf(Color(primary), Color(secondary), Color(tertiary)).map { vividColor(it) }
             ArtworkColors(main[0], main[1], main[2], pickExtraColors(palette, main))
         } finally {
             bitmap.recycle()
@@ -143,16 +144,19 @@ internal fun extractArtworkColors(context: Context, uri: Uri?): ArtworkColors {
     }
 }
 
+/** 提亮并拉高饱和度：流光颜色要鲜明，既不发黑也不发白；近乎灰色的封面颜色保持中性、只提亮。 */
+internal fun vividColor(c: Color): Color {
+    val h = FloatArray(3).also { androidx.core.graphics.ColorUtils.colorToHSL(c.toArgb(), it) }
+    if (h[1] > .08f) h[1] = h[1].coerceIn(.62f, .98f)
+    h[2] = h[2].coerceIn(.50f, .64f)
+    return Color(androidx.core.graphics.ColorUtils.HSLToColor(h))
+}
+
 /** 从调色板里挑出与已选颜色色相/明度明显不同的几种颜色，不足 3 种时用主色的邻近色相补齐。 */
 private fun pickExtraColors(palette: Palette, chosen: List<Color>): List<Color> {
     fun hsl(c: Color): FloatArray = FloatArray(3).also { androidx.core.graphics.ColorUtils.colorToHSL(c.toArgb(), it) }
     fun hueGap(a: Float, b: Float): Float { val d = kotlin.math.abs(a - b) % 360f; return minOf(d, 360f - d) }
-    fun lift(c: Color): Color {
-        val h = hsl(c)
-        h[1] = h[1].coerceIn(.38f, .95f)      // 保证有足够的色彩饱和度
-        h[2] = h[2].coerceIn(.34f, .66f)      // 不太黑也不太白，叠在背景上才看得出来
-        return Color(androidx.core.graphics.ColorUtils.HSLToColor(h))
-    }
+    fun lift(c: Color): Color = vividColor(c)
     val picked = mutableListOf<Color>()
     val refs = chosen.toMutableList()
     for (sw in palette.swatches.sortedByDescending { it.population }) {
@@ -167,7 +171,7 @@ private fun pickExtraColors(palette: Palette, chosen: List<Color>): List<Color> 
     while (picked.size < 3) {                 // 封面颜色很单一时：在主色色相上左右偏移，得到邻近色
         val base = hsl(chosen[0])
         val shift = if (k % 2 == 0) 32f * (k / 2 + 1) else -32f * (k / 2 + 1)
-        val h = floatArrayOf((base[0] + shift + 360f) % 360f, base[1].coerceIn(.4f, .9f), base[2].coerceIn(.38f, .62f))
+        val h = floatArrayOf((base[0] + shift + 360f) % 360f, base[1].coerceIn(.62f, .95f), base[2].coerceIn(.50f, .64f))
         picked += Color(androidx.core.graphics.ColorUtils.HSLToColor(h)); k++
     }
     return picked

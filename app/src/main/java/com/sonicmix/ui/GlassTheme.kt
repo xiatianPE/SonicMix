@@ -4,16 +4,14 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,13 +28,21 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -46,6 +52,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
@@ -218,8 +225,12 @@ private fun SonicPalette.withSystemColors(system: ColorScheme): SonicPalette = c
 )
 
 @Composable
-internal fun SonicTheme(mode: ThemeMode, content: @Composable () -> Unit) {
-    val dark = when (mode) {
+/**
+ * @param forceLight 没有音乐状态（还没有选中任何歌曲）时为 true：整套界面（文字、状态栏图标、玻璃材质）
+ *                   统一切到浅色，配合 [ambientBackground] 的 idle 模式呈现「高级白」。
+ */
+internal fun SonicTheme(mode: ThemeMode, forceLight: Boolean = false, content: @Composable () -> Unit) {
+    val dark = if (forceLight) false else when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
@@ -266,19 +277,36 @@ private class FlowOrb(
 )
 
 private val FlowOrbs = listOf(
-    FlowOrb(.22f, .16f, .34f, .22f, 1, 1, .00f, .25f, .95f, .72f),
-    FlowOrb(.82f, .30f, .26f, .28f, 1, 2, .30f, .00f, .90f, .66f),
-    FlowOrb(.26f, .72f, .34f, .24f, 2, 1, .55f, .10f, .98f, .62f),
-    FlowOrb(.80f, .86f, .28f, .24f, 1, 1, .80f, .60f, .85f, .58f),
-    FlowOrb(.50f, .48f, .30f, .30f, 1, 1, .15f, .65f, .70f, .50f),
-    FlowOrb(.12f, .50f, .30f, .26f, 2, 1, .40f, .20f, .75f, .52f),
-    FlowOrb(.90f, .62f, .24f, .30f, 1, 2, .70f, .35f, .78f, .52f),
+    FlowOrb(.22f, .16f, .34f, .22f, 1, 1, .00f, .25f, .95f, .80f),
+    FlowOrb(.82f, .30f, .26f, .28f, 1, 2, .30f, .00f, .90f, .76f),
+    FlowOrb(.26f, .72f, .34f, .24f, 2, 1, .55f, .10f, .98f, .72f),
+    FlowOrb(.80f, .86f, .28f, .24f, 1, 1, .80f, .60f, .85f, .68f),
+    FlowOrb(.50f, .48f, .30f, .30f, 1, 1, .15f, .65f, .70f, .58f),
+    FlowOrb(.12f, .50f, .30f, .26f, 2, 1, .40f, .20f, .75f, .62f),
+    FlowOrb(.90f, .62f, .24f, .30f, 1, 2, .70f, .35f, .78f, .62f),
 )
+
+private const val FLOW_PERIOD_MS = 14_000L
+
+/** 所有流光背景共用同一个时钟：主页、设置页、播放列表页在同一时刻的光团位置完全一致，页面切换时不会出现“断层”。 */
+private fun flowClockPhase(): Float =
+    (android.os.SystemClock.uptimeMillis() % FLOW_PERIOD_MS).toFloat() / FLOW_PERIOD_MS
+
+@Composable
+private fun rememberFlowPhase(animate: Boolean): State<Float>? {
+    if (!animate) return null
+    val phase = remember { mutableFloatStateOf(flowClockPhase()) }
+    LaunchedEffect(Unit) {
+        while (true) withFrameNanos { phase.floatValue = flowClockPhase() }
+    }
+    return phase
+}
 
 /**
  * 苹果式流光底景：几团大面积、柔边的彩色光在背景里缓慢漂移、呼吸、交融。
  *
- * - [tintA]/[tintB]/[tintC] 为空时使用当前主题的系统主题色（主页）；传入封面取色则光随歌曲变色。
+ * - [tintA]/[tintB]/[tintC] 为空时使用当前主题的系统主题色；传入封面取色则光随歌曲变色。
+ * - [idle] 为 true（没有音乐状态）时不画彩色光，而是呈现「高级白」：珍珠白底 + 极淡的冷暖柔光。
  * - [animate] 为 false 时停在当前位置，且不再触发重绘（被其它页面盖住或用户关闭动效时省电）。
  * - 相位与颜色都在绘制阶段读取：流动期间只重绘、不重组。
  */
@@ -290,29 +318,31 @@ internal fun Modifier.ambientBackground(
     animate: Boolean = true,
     strength: Float = 1f,
     extras: State<List<Color>>? = null,
+    idle: Boolean = false,
 ): Modifier {
     val p = LocalSonicPalette.current
-    val phase: State<Float>? = if (animate) {
-        rememberInfiniteTransition(label = "flowing-light").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(14_000, easing = LinearEasing)),
-            label = "flowing-light-phase",
-        )
-    } else null
-    val frozen = remember { floatArrayOf(0f) }
+    val phase = rememberFlowPhase(animate)
+    val frozen = remember { floatArrayOf(flowClockPhase()) }
     return drawBehind {
-        drawRect(p.background)
         val t = if (phase != null) phase.value.also { frozen[0] = it } else frozen[0]
+        if (idle) {
+            drawPremiumWhite(t)
+            return@drawBehind
+        }
+        drawRect(p.background)
         val w = size.width
         val h = size.height
         val r = maxOf(w, h)
-        val a = softTint(tintA?.value ?: p.orbA, p.dark)
-        val b = softTint(tintB?.value ?: p.orbB, p.dark)
-        val c = softTint(tintC?.value ?: p.orbC, p.dark)
+        val a = vividTint(tintA?.value ?: p.orbA, p.dark)
+        val b = vividTint(tintB?.value ?: p.orbB, p.dark)
+        val c = vividTint(tintC?.value ?: p.orbC, p.dark)
         val tau = (2.0 * PI).toFloat()
-        val gain = if (p.dark) 1.1f else 1.15f
-        val ex = extras?.value?.takeIf { it.size >= 3 }?.map { softTint(it, p.dark) }
+        val gain = if (p.dark) 1.35f else 1.2f
+        // 深色模式用“滤色”叠加：光团重叠处越叠越亮，黑底上颜色更鲜明；浅色模式用常规叠加
+        val blend = if (p.dark) BlendMode.Screen else BlendMode.SrcOver
+        // 底色先铺一层淡淡的主题色渐变，避免光团之间露出大块纯黑/纯灰
+        drawRect(Brush.verticalGradient(listOf(a.copy(alpha = if (p.dark) .30f else .20f), c.copy(alpha = if (p.dark) .24f else .16f))))
+        val ex = extras?.value?.takeIf { it.size >= 3 }?.map { vividTint(it, p.dark) }
         // 有封面额外色时：相邻光团色相错开，7 团光至少用上 6 种颜色；否则沿用主题色的混合
         val cols = if (ex != null) listOf(a, ex[0], b, ex[1], c, ex[2], lerp(ex[0], ex[2], .5f))
                    else listOf(a, b, c, lerp(a, b, .5f), lerp(b, c, .5f), lerp(a, c, .5f), a)
@@ -321,14 +351,14 @@ internal fun Modifier.ambientBackground(
             val x = w * (o.cx + o.ax * sin(tau * (o.kx * t + o.px)))
             val y = h * (o.cy + o.ay * sin(tau * (o.ky * t + o.py)))
             val breathe = 1f + .08f * sin(tau * (2f * t + o.px))
-            drawOrb(color, Offset(x, y), r * o.radius * breathe, (o.alpha * strength * gain).coerceAtMost(.95f))
+            drawOrb(color, Offset(x, y), r * o.radius * breathe, (o.alpha * strength * gain).coerceAtMost(.96f), blend)
         }
         // 斜向光带：沿对角线缓慢扫过整个界面，是“流光”最直观的部分
-        val sweep = ((t * 1.0f) % 1f) * 1.8f - .4f
+        val sweep = (t % 1f) * 1.8f - .4f
         val bandCenter = Offset(w * sweep, h * (1f - sweep))
         val bandHalf = r * .55f
-        val bandColor = lerp(a, Color.White, if (p.dark) .35f else .6f)
-        val bandAlpha = (if (p.dark) .30f else .42f) * strength.coerceAtMost(1.3f)
+        val bandColor = lerp(a, Color.White, if (p.dark) .30f else .55f)
+        val bandAlpha = (if (p.dark) .42f else .46f) * strength.coerceAtMost(1.3f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(bandColor.copy(alpha = bandAlpha), bandColor.copy(alpha = bandAlpha * .35f), Color.Transparent),
@@ -337,23 +367,82 @@ internal fun Modifier.ambientBackground(
             ),
             radius = bandHalf,
             center = bandCenter,
+            blendMode = blend,
         )
     }
 }
 
-private fun softTint(color: Color, dark: Boolean): Color =
-    lerp(color, Color.White, if (dark) .04f else .22f)
+/** 把封面取色统一调成“鲜明”：保证足够的饱和度，亮度落在既不发黑也不发白的区间；近乎灰色的颜色保持中性。 */
+private fun vividTint(color: Color, dark: Boolean): Color {
+    val hsl = FloatArray(3)
+    androidx.core.graphics.ColorUtils.colorToHSL(color.toArgb(), hsl)
+    if (hsl[1] > .08f) hsl[1] = hsl[1].coerceIn(.62f, .98f)
+    hsl[2] = hsl[2].coerceIn(if (dark) .50f else .52f, if (dark) .66f else .68f)
+    return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
+}
 
-private fun DrawScope.drawOrb(color: Color, center: Offset, radius: Float, alpha: Float) {
+/** 「高级白」：珍珠白底，叠几团极淡的冷蓝 / 粉雾 / 薄荷光斑缓慢漂移，再扫过一道高光——干净、通透、有质感，但不带任何鲜艳色。 */
+private fun DrawScope.drawPremiumWhite(t: Float) {
+    val w = size.width
+    val h = size.height
+    val r = maxOf(w, h)
+    val tau = (2.0 * PI).toFloat()
+    drawRect(Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFF6F7FC), Color(0xFFFCFCFE))))
+    drawOrb(Color(0xFFD9E2F7), Offset(w * (.88f + .06f * sin(tau * t)), h * (.16f + .05f * sin(tau * (t + .25f)))), r * .78f, .60f)
+    drawOrb(Color(0xFFF2E3F1), Offset(w * (.10f + .06f * sin(tau * (t + .50f))), h * (.80f + .05f * sin(tau * (t + .10f)))), r * .82f, .58f)
+    drawOrb(Color(0xFFDDF0EF), Offset(w * (.55f + .08f * sin(tau * (t + .75f))), h * (.52f + .06f * sin(tau * (2f * t)))), r * .60f, .40f)
+    val sweep = (t % 1f) * 1.8f - .4f
+    val center = Offset(w * sweep, h * (1f - sweep))
+    val half = r * .50f
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * .40f), Color.Transparent),
+            colors = listOf(Color.White.copy(alpha = .95f), Color.White.copy(alpha = .30f), Color.Transparent),
+            center = center,
+            radius = half,
+        ),
+        radius = half,
+        center = center,
+    )
+}
+
+private fun DrawScope.drawOrb(color: Color, center: Offset, radius: Float, alpha: Float, blend: BlendMode = BlendMode.SrcOver) {
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * .62f), color.copy(alpha = alpha * .22f), Color.Transparent),
             center = center,
             radius = radius,
         ),
         radius = radius,
         center = center,
+        blendMode = blend,
     )
+}
+
+/**
+ * 让滚动内容在状态栏区域内渐隐，而不是在状态栏下沿被“一刀切”裁断。
+ * 内容可以一直滚到屏幕顶端（真正的沉浸式），进入状态栏时逐渐透明，状态栏与页面背景浑然一体。
+ * 必须放在 verticalScroll / LazyColumn 之前（外层），这样遮罩作用在视口而不是随内容滚动。
+ */
+@Composable
+internal fun Modifier.statusBarFade(extra: Dp = 14.dp): Modifier {
+    val topPx = with(LocalDensity.current) { WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() }
+    val extraPx = with(LocalDensity.current) { extra.toPx() }
+    if (topPx <= 0f) return this
+    return this
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val end = topPx + extraPx
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, Color.Black),
+                    startY = topPx * .45f,
+                    endY = end,
+                ),
+                size = Size(size.width, end),
+                blendMode = BlendMode.DstIn,
+            )
+        }
 }
 
 /**

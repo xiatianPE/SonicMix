@@ -205,9 +205,9 @@ internal fun LyricsScreen(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     listOf(
-                        Ink.copy(alpha = .03f),
-                        Ink.copy(alpha = .22f),
-                        Ink.copy(alpha = .66f)
+                        Ink.copy(alpha = .00f),
+                        Ink.copy(alpha = .10f),
+                        Ink.copy(alpha = .40f)
                     )
                 )
             )
