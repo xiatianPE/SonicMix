@@ -17,10 +17,16 @@ import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import kotlin.math.abs
 
+data class LyricWord(
+    val timeMs: Long,
+    val text: String
+)
+
 data class LyricLine(
     val timeMs: Long,
     val originalText: String,
-    val translatedText: String = ""
+    val translatedText: String = "",
+    val wordTimings: List<LyricWord> = emptyList()
 ) {
     val text: String get() = originalText
 }
@@ -56,7 +62,7 @@ fun List<LyricLine>.activeIndexAt(positionMs: Long): Int {
  * 网易云带译文时优先，保证双语；否则用 LRCLIB）。
  */
 object LyricsRepository {
-    private const val CACHE_DIR = "lyrics-cache-v2" // v1 缓存没有译文，换目录让旧缓存自然失效
+    private const val CACHE_DIR = "lyrics-cache-v3" // v3 保存逐字时间戳；旧缓存自然失效
     private const val BROWSER_UA =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -282,12 +288,13 @@ object LyricsRepository {
      * 2. 单行内「原文 / 译文」「原文｜译文」「「原文」「译文」」
      */
     private fun parseLrc(raw: String, splitInline: Boolean = true): List<LyricLine> {
-        val grouped = linkedMapOf<Long, MutableList<String>>()
+        val grouped = linkedMapOf<Long, MutableList<LyricLine>>()
         raw.lineSequence().forEach { line ->
             val matches = TIME_TAG.findAll(line).toList()
             val lyric = line.replace(TIME_TAG, "").replace(WORD_TAG, "").trim()
             if (matches.isEmpty() || lyric.isEmpty()) return@forEach
             val pieces = if (splitInline) splitInlineTranslation(lyric) else listOf(lyric)
+            val wordTimings = if (pieces.size == 1) parseWordTimings(line) else emptyList()
             matches.forEach { match ->
                 val minutes = match.groupValues[1].toLongOrNull() ?: 0L
                 val seconds = match.groupValues[2].toLongOrNull() ?: 0L
@@ -299,13 +306,45 @@ object LyricsRepository {
                     else -> fractionRaw.toLongOrNull() ?: 0L
                 }
                 val timestamp = (minutes * 60L + seconds) * 1_000L + fraction
-                grouped.getOrPut(timestamp) { mutableListOf() }.addAll(pieces)
+                grouped.getOrPut(timestamp) { mutableListOf() }.add(
+                    LyricLine(timestamp, pieces.first(), pieces.drop(1).joinToString(" ").trim(), wordTimings)
+                )
             }
         }
-        return grouped.toSortedMap().mapNotNull { (time, parts) ->
-            val nonBlank = parts.map { it.trim() }.filter { it.isNotEmpty() }
+        return grouped.toSortedMap().mapNotNull { (time, entries) ->
+            val nonBlank = entries.filter { it.originalText.isNotBlank() }
             if (nonBlank.isEmpty()) null
-            else LyricLine(time, nonBlank.first(), nonBlank.drop(1).joinToString(" ").trim())
+            else LyricLine(
+                time,
+                nonBlank.first().originalText,
+                nonBlank.drop(1).joinToString(" ") { it.originalText }.ifBlank { nonBlank.first().translatedText },
+                nonBlank.first().wordTimings
+            )
+        }
+    }
+
+    /** 保留逐字 LRC 的绝对时间戳；每个标签后的文本视为该时间点开始的字词片段。 */
+    private fun parseWordTimings(line: String): List<LyricWord> {
+        val tags = WORD_TAG.findAll(line).toList()
+        if (tags.isEmpty()) return emptyList()
+        return tags.mapIndexedNotNull { index, tag ->
+            val start = tag.range.last + 1
+            val end = tags.getOrNull(index + 1)?.range?.first ?: line.length
+            val text = line.substring(start, end).trim()
+            if (text.isEmpty()) return@mapIndexedNotNull null
+            val raw = tag.value.removePrefix("<").removeSuffix(">")
+            val parts = raw.split(':', '.')
+            if (parts.size < 2) return@mapIndexedNotNull null
+            val minutes = parts[0].toLongOrNull() ?: return@mapIndexedNotNull null
+            val seconds = parts[1].toLongOrNull() ?: return@mapIndexedNotNull null
+            val fractionRaw = parts.getOrNull(2).orEmpty()
+            val fraction = when (fractionRaw.length) {
+                0 -> 0L
+                1 -> (fractionRaw.toLongOrNull() ?: 0L) * 100L
+                2 -> (fractionRaw.toLongOrNull() ?: 0L) * 10L
+                else -> fractionRaw.toLongOrNull() ?: 0L
+            }
+            LyricWord((minutes * 60L + seconds) * 1_000L + fraction, text)
         }
     }
 
@@ -357,7 +396,13 @@ object LyricsRepository {
         val lines = json.getJSONArray("lines")
         val parsed = (0 until lines.length()).mapNotNull { index ->
             val item = lines.optJSONObject(index) ?: return@mapNotNull null
-            LyricLine(item.optLong("timeMs", -1L), item.optString("original"), item.optString("translated"))
+            val words = item.optJSONArray("words")?.let { array ->
+                (0 until array.length()).mapNotNull { wordIndex ->
+                    val word = array.optJSONObject(wordIndex) ?: return@mapNotNull null
+                    LyricWord(word.optLong("timeMs", -1L), word.optString("text"))
+                }
+            }.orEmpty()
+            LyricLine(item.optLong("timeMs", -1L), item.optString("original"), item.optString("translated"), words)
         }
         parsed.takeIf { it.isNotEmpty() }?.let {
             val source = json.optString("source").ifBlank { "歌词" }
@@ -370,8 +415,13 @@ object LyricsRepository {
         runCatching {
             val lines = JSONArray()
             result.lines.forEach { line ->
+                val words = JSONArray()
+                line.wordTimings.forEach { word ->
+                    words.put(JSONObject().put("timeMs", word.timeMs).put("text", word.text))
+                }
                 lines.put(JSONObject().put("timeMs", line.timeMs)
-                    .put("original", line.originalText).put("translated", line.translatedText))
+                    .put("original", line.originalText).put("translated", line.translatedText)
+                    .put("words", words))
             }
             val json = JSONObject().put("synced", result.synced).put("source", result.source).put("lines", lines)
             cacheFile(context, track).writeText(json.toString(), Charsets.UTF_8)
