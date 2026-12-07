@@ -84,6 +84,7 @@ import com.sonicmix.library.LyricsResult
 import com.sonicmix.library.activeIndexAt
 import com.sonicmix.library.PlaylistStore
 import com.sonicmix.library.UserPlaylist
+import com.sonicmix.ui.components.AppleMusicFluidBackground
 import com.sonicmix.playback.DecoderCatalog
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
