@@ -316,6 +316,7 @@ internal fun LyricsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
+                        val sweepEdgeColor = TextMain
                         Column(
                             Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
@@ -380,8 +381,8 @@ internal fun LyricsScreen(
                                                 brush = Brush.horizontalGradient(
                                                     colors = listOf(
                                                         Color.Transparent,
-                                                        TextMain.copy(alpha = .10f),
-                                                        TextMain.copy(alpha = .22f),
+                                                        sweepEdgeColor.copy(alpha = .10f),
+                                                        sweepEdgeColor.copy(alpha = .22f),
                                                         Color.Transparent
                                                     ),
                                                     startX = edgeLeft,
