@@ -305,7 +305,7 @@ fun SonicMixPlayerUi(
             // 流光底景同时作为 Haze 源：胶囊后面始终有不透明的彩色内容可供高斯模糊与折射。
             // Haze 源与底部栏的玻璃效果节点必须同批重建（搜索开合 / 首次播放时），
             // 否则新建的效果节点取不到源图层，表现为模糊整体失效、背后的文字清晰可见。
-            key(showSearch, current != null) {
+            key(if (GlassDebug.rebuildGlass) showSearch to (current != null) else Unit) {
             Box(
                 Modifier.fillMaxSize()
                     .hazeSource(state = hazeState)
@@ -314,14 +314,14 @@ fun SonicMixPlayerUi(
                         tintA = if (current != null) animatedPrimary else null,
                         tintB = if (current != null) animatedSecondary else null,
                         tintC = if (current != null) animatedTertiary else null,
-                        animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
+                        animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics || (GlassDebug.pauseFlowWhileSearching && showSearch)),
                         strength = 1.3f,
                     )
             )
             }
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                key(showSearch, current != null) {
+                key(if (GlassDebug.rebuildGlass) showSearch to (current != null) else Unit) {
                 LazyColumn(
                     state = libraryListState,
                     modifier = Modifier.fillMaxSize().hazeSource(state = hazeState),
@@ -1088,6 +1088,32 @@ fun SonicMixPlayerUi(
                                 description = "背景光晕缓慢流动；关闭可省电",
                                 checked = flowMotion,
                                 onCheckedChange = { flowMotion = it; savePreference("flow_motion", it) }
+                            )
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                            Text("玻璃模糊调试（临时）", color = Muted, fontSize = 11.sp)
+                            Spacer(Modifier.height(8.dp))
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "关闭水滴折射",
+                                description = "只保留高斯模糊，用来判断是不是折射着色器导致",
+                                checked = GlassDebug.noRefraction,
+                                onCheckedChange = { GlassDebug.noRefraction = it }
+                            )
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "搜索/播放时重建玻璃",
+                                description = "默认开；关闭后恢复为不重建，用来对比",
+                                checked = GlassDebug.rebuildGlass,
+                                onCheckedChange = { GlassDebug.rebuildGlass = it }
+                            )
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "搜索时暂停流光",
+                                description = "搜索页打开期间暂停背景动画",
+                                checked = GlassDebug.pauseFlowWhileSearching,
+                                onCheckedChange = { GlassDebug.pauseFlowWhileSearching = it }
                             )
                         }
                         Spacer(Modifier.height(24.dp))

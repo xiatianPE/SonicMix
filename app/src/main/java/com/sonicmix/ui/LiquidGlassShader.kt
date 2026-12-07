@@ -133,7 +133,7 @@ internal fun BoxScope.LiquidGlassBackdrop(
         Box(
             Modifier.matchParentSize()
                 .graphicsLayer {
-                    if (shader != null && Build.VERSION.SDK_INT >= 33) {
+                    if (shader != null && Build.VERSION.SDK_INT >= 33 && !GlassDebug.noRefraction) {
                         val w = size.width
                         val h = size.height
                         renderEffect = liquidGlassEffect(
@@ -144,6 +144,8 @@ internal fun BoxScope.LiquidGlassBackdrop(
                             refraction = refraction.toPx(),
                             rim = 2.dp.toPx(),
                         )
+                    } else {
+                        renderEffect = null
                     }
                 }
                 .hazeEffect(state = hazeState, style = hazeStyle) { blurEnabled = true }
