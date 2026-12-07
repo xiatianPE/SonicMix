@@ -367,7 +367,33 @@ internal fun LyricsScreen(
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.drawWithContent {
                                         val fill = karaokeFill(index, lines, activeIndex, positionMs, synced)
-                                        clipRect(right = size.width * fill) { this@drawWithContent.drawContent() }
+                                        val revealRight = size.width * fill
+                                        // 逐行高亮保留原有的低成本裁切；在扫光前沿加一条柔和的
+                                        // 羽化亮边，让文字高亮不再像硬切遮罩。
+                                        clipRect(right = revealRight) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                        if (synced && activeIndex.value == index && fill > 0f && fill < 1f) {
+                                            val edgeWidth = 18.dp.toPx()
+                                            val edgeLeft = (revealRight - edgeWidth).coerceAtLeast(0f)
+                                            drawRect(
+                                                brush = Brush.horizontalGradient(
+                                                    colors = listOf(
+                                                        Color.Transparent,
+                                                        TextMain.copy(alpha = .10f),
+                                                        TextMain.copy(alpha = .22f),
+                                                        Color.Transparent
+                                                    ),
+                                                    startX = edgeLeft,
+                                                    endX = revealRight + edgeWidth * .35f
+                                                ),
+                                                topLeft = Offset(edgeLeft, 0f),
+                                                size = androidx.compose.ui.geometry.Size(
+                                                    (edgeWidth * 1.35f).coerceAtMost(size.width - edgeLeft),
+                                                    size.height
+                                                )
+                                            )
+                                        }
                                     }
                                 )
                             }
