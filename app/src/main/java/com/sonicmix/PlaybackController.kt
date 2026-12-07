@@ -184,6 +184,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private set
     private var mixTargetDeck = 1
     private var mixStartPosition = 0L
+    /** AutoMix 过渡过半后，界面/通知改为展示即将接棒的下一首；-1 表示仍展示当前曲目。仅影响“展示”，不影响播放。 */
+    private var mixLabelIndex = -1
+    private fun shownIndex(): Int =
+        if (isMixing && mixLabelIndex in tracks.indices) mixLabelIndex else currentIndex
     private var mixDurationMs = 4_000L
     private var mixStartPositionBase = 0L
     private var lastClock = 0L
@@ -246,6 +250,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     audioEngine.setCrossfade(fraction, true)
                     // remaining <= 0 作为兜底：position 被钳在曲目时长上，不能只靠 fraction 判断结束
                     if (fraction >= 1f || remaining <= 0L) finishMix()
+                    else if (mixLabelIndex < 0 && fraction >= MIX_LABEL_FLIP_FRACTION) flipMixLabel()
                 } else if (autoMixEnabled && !manualOverrideForTrack && remaining <= transitionSeconds * 1_000L && tracks.size > 1) {
                     beginMix(false)
                 } else if (remaining <= 0L) {
@@ -289,9 +294,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         mediaSessionManager = PlaybackMediaSessionManager(
             context = ctx,
             handler = handler,
-            currentTrack = { tracks.getOrNull(currentIndex) },
+            currentTrack = { tracks.getOrNull(shownIndex()) },
             isPlaying = { isPlaying },
-            positionMs = { positionMs },
+            positionMs = { if (shownIndex() != currentIndex) deckBPositionMs else positionMs },
             currentArtwork = { track ->
                 if (artworkTrackId == track.id) artworkBitmap else null
             },
@@ -1256,6 +1261,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val next = nextTrackIndex() ?: return
         mixTargetDeck = 1 - activeDeck
         isMixing = true
+        mixLabelIndex = -1
         crossfadeValue = 0f
         audioEngine.setCrossfade(0f, true)
         mixCompleted = false
@@ -1269,6 +1275,27 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         status = if (manual) "手动过渡 · 8 拍渐变（120 BPM 预设）" else "AutoMix · 8 拍渐变（120 BPM 预设）"
         audioEngine.setDeckGain(mixTargetDeck, 0f)
         audioEngine.setPaused(false)
+    }
+
+    /**
+     * 过渡过半（新歌已明显盖过旧歌）时，把标题/封面/时长/进度/通知切到下一首，
+     * 不再等整段淡入淡出结束才换标签。只改“展示”，音频与 finishMix 的收尾逻辑不变。
+     */
+    private fun flipMixLabel() {
+        val idx = nextTrackIndex() ?: return
+        if (idx !in tracks.indices) return
+        mixLabelIndex = idx
+        loadArtwork(tracks[idx])
+        syncMedia(forceState = true)
+        publishPlayerState()
+    }
+
+    /** 过渡被取消（拖动进度、手动交叉淡化）时，把展示切回仍在播放的当前曲目。 */
+    private fun cancelMixLabel() {
+        if (mixLabelIndex < 0) return
+        mixLabelIndex = -1
+        tracks.getOrNull(currentIndex)?.let { loadArtwork(it) }
+        syncMedia(forceState = true)
     }
 
     private fun finishMix() {
@@ -1288,6 +1315,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         deckBPositionMs = 0L
         onTrackChanged(tracks[nextIndex], nextIndex, "auto-mix", progressOriginMs = 0L)
         isMixing = false
+        mixLabelIndex = -1
         manualOverrideForTrack = false
         crossfadeValue = 0f
         mixCompleted = true
@@ -1337,12 +1365,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun seekToPosition(targetMs: Long) {
         if (currentIndex !in tracks.indices) return
+        // 界面此时展示的已经是下一首：用户拖的是新歌的进度，所以先把过渡收尾，再在新歌上跳转。
+        if (isMixing && mixLabelIndex >= 0) finishMix()
         val target = targetMs.coerceIn(0L, tracks[currentIndex].durationMs)
         val requestId = ++seekRequestId
         Log.i("SonicMixSeek", "request id=$requestId deck=$activeDeck targetMs=$target t=${SystemClock.elapsedRealtime()} playing=$isPlaying mixing=$isMixing")
         activityScope.launch {
             if (isMixing) {
                 isMixing = false
+                cancelMixLabel()
                 deck(mixTargetDeck).stop()
             }
             audioEngine.setCrossfade(0f, false)
@@ -1383,6 +1414,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val x = value.coerceIn(0f, 1f)
         if (isMixing) {
             isMixing = false
+            cancelMixLabel()
             manualOverrideForTrack = true
             status = "自动过渡已取消 · 手动交叉淡化"
         }
@@ -1506,10 +1538,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     private fun publishPlayerState() {
-        val current = tracks.getOrNull(currentIndex)
-        val currentPosition = positionMs.coerceAtLeast(0L)
+        val shown = shownIndex()
+        val labelFlipped = shown != currentIndex
+        val current = tracks.getOrNull(shown)
+        val currentPosition = if (labelFlipped) {
+            deckBPositionMs.coerceIn(0L, current?.durationMs ?: 0L)
+        } else positionMs.coerceAtLeast(0L)
         val hasDeckB = hasNext()
-        val progressOrigin = playbackViewModel.progressOriginMs.value
+        val progressOrigin = if (labelFlipped) 0L else playbackViewModel.progressOriginMs.value
         val previous = _playerState.value
 
         // The tick runs every 200 ms during playback and every 500 ms while idle.
@@ -1520,7 +1556,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.positionMs == currentPosition &&
             previous.durationMs == (current?.durationMs ?: 0L) &&
             previous.queue === queueTracksSnapshot &&
-            previous.index == currentIndex &&
+            previous.index == shown &&
             previous.tracks === tracksSnapshot &&
             previous.isMixing == isMixing &&
             previous.deckBPositionMs == deckBPositionMs &&
@@ -1545,7 +1581,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             positionMs = currentPosition,
             durationMs = current?.durationMs ?: 0L,
             queue = queueTracksSnapshot,
-            index = currentIndex,
+            index = shown,
             tracks = tracksSnapshot,
             isMixing = isMixing,
             deckBPositionMs = deckBPositionMs,
@@ -1626,6 +1662,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private const val MIN_GAIN_DB = -30f
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
         private const val SESSION_SAVE_INTERVAL_MS = 10_000L
+        /** AutoMix 过渡进行到这个比例时，界面与通知改为展示下一首。 */
+        private const val MIX_LABEL_FLIP_FRACTION = 0.4f
         @Volatile private var instance: PlaybackController? = null
         fun get(context: Context): PlaybackController =
             instance ?: synchronized(this) {
