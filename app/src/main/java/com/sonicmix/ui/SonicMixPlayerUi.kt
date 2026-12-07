@@ -213,6 +213,7 @@ fun SonicMixPlayerUi(
     var showDecoderList by rememberSaveable { mutableStateOf(false) }
     var transitionSecondsUi by remember(transitionSeconds) { mutableFloatStateOf(transitionSeconds.toFloat()) }
     val current = currentSong
+    LaunchedEffect(current?.id) { com.sonicmix.AppLog.i("界面", "收到的当前曲目 = ${current?.title}") }
     var audioInfo by remember(current?.id) { mutableStateOf("正在读取音频信息…") }
     LaunchedEffect(current?.id, current?.uri) {
         audioInfo = if (current == null) "暂无音频信息" else withContext(Dispatchers.IO) {
@@ -440,6 +441,7 @@ fun SonicMixPlayerUi(
                     )
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .00f), Ink.copy(alpha = .08f), Ink.copy(alpha = .34f)))))
                     val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
+                    LaunchedEffect(current?.id) { com.sonicmix.AppLog.i("播放页", "标题/封面应显示 = ${current?.title}") }
                     val coverScale by animateFloatAsState(
                         targetValue = if (isPlaying && coverMotion) 1f else .97f,
                         animationSpec = tween(900, easing = FastOutSlowInEasing),
