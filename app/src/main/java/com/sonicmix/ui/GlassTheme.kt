@@ -1,6 +1,8 @@
 package com.sonicmix.ui
 
 import android.os.Build
+import android.graphics.Paint as AndroidPaint
+import android.graphics.RuntimeShader
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -48,6 +50,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -291,6 +295,73 @@ private val FlowOrbs = listOf(
     FlowOrb(.52f, .50f, .28f, .26f, 1, 1, .15f, .65f, .95f, .62f),
 )
 
+
+/**
+ * Android 13+ AGSL flow field. Unlike independent radial blobs, this evaluates a
+ * continuously warped color field so neighboring hues melt into each other.
+ * Older Android versions keep the Compose blob renderer below as a fallback.
+ */
+private const val FLOW_FIELD_SHADER = """
+uniform float2 uResolution;
+uniform float uTime;
+uniform float4 uColorA;
+uniform float4 uColorB;
+uniform float4 uColorC;
+uniform float4 uColorD;
+uniform float4 uColorE;
+uniform float uDark;
+
+float blob(float2 p, float2 center, float radius) {
+    float d = length(p - center);
+    return exp(-d * d / (radius * radius));
+}
+
+half4 main(float2 fragCoord) {
+    float2 uv = fragCoord / uResolution;
+    float aspect = uResolution.x / max(uResolution.y, 1.0);
+    float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.5);
+    float t = uTime;
+
+    // Two low-frequency warp layers create slow, organic edge movement.
+    float2 warp = float2(
+        sin(p.y * 5.1 + t * 0.72) + 0.48 * sin(p.x * 3.2 - t * 0.43),
+        cos(p.x * 4.3 - t * 0.58) + 0.42 * sin(p.y * 3.7 + t * 0.51)
+    );
+    p += warp * 0.075;
+
+    float2 c0 = float2(-0.30 + 0.18 * sin(t * 0.42), -0.20 + 0.18 * cos(t * 0.31));
+    float2 c1 = float2( 0.31 + 0.19 * cos(t * 0.34 + 1.1), -0.15 + 0.20 * sin(t * 0.29));
+    float2 c2 = float2(-0.24 + 0.22 * cos(t * 0.27 + 2.0),  0.27 + 0.16 * sin(t * 0.38));
+    float2 c3 = float2( 0.30 + 0.16 * sin(t * 0.31 + 2.4),  0.28 + 0.18 * cos(t * 0.25));
+    float2 c4 = float2( 0.00 + 0.13 * sin(t * 0.22 + 0.7),  0.02 + 0.14 * cos(t * 0.33));
+
+    float w0 = blob(p, c0, 0.57);
+    float w1 = blob(p, c1, 0.59);
+    float w2 = blob(p, c2, 0.62);
+    float w3 = blob(p, c3, 0.58);
+    float w4 = blob(p, c4, 0.66);
+    float total = max(w0 + w1 + w2 + w3 + w4, 0.0001);
+    float4 color = (uColorA * w0 + uColorB * w1 + uColorC * w2 +
+                    uColorD * w3 + uColorE * w4) / total;
+
+    float haze = smoothstep(0.0, 1.25, total);
+    float3 base = mix(float3(0.965, 0.966, 0.978), float3(0.012, 0.012, 0.018), uDark);
+    float intensity = mix(0.78, 0.88, uDark);
+    float3 rgb = mix(base, color.rgb, haze * intensity);
+    return half4(half3(rgb), 1.0);
+}
+"""
+
+private fun setShaderColor(shader: RuntimeShader, name: String, color: Color) {
+    shader.setFloatUniform(
+        name,
+        color.red,
+        color.green,
+        color.blue,
+        color.alpha,
+    )
+}
+
 private const val FLOW_PERIOD_MS = 16_000L
 
 /** 所有流光背景共用同一个时钟：页面切换时光团位置一致，不会断层。 */
@@ -328,6 +399,13 @@ internal fun Modifier.ambientBackground(
     val art = LocalArtworkBackdrop.current
     val phase = rememberFlowPhase(animate && art == null)
     val frozen = remember { floatArrayOf(flowClockPhase()) }
+    // RuntimeShader is available from API 33. The existing DrawScope renderer remains
+    // the API 29–32 fallback and is also used when a device cannot create the shader.
+    val flowShader = remember {
+        if (Build.VERSION.SDK_INT >= 33) runCatching { RuntimeShader(FLOW_FIELD_SHADER) }.getOrNull()
+        else null
+    }
+    val shaderPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG) }
     return drawBehind {
         val t = if (phase != null) phase.value.also { frozen[0] = it } else frozen[0]
         if (idle) {
@@ -348,6 +426,23 @@ internal fun Modifier.ambientBackground(
         val b = vividTint(tintB?.value ?: p.orbB, p.dark)
         val c = vividTint(tintC?.value ?: p.orbC, p.dark)
         val ex = extras?.value?.takeIf { it.size >= 3 }?.map { vividTint(it, p.dark) }
+        if (flowShader != null) {
+            val colors = if (ex != null) listOf(a, ex[0], b, ex[1], c)
+                         else listOf(a, b, c, lerp(a, b, .5f), lerp(b, c, .5f))
+            flowShader.setFloatUniform("uResolution", w, h)
+            flowShader.setFloatUniform("uTime", t * (2f * PI.toFloat()))
+            setShaderColor(flowShader, "uColorA", colors[0])
+            setShaderColor(flowShader, "uColorB", colors[1])
+            setShaderColor(flowShader, "uColorC", colors[2])
+            setShaderColor(flowShader, "uColorD", colors[3])
+            setShaderColor(flowShader, "uColorE", colors[4])
+            flowShader.setFloatUniform("uDark", if (p.dark) 1f else 0f)
+            shaderPaint.shader = flowShader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(0f, 0f, w, h, shaderPaint)
+            }
+            return@drawBehind
+        }
         val cols = if (ex != null) listOf(a, ex[0], b, ex[1], c)
                    else listOf(a, b, c, lerp(a, b, .5f), lerp(b, c, .5f))
         // 底色：深色模式用近黑，浅色模式用极浅的雾白，色块在上面晕染
