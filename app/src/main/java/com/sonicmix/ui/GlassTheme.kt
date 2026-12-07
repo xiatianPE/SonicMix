@@ -324,10 +324,10 @@ half4 main(float2 fragCoord) {
 
     // Two low-frequency warp layers create slow, organic edge movement.
     float2 warp = float2(
-        sin(p.y * 5.1 + t * 0.72) + 0.48 * sin(p.x * 3.2 - t * 0.43),
-        cos(p.x * 4.3 - t * 0.58) + 0.42 * sin(p.y * 3.7 + t * 0.51)
+        sin(p.y * 6.2 + t * 0.72) + 0.58 * sin(p.x * 3.8 - t * 0.43),
+        cos(p.x * 5.0 - t * 0.58) + 0.52 * sin(p.y * 4.4 + t * 0.51)
     );
-    p += warp * 0.075;
+    p += warp * 0.095;
 
     float2 c0 = float2(-0.30 + 0.18 * sin(t * 0.42), -0.20 + 0.18 * cos(t * 0.31));
     float2 c1 = float2( 0.31 + 0.19 * cos(t * 0.34 + 1.1), -0.15 + 0.20 * sin(t * 0.29));
@@ -335,16 +335,17 @@ half4 main(float2 fragCoord) {
     float2 c3 = float2( 0.30 + 0.16 * sin(t * 0.31 + 2.4),  0.28 + 0.18 * cos(t * 0.25));
     float2 c4 = float2( 0.00 + 0.13 * sin(t * 0.22 + 0.7),  0.02 + 0.14 * cos(t * 0.33));
 
-    float w0 = blob(p, c0, 0.57);
-    float w1 = blob(p, c1, 0.59);
-    float w2 = blob(p, c2, 0.62);
-    float w3 = blob(p, c3, 0.58);
-    float w4 = blob(p, c4, 0.66);
+    // 更集中的色域权重，避免五种专辑色过度混合成一片灰/单色。
+    float w0 = pow(blob(p, c0, 0.43), 1.65);
+    float w1 = pow(blob(p, c1, 0.45), 1.65);
+    float w2 = pow(blob(p, c2, 0.46), 1.65);
+    float w3 = pow(blob(p, c3, 0.44), 1.65);
+    float w4 = pow(blob(p, c4, 0.48), 1.65);
     float total = max(w0 + w1 + w2 + w3 + w4, 0.0001);
     float4 color = (uColorA * w0 + uColorB * w1 + uColorC * w2 +
                     uColorD * w3 + uColorE * w4) / total;
 
-    float haze = smoothstep(0.0, 1.25, total);
+    float haze = smoothstep(0.025, 0.90, total);
     float3 base = mix(float3(0.965, 0.966, 0.978), float3(0.012, 0.012, 0.018), uDark);
     float intensity = mix(0.78, 0.88, uDark);
     float3 rgb = mix(base, color.rgb, haze * intensity);
@@ -396,8 +397,7 @@ internal fun Modifier.ambientBackground(
     idle: Boolean = false,
 ): Modifier {
     val p = LocalSonicPalette.current
-    val art = LocalArtworkBackdrop.current
-    val phase = rememberFlowPhase(animate && art == null)
+    val phase = rememberFlowPhase(animate)
     val frozen = remember { floatArrayOf(flowClockPhase()) }
     // RuntimeShader is available from API 33. The existing DrawScope renderer remains
     // the API 29–32 fallback and is also used when a device cannot create the shader.
@@ -414,12 +414,6 @@ internal fun Modifier.ambientBackground(
         }
         val w = size.width
         val h = size.height
-        if (art != null) {
-            // 模糊封面底图 + 轻遮罩，保证上层文字可读
-            drawImage(art, dstSize = IntSize(w.toInt(), h.toInt()), filterQuality = FilterQuality.Medium)
-            drawRect(if (p.dark) Color.Black.copy(alpha = .30f) else Color.White.copy(alpha = .14f))
-            return@drawBehind
-        }
         val r = maxOf(w, h)
         val tau = (2.0 * PI).toFloat()
         val a = vividTint(tintA?.value ?: p.orbA, p.dark)
