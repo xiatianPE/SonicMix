@@ -84,7 +84,6 @@ import com.sonicmix.library.LyricsResult
 import com.sonicmix.library.activeIndexAt
 import com.sonicmix.library.PlaylistStore
 import com.sonicmix.library.UserPlaylist
-import com.sonicmix.ui.components.AppleMusicFluidBackground
 import com.sonicmix.playback.DecoderCatalog
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -165,7 +164,6 @@ fun SonicMixPlayerUi(
     var lyricsResult by remember { mutableStateOf(LyricsResult(emptyList(), false, "尚未加载")) }
     var lyricsLoading by remember { mutableStateOf(false) }
     var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
-    var artworkBlur by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     val artworkColorCache = remember(context) { mutableMapOf<String, ArtworkColors>() }
     val animatedPrimary = androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
     val animatedSecondary = androidx.compose.animation.animateColorAsState(artworkColors.secondary, tween(1300), label = "artwork-secondary")
@@ -179,7 +177,6 @@ fun SonicMixPlayerUi(
         artworkColors = artworkColorCache[key] ?: withContext(Dispatchers.IO) {
             extractArtworkColors(context, currentSong?.albumArtUri)
         }.also { artworkColorCache[key] = it }
-        artworkBlur = withContext(Dispatchers.IO) { loadBlurredArtwork(context, currentSong?.albumArtUri) }
     }
     val preferences = remember(context) {
         context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
@@ -279,7 +276,7 @@ fun SonicMixPlayerUi(
 
     // 没有音乐状态（还没有选中任何歌曲）时整套界面呈现「高级白」；用户在设置里显式选了深色则尊重选择。
     val idleWhite = current == null && themeMode != ThemeMode.DARK
-    SonicTheme(themeMode, forceLight = idleWhite, backdrop = if (idleWhite) null else artworkBlur) {
+    SonicTheme(themeMode, forceLight = idleWhite, backdrop = null) {
         SharedTransitionLayout {
         // 纯净 Haze：不叠加白色/黑色/专辑色 Tint，让胶囊中心只显示实时模糊背景。
         val capsuleHazeStyle = HazeStyle(
@@ -311,7 +308,7 @@ fun SonicMixPlayerUi(
                         tintB = if (current != null) animatedSecondary else null,
                         tintC = if (current != null) animatedTertiary else null,
                         extras = if (current != null) animatedExtras else null,
-                        animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
+                        animate = flowMotion,
                         strength = 1.3f,
                         idle = current == null,
                     )
@@ -421,9 +418,16 @@ fun SonicMixPlayerUi(
                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                     )
                 ) {
-                    AppleMusicFluidBackground(
-                        cover = current?.albumArtUri,
-                        modifier = Modifier.fillMaxSize()
+                    Box(
+                        Modifier.fillMaxSize().ambientBackground(
+                            tintA = animatedPrimary,
+                            tintB = animatedSecondary,
+                            tintC = animatedTertiary,
+                            extras = animatedExtras,
+                            animate = flowMotion,
+                            strength = 1.3f,
+                            idle = current == null,
+                        )
                     )
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .00f), Ink.copy(alpha = .08f), Ink.copy(alpha = .34f)))))
                     val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
