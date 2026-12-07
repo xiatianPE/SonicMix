@@ -195,3 +195,80 @@ private fun pickExtraColors(palette: Palette, chosen: List<Color>): List<Color> 
     }
     return picked
 }
+
+/**
+ * 流光底图：把封面缩到 64×64 后做几遍盒式模糊，得到“只剩大块色彩”的平滑小图。
+ * 流光着色器拿它做多层旋转/扭曲采样（与苹果音乐播放页同一思路），颜色直接来自封面本身，
+ * 而不是从调色板里挑几个色再调和，所以和专辑封面一致。
+ */
+internal fun loadFlowArtwork(context: Context, uri: Uri?): android.graphics.Bitmap? {
+    if (uri == null) return null
+    return try {
+        val options = BitmapFactory.Options().apply { inSampleSize = 4 }
+        val src = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: return null
+        val side = 64
+        val small = android.graphics.Bitmap.createScaledBitmap(src, side, side, true)
+        if (small !== src) src.recycle()
+        val px = IntArray(side * side)
+        small.getPixels(px, 0, side, 0, 0, side, side)
+        small.recycle()
+        repeat(3) { boxBlur(px, side, side, 4) }
+        android.graphics.Bitmap.createBitmap(px, side, side, android.graphics.Bitmap.Config.ARGB_8888)
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+/** 水平+垂直的简易盒式模糊（边缘取最近像素），只用于 64×64 的小图，开销可以忽略。 */
+private fun boxBlur(px: IntArray, w: Int, h: Int, radius: Int) {
+    val tmp = IntArray(px.size)
+    val div = radius * 2 + 1
+    fun pass(src: IntArray, dst: IntArray, horizontal: Boolean) {
+        val lines = if (horizontal) h else w
+        val len = if (horizontal) w else h
+        for (line in 0 until lines) {
+            fun at(i: Int): Int {
+                val k = i.coerceIn(0, len - 1)
+                return if (horizontal) src[line * w + k] else src[k * w + line]
+            }
+            var r = 0; var g = 0; var b = 0
+            for (i in -radius..radius) {
+                val c = at(i); r += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; b += c and 0xFF
+            }
+            for (i in 0 until len) {
+                val out = (0xFF shl 24) or ((r / div) shl 16) or ((g / div) shl 8) or (b / div)
+                if (horizontal) dst[line * w + i] = out else dst[i * w + line] = out
+                val add = at(i + radius + 1); val sub = at(i - radius)
+                r += ((add shr 16) and 0xFF) - ((sub shr 16) and 0xFF)
+                g += ((add shr 8) and 0xFF) - ((sub shr 8) and 0xFF)
+                b += (add and 0xFF) - (sub and 0xFF)
+            }
+        }
+    }
+    pass(px, tmp, true)
+    pass(tmp, px, false)
+}
+
+/**
+ * 全局共享的流光封面状态：切歌时新旧封面在 [mix] 上做 1.4 秒的交叉过渡，
+ * 所有页面（曲库 / 播放页 / 歌词页）读同一份，背景因此在页面之间保持一致。
+ */
+internal class FlowArtState {
+    var from by mutableStateOf<android.graphics.Bitmap?>(null)
+        private set
+    var to by mutableStateOf<android.graphics.Bitmap?>(null)
+        private set
+    val mix = Animatable(1f)
+
+    suspend fun transitionTo(next: android.graphics.Bitmap?) {
+        if (next === to) return
+        // 过渡进行到一半又切歌时，以当前“看起来更像”的那张作为起点
+        from = if (mix.value < .5f) (from ?: to) else to
+        to = next
+        mix.snapTo(0f)
+        mix.animateTo(1f, tween(1400, easing = FastOutSlowInEasing))
+    }
+}
+
+internal val FlowArt = FlowArtState()

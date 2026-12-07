@@ -178,6 +178,15 @@ fun SonicMixPlayerUi(
             extractArtworkColors(context, currentSong?.albumArtUri)
         }.also { artworkColorCache[key] = it }
     }
+    // 封面流光底图：随歌曲切换，新旧封面交叉过渡；没有封面时清空，背景回退到调色板流光。
+    val flowArtCache = remember(context) { mutableMapOf<String, android.graphics.Bitmap?>() }
+    LaunchedEffect(currentSong?.id, currentSong?.albumArtUri) {
+        val uri = currentSong?.albumArtUri
+        val key = uri?.toString().orEmpty()
+        val bmp = if (uri == null) null else if (flowArtCache.containsKey(key)) flowArtCache[key]
+        else withContext(Dispatchers.IO) { loadFlowArtwork(context, uri) }.also { flowArtCache[key] = it }
+        FlowArt.transitionTo(bmp)
+    }
     val preferences = remember(context) {
         context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
     }

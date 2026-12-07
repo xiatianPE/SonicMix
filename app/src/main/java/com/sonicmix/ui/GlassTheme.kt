@@ -2,7 +2,9 @@ package com.sonicmix.ui
 
 import android.os.Build
 import android.graphics.Paint as AndroidPaint
+import android.graphics.BitmapShader
 import android.graphics.RuntimeShader
+import android.graphics.Shader
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -51,6 +53,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,6 +72,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
@@ -406,10 +416,41 @@ internal fun Modifier.ambientBackground(
         else null
     }
     val shaderPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG) }
+    // 封面流光（苹果式）：直接拿封面小图做多层旋转/扭曲采样。API 33+ 走 AGSL，其余走 Canvas 叠层。
+    val artShader = remember {
+        if (Build.VERSION.SDK_INT >= 33) runCatching { RuntimeShader(FLOW_ART_SHADER) }.getOrNull()
+        else null
+    }
+    val artPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG) }
+    val slotA = remember { ArtShaderSlot() }
+    val slotB = remember { ArtShaderSlot() }
+    val frozenSec = remember { floatArrayOf(flowClockSeconds()) }
     return drawBehind {
         val t = if (phase != null) phase.value.also { frozen[0] = it } else frozen[0]
+        val ts = if (phase != null) flowClockSeconds().also { frozenSec[0] = it } else frozenSec[0]
         if (idle) {
             drawIdleWhite(t)
+            return@drawBehind
+        }
+        val artTo = FlowArt.to
+        if (artTo != null) {
+            val artFrom = FlowArt.from ?: artTo
+            val mixV = FlowArt.mix.value
+            if (artShader != null) {
+                artShader.setInputShader("uArtA", slotA.shaderFor(artFrom))
+                artShader.setInputShader("uArtB", slotB.shaderFor(artTo))
+                artShader.setFloatUniform("uResolution", size.width, size.height)
+                artShader.setFloatUniform("uArtSize", artTo.width.toFloat(), artTo.height.toFloat())
+                artShader.setFloatUniform("uTime", ts)
+                artShader.setFloatUniform("uMix", mixV)
+                artShader.setFloatUniform("uDark", if (p.dark) 1f else 0f)
+                artPaint.shader = artShader
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, artPaint)
+                }
+            } else {
+                drawArtFallback(artFrom, artTo, mixV, ts, p.dark)
+            }
             return@drawBehind
         }
         val w = size.width
@@ -450,6 +491,133 @@ internal fun Modifier.ambientBackground(
             softBlob(cols[i % cols.size], Offset(x, y), r * o.radius * breathe, (o.alpha * gain).coerceAtMost(.9f), blend)
         }
     }
+}
+
+
+/** 缓存封面小图对应的 BitmapShader（镜像平铺 + 线性过滤），避免每帧重建。 */
+private class ArtShaderSlot {
+    private var bmp: android.graphics.Bitmap? = null
+    private var shader: BitmapShader? = null
+    fun shaderFor(b: android.graphics.Bitmap): BitmapShader {
+        val cached = shader
+        if (cached != null && bmp === b) return cached
+        return BitmapShader(b, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR).also {
+            if (Build.VERSION.SDK_INT >= 33) it.filterMode = BitmapShader.FILTER_MODE_LINEAR
+            bmp = b
+            shader = it
+        }
+    }
+}
+
+/** 流光时钟（秒）：周期取 2 小时，缓慢的运动不会出现 16 秒一次的循环跳变。 */
+private fun flowClockSeconds(): Float =
+    (android.os.SystemClock.uptimeMillis() % 7_200_000L) / 1000f
+
+/**
+ * 苹果式封面流光：三层不同缩放/旋转速度的封面小图，叠加缓慢的域扭曲，
+ * 再提升饱和度；深色主题压暗、浅色主题提亮，保证文字可读。
+ * 两张封面（uArtA → uArtB）用 uMix 交叉过渡，切歌时颜色是“流”过去的而不是突变。
+ */
+private const val FLOW_ART_SHADER = """
+uniform shader uArtA;
+uniform shader uArtB;
+uniform float2 uResolution;
+uniform float2 uArtSize;
+uniform float uTime;
+uniform float uMix;
+uniform float uDark;
+
+float2 rot(float2 p, float a) {
+    float s = sin(a);
+    float c = cos(a);
+    return float2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+float2 warpField(float2 p, float t) {
+    return float2(
+        sin(p.y * 2.3 + t * 0.31) + 0.5 * sin(p.y * 4.1 - t * 0.23 + p.x * 1.7),
+        sin(p.x * 2.1 - t * 0.27) + 0.5 * sin(p.x * 3.7 + t * 0.19 + p.y * 1.3)
+    );
+}
+
+float3 art(float2 uv) {
+    float2 c = uv * uArtSize;
+    float3 a = float3(uArtA.eval(c).rgb);
+    float3 b = float3(uArtB.eval(c).rgb);
+    return mix(a, b, uMix);
+}
+
+float hash12(float2 p) {
+    float3 p3 = fract(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+half4 main(float2 fragCoord) {
+    float2 uv = fragCoord / uResolution;
+    float aspect = uResolution.x / max(uResolution.y, 1.0);
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+    float t = uTime;
+
+    float2 w1 = warpField(p, t);
+    float2 w2 = warpField(p * 1.3 + 4.0, t * 0.8);
+    float2 w3 = warpField(p * 0.8 + 9.0, t * 1.2);
+
+    float2 q1 = rot(p, t * 0.045) * 0.90 + 0.5 + w1 * 0.13;
+    float2 q2 = rot(p, -t * 0.062 + 1.3) * 1.40
+        + float2(0.5 + 0.12 * sin(t * 0.09), 0.5 + 0.10 * cos(t * 0.07)) + w2 * 0.17;
+    float2 q3 = rot(p, t * 0.033 + 2.4) * 0.65
+        + float2(0.5, 0.5 + 0.12 * sin(t * 0.05)) + w3 * 0.11;
+
+    float3 col = art(q1) * 0.46 + art(q2) * 0.32 + art(q3) * 0.22;
+
+    float luma = dot(col, float3(0.299, 0.587, 0.114));
+    col = clamp(mix(float3(luma), col, 1.55), 0.0, 1.0);
+
+    float vignette = smoothstep(0.30, 0.95, length(p));
+    float3 darkRgb = col * (0.80 - 0.18 * vignette) + 0.025;
+    float3 lightRgb = mix(col, float3(1.0), 0.40 + 0.10 * vignette);
+    float3 rgb = mix(lightRgb, darkRgb, uDark);
+    rgb += (hash12(fragCoord) - 0.5) / 255.0;
+    return half4(half3(clamp(rgb, 0.0, 1.0)), 1.0);
+}
+"""
+
+/** API 29–32 的封面流光：三层旋转缩放的封面小图叠加（双线性放大本身就是柔和的）。 */
+private fun DrawScope.drawArtFallback(
+    from: android.graphics.Bitmap,
+    to: android.graphics.Bitmap,
+    mixV: Float,
+    ts: Float,
+    dark: Boolean,
+) {
+    drawRect(if (dark) Color(0xFF060609) else Color(0xFFF7F7FA))
+    val w = size.width
+    val h = size.height
+    val d = maxOf(w, h)
+    val sat = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.5f) })
+    fun layer(bmp: android.graphics.Bitmap, alpha: Float, scale: Float, speed: Float, phase: Float, ox: Float, oy: Float) {
+        if (alpha <= 0.01f) return
+        val side = (d * scale).toInt()
+        val cx = w * (.5f + ox * sin(ts * .07f + phase))
+        val cy = h * (.5f + oy * cos(ts * .05f + phase))
+        rotate(degrees = ts * speed + phase * 57f, pivot = Offset(cx, cy)) {
+            drawImage(
+                bmp.asImageBitmap(),
+                dstOffset = IntOffset((cx - side / 2f).toInt(), (cy - side / 2f).toInt()),
+                dstSize = IntSize(side, side),
+                alpha = alpha,
+                colorFilter = sat,
+                filterQuality = FilterQuality.Medium,
+            )
+        }
+    }
+    for ((bmp, k) in listOf(from to (1f - mixV), to to mixV)) {
+        layer(bmp, k, 1.9f, 2.4f, 0f, .12f, .10f)
+        layer(bmp, k * .75f, 1.4f, -3.1f, 2f, .15f, .12f)
+        layer(bmp, k * .55f, 1.1f, 1.8f, 4f, .10f, .15f)
+    }
+    drawRect(if (dark) Color.Black.copy(alpha = .22f) else Color.White.copy(alpha = .38f))
 }
 
 /** 把封面取色统一调成鲜明但不刺眼：保证饱和度，亮度落在合适区间；近乎灰色的颜色保持中性。 */
