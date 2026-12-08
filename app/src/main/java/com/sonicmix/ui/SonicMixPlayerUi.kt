@@ -1026,6 +1026,8 @@ fun SonicMixPlayerUi(
                                                         }
                                                         val startAt = orderedIndices.indexOf(trackIndex).coerceAtLeast(0)
                                                         onPlayPlaylist(orderedIndices.drop(startAt) + orderedIndices.take(startAt))
+                                                        showPlaylists = false
+                                                        selectedPlaylistId = null
                                                     }
                                                 }
                                                 .padding(8.dp),
