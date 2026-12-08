@@ -1332,24 +1332,28 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val outgoing = beatAnalysisById[current.id]?.takeIf { it.confidence >= 0.20f }
         val incoming = beatAnalysisById[next.id]?.takeIf { it.confidence >= 0.20f }
         val limitMs = transitionSeconds.coerceIn(2, 16) * 1_000L
-        val beatCount = outgoing?.let { analysis ->
-            listOf(16, 8, 4).firstOrNull { count -> analysis.beatPeriodMs * count <= limitMs }
-        } ?: 0
+        val tempoCompatible = outgoing != null && incoming != null &&
+            kotlin.math.abs(outgoing.bpm - incoming.bpm).toFloat() / outgoing.bpm <= 0.06f
+
+        // Any low-confidence analysis or BPM gap beyond ±6% uses the original,
+        // un-stretched transition path instead of trusting a questionable beat grid.
+        val beatCount = if (tempoCompatible && outgoing != null) {
+            listOf(16, 8, 4).firstOrNull { count -> outgoing.beatPeriodMs * count <= limitMs } ?: 0
+        } else 0
         val beatDuration = if (beatCount > 0 && outgoing != null) outgoing.beatPeriodMs * beatCount else limitMs
         val fallbackStart = (current.durationMs - beatDuration).coerceAtLeast(0L)
-        val detectedOutro = outgoing?.outroStartMs?.takeIf { outro ->
+        val detectedOutro = if (tempoCompatible) outgoing?.outroStartMs?.takeIf { outro ->
             val tailLength = current.durationMs - outro
             tailLength in 500L..limitMs
-        }
+        } else null
         val startMs = detectedOutro ?: fallbackStart
         val durationMs = (current.durationMs - startMs).coerceIn(500L, limitMs)
-        val tempoSpeed = if (outgoing != null && incoming != null) {
-            val difference = kotlin.math.abs(outgoing.bpm - incoming.bpm).toFloat() / outgoing.bpm
-            if (difference <= 0.06f) {
-                (outgoing.bpm.toFloat() / incoming.bpm).coerceIn(0.94f, 1.06f)
-            } else 1f
+        val tempoSpeed = if (tempoCompatible && outgoing != null && incoming != null) {
+            (outgoing.bpm.toFloat() / incoming.bpm).coerceIn(0.94f, 1.06f)
         } else 1f
-        val targetStartMs = incoming?.firstBeatMs?.coerceIn(0L, next.durationMs) ?: 0L
+        val targetStartMs = if (tempoCompatible && incoming != null) {
+            incoming.firstBeatMs.coerceIn(0L, next.durationMs)
+        } else 0L
         return AutoMixPlan(startMs, durationMs, targetStartMs, tempoSpeed, beatCount)
     }
 
@@ -1473,9 +1477,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val outputFrames = audioEngine.outputFrames()
         val latencyFrames = audioEngine.outputLatencyFrames()
         val sampleRate = audioEngine.outputSampleRate().coerceAtLeast(1)
-        positionAnchorFrames = mixTargetAnchorFrames
-        positionBaseMs = mixTargetBaseMs
-        positionMs = mixTargetBaseMs + ((outputFrames - mixTargetAnchorFrames - latencyFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
+        val outputElapsedMs = ((outputFrames - mixTargetAnchorFrames - latencyFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
+        val mixFraction = ((positionMs - mixStartPosition) / mixDurationMs.toFloat()).coerceIn(0f, 1f)
+        val averageTempoSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * (mixFraction / 2f)
+        val incomingPositionMs = mixTargetBaseMs + (outputElapsedMs * averageTempoSpeed).toLong()
+        positionAnchorFrames = (outputFrames - latencyFrames).coerceAtLeast(0L)
+        positionBaseMs = incomingPositionMs
+        positionMs = incomingPositionMs
         deckBPositionMs = 0L
         onTrackChanged(tracks[nextIndex], nextIndex, "auto-mix", progressOriginMs = 0L)
         isMixing = false
@@ -1527,7 +1535,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         positionMs = (positionBaseMs + elapsedFrames * 1_000L / rate).coerceIn(0L, tracks[currentIndex].durationMs)
         playbackViewModel.updateProgress(positionMs)
         deckBPositionMs = if (isMixing) {
-            mixTargetBaseMs + ((frames - mixTargetAnchorFrames - latency).coerceAtLeast(0L) * 1_000L) / rate
+            val elapsedOutputMs = ((frames - mixTargetAnchorFrames - latency).coerceAtLeast(0L) * 1_000L) / rate
+            val fraction = ((positionMs - mixStartPosition) / mixDurationMs.toFloat()).coerceIn(0f, 1f)
+            val averageSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * (fraction / 2f)
+            mixTargetBaseMs + (elapsedOutputMs * averageSpeed).toLong()
         } else 0L
     }
 
