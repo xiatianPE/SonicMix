@@ -143,7 +143,7 @@ internal fun LyricsScreen(
     activeIndex: State<Int>,
     positionMs: () -> Long,
     durationMs: Long,
-    isPlaying: Boolean,
+    isPlaying: State<Boolean>,
     status: String = "",
     primary: Color,
     secondary: Color,
@@ -162,6 +162,8 @@ internal fun LyricsScreen(
     val hazeState = remember { HazeState() }
     val lines = result.lines
     val synced = result.synced
+    // 在歌词页内部直接读取独立 StateFlow，播放状态变化会明确触发此页面重组。
+    val playing = isPlaying.value
 
     // userBrowsing：用户在“浏览”歌词（暂停自动跟随，显示“回到当前”）
     var userBrowsing by remember(result) { mutableStateOf(false) }
@@ -187,7 +189,7 @@ internal fun LyricsScreen(
     val anchorHolder = remember { floatArrayOf(0f) }
 
     val blurEffects = rememberLyricBlurEffects()
-    val smoothPos = rememberSmoothPositionMs(positionMs, isPlaying, enabled = synced && lines.isNotEmpty() && !loading)
+    val smoothPos = rememberSmoothPositionMs(positionMs, playing, enabled = synced && lines.isNotEmpty() && !loading)
 
     // 只监听“手指拖动”开始；程序化滚动不会产生 DragInteraction。
     LaunchedEffect(listState, result) {
@@ -389,7 +391,7 @@ internal fun LyricsScreen(
                     hazeState = hazeState,
                     positionMs = positionMs,
                     durationMs = durationMs,
-                    isPlaying = isPlaying,
+                    isPlaying = playing,
                     onSeek = onSeek,
                     onTogglePlayback = onTogglePlayback
                 )
