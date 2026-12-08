@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -67,6 +68,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -107,6 +110,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -130,11 +134,11 @@ private const val FOCUS_ANCHOR = 0.36f
 private const val WORD_LEAD_MS = 120L
 
 /** 切行时，当前行之后的每一行比上一行晚多少毫秒开始弹起（Apple Music 式“瀑布”错峰）。 */
-private const val STAGGER_MS = 34L
-private const val STAGGER_MAX_MS = 240L
+private const val STAGGER_MS = 42L
+private const val STAGGER_MAX_MS = 320L
 
 /** 歌词行位移用的弹簧：略带回弹，稳而不飘。 */
-private val LineSpring = spring<Float>(dampingRatio = 0.74f, stiffness = 190f)
+private val LineSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 150f)
 
 /** 逐字：当前字“弹起”与“落回”的弹簧。弹起更有弹性，落回更柔和。 */
 private val WordRiseSpring = spring<Float>(dampingRatio = 0.46f, stiffness = 420f)
@@ -230,7 +234,7 @@ internal fun LyricsScreen(
         snapshotFlow { activeIndex.value }.collect { index ->
             if (index < 0) return@collect
             if (abs(index - focus.value) > 2.5f) focus.snapTo(index.toFloat())
-            else focus.animateTo(index.toFloat(), spring(dampingRatio = .72f, stiffness = 170f))
+            else focus.animateTo(index.toFloat(), spring(dampingRatio = .88f, stiffness = 140f))
         }
     }
     // 每一行一个位移弹簧：切行时列表瞬间滚到位，再让每一行从“旧位置”带着错峰弹回 0，
@@ -386,7 +390,7 @@ internal fun LyricsScreen(
                                         val near = (1f - distance).coerceIn(0f, 1f)
                                         val far = (distance / 5f).coerceIn(0f, 1f)
                                         val restAlpha = .52f - .24f * far + .48f * near
-                                        val restScale = .93f + .07f * near
+                                        val restScale = .86f + .14f * near
                                         // 浏览时平滑过渡到“全部清晰”，自动滚动时 b 恒为 0，层次保持
                                         alpha = (restAlpha + (.9f + .1f * near - restAlpha) * b).coerceIn(0f, 1f)
                                         val scale = (restScale + (1f - restScale) * b) * pressScale
@@ -424,6 +428,15 @@ internal fun LyricsScreen(
                                     modifier = Modifier.padding(top = 3.dp)
                                 )
                             }
+                            if (synced) {
+                                // 间奏：这一行唱完后到下一行之间空档 ≥5 秒，就显示三个呼吸小圆点（苹果歌词同款）
+                                val nextStart = lines.getOrNull(index + 1)?.timeMs
+                                val lineEnd = line.wordTimings.lastOrNull()?.let { it.timeMs + 1_200L }
+                                    ?: (line.timeMs + maxOf(2_500L, line.originalText.length * 260L))
+                                if (nextStart != null && nextStart - lineEnd >= INTERLUDE_MIN_GAP_MS) {
+                                    InterludeDots(index, lineEnd, nextStart - 200L, activeIndex, smoothPos)
+                                }
+                            }
                         }
                     }
                 }
@@ -451,6 +464,56 @@ internal fun LyricsScreen(
     }
 }
 
+
+private const val INTERLUDE_MIN_GAP_MS = 5_000L
+
+/** 间奏呼吸小圆点：空档内依次点亮三个圆点并轻微“呼吸”，出现/消失时高度和缩放平滑过渡。 */
+@Composable
+private fun InterludeDots(
+    index: Int,
+    startMs: Long,
+    endMs: Long,
+    activeIndex: State<Int>,
+    smoothPos: () -> Long,
+) {
+    val show by remember(index, startMs, endMs) {
+        derivedStateOf {
+            val now = smoothPos()
+            activeIndex.value == index && now >= startMs && now < endMs
+        }
+    }
+    val height by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (show) 34.dp else 0.dp,
+        animationSpec = spring(dampingRatio = .85f, stiffness = Spring.StiffnessMediumLow),
+        label = "interludeHeight",
+    )
+    if (height < .5.dp) return
+    val dotColor = TextMain
+    Canvas(Modifier.fillMaxWidth().height(height).clipToBounds()) {
+        val now = smoothPos()
+        val span = (endMs - startMs).coerceAtLeast(1L)
+        val p = ((now - startMs).toFloat() / span).coerceIn(0f, 1f)
+        val appear = (height.toPx() / 34.dp.toPx()).coerceIn(0f, 1f)
+        // 结尾 0.5 秒内整体略微缩小，给下一行让位
+        val tail = ((endMs - now) / 500f).coerceIn(0f, 1f)
+        val breath = 1f + .10f * kotlin.math.sin(now / 1000f * (2f * Math.PI.toFloat() / 3f))
+        val scale = appear * (.75f + .25f * tail) * breath
+        val r = 5.dp.toPx()
+        val gap = 20.dp.toPx()
+        val cy = size.height / 2f
+        val x0 = 8.dp.toPx() + r
+        val groupCenterX = x0 + gap
+        for (k in 0..2) {
+            val lit = (p * 3f - k).coerceIn(0f, 1f)
+            val cx = groupCenterX + (k - 1) * gap * scale
+            drawCircle(
+                color = dotColor.copy(alpha = (.28f + .72f * lit) * appear),
+                radius = r * scale,
+                center = androidx.compose.ui.geometry.Offset(cx, cy),
+            )
+        }
+    }
+}
 
 /** 把第 [index] 行滚动到焦点位置。滚动瞬间完成，每一行从旧位置用弹簧弹回新位置，并按距离错峰。 */
 private suspend fun LazyListState.centerOn(index: Int, shifts: List<Animatable<Float, AnimationVector1D>>) {
@@ -480,7 +543,7 @@ private suspend fun LazyListState.centerOn(index: Int, shifts: List<Animatable<F
         visibleBefore.forEach { i ->
             val anim = shifts.getOrNull(i) ?: return@forEach
             launch {
-                delay(min(abs(i - index) * STAGGER_MS, STAGGER_MAX_MS))
+                if (i > index) delay(min((i - index) * STAGGER_MS, STAGGER_MAX_MS))
                 anim.animateTo(0f, LineSpring)
             }
         }
@@ -543,10 +606,12 @@ private fun KaraokeLineText(
             Text(line.originalText, color = bright.copy(alpha = .35f), style = style)
             Text(
                 line.originalText, color = bright, style = style,
-                modifier = Modifier.drawWithContent {
-                    val fill = lineFill(index, activeIndex, synced, line, nextLineStartMs, smoothPos())
-                    clipRect(right = size.width * fill) { this@drawWithContent.drawContent() }
-                }
+                modifier = Modifier
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        val fill = lineFill(index, activeIndex, synced, line, nextLineStartMs, smoothPos())
+                        softFill(fill, 28.dp.toPx()) { drawContent() }
+                    }
             )
         }
         return
@@ -600,14 +665,29 @@ private fun KaraokeLineText(
                 Text(word.text, color = bright.copy(alpha = .35f), style = style)
                 Text(
                     word.text, color = bright, style = style,
-                    modifier = Modifier.drawWithContent {
-                        val fill = wordFill(index, activeIndex, synced, word.timeMs, nextStart, smoothPos())
-                        clipRect(right = size.width * fill) { this@drawWithContent.drawContent() }
-                    }
+                    modifier = Modifier
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            val fill = wordFill(index, activeIndex, synced, word.timeMs, nextStart, smoothPos())
+                            softFill(fill, 10.dp.toPx()) { drawContent() }
+                        }
                 )
             }
         }
     }
+}
+
+/** 带柔和渐变边缘的扫光（苹果歌词那种“光扫过去”，而不是硬切）。fill=0 不画，fill=1 直接整画。 */
+private inline fun ContentDrawScope.softFill(fill: Float, edge: Float, drawText: () -> Unit) {
+    if (fill <= 0f) return
+    if (fill >= 1f) { drawText(); return }
+    drawText()
+    val e = minOf(edge, size.width * .6f).coerceAtLeast(1f)
+    val head = fill * (size.width + e)
+    drawRect(
+        Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent, startX = head - e, endX = head),
+        blendMode = BlendMode.DstIn,
+    )
 }
 
 private fun needsSpace(prev: String, next: String): Boolean {
@@ -684,9 +764,26 @@ private fun LyricsTransportControls(
                 Text(lyricTime(if (seeking) (seekProgress * durationMs).toLong() else position),
                     color = Muted, fontSize = 10.sp)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onTogglePlayback, modifier = Modifier.size(42.dp)) {
-                    Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        if (isPlaying) "暂停" else "播放", tint = TextMain, modifier = Modifier.size(28.dp))
+                val haptic = LocalHapticFeedback.current
+                SpringPressActionButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        AppLog.i("歌词页", "点击播放键 isPlaying=$isPlaying")
+                        onTogglePlayback()
+                    },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = isPlaying,
+                        transitionSpec = {
+                            (fadeIn(tween(160, delayMillis = 40)) + scaleIn(initialScale = .6f, animationSpec = spring(dampingRatio = .55f, stiffness = Spring.StiffnessMedium))) togetherWith
+                                (fadeOut(tween(110)) + scaleOut(targetScale = .6f, animationSpec = tween(110)))
+                        },
+                        label = "lyrics-play-pause",
+                    ) { playing ->
+                        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            if (playing) "暂停" else "播放", tint = TextMain, modifier = Modifier.size(32.dp))
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 Text(lyricTime(durationMs), color = Muted, fontSize = 10.sp)

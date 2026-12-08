@@ -802,8 +802,12 @@ fun SonicMixPlayerUi(
 
             AnimatedVisibility(
                 visible = showLyrics && current != null,
-                enter = androidx.compose.animation.fadeIn(tween(320)),
-                exit = androidx.compose.animation.fadeOut(tween(220)),
+                enter = androidx.compose.animation.fadeIn(tween(300)) +
+                    androidx.compose.animation.slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)
+                    ) { it / 10 },
+                exit = androidx.compose.animation.fadeOut(tween(200)) +
+                    androidx.compose.animation.slideOutVertically(tween(220)) { it / 12 },
             ) {
                 LyricsScreen(
                     title = current?.title.orEmpty(),
