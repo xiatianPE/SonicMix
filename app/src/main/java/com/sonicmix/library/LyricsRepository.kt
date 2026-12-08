@@ -19,7 +19,11 @@ import kotlin.math.abs
 
 data class LyricWord(
     val timeMs: Long,
-    val text: String
+    val text: String,
+    /** 这个字/音节唱多久；0 表示文件里没给（界面会用下一个字的起点估算）。 */
+    val durationMs: Long = 0L,
+    /** 这个字后面原文里是否有空格（英文逐字歌词需要，中日文一般为 false）。 */
+    val spaceAfter: Boolean = false
 )
 
 data class LyricLine(
@@ -62,7 +66,7 @@ fun List<LyricLine>.activeIndexAt(positionMs: Long): Int {
  * 网易云带译文时优先，保证双语；否则用 LRCLIB）。
  */
 object LyricsRepository {
-    private const val CACHE_DIR = "lyrics-cache-v3" // v3 保存逐字时间戳；旧缓存自然失效
+    private const val CACHE_DIR = "lyrics-cache-v4" // v4 逐字增加时长/空格信息；旧缓存自然失效
     private const val BROWSER_UA =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
@@ -323,29 +327,48 @@ object LyricsRepository {
         }
     }
 
-    /** 保留逐字 LRC 的绝对时间戳；每个标签后的文本视为该时间点开始的字词片段。 */
+    /**
+     * 解析逐字 LRC（`<mm:ss.xx>字`）。保留绝对时间戳、每个字的时长（取到下一个标签，
+     * 行尾的空标签可当作结束时间）以及字间空格，供歌词页做逐字扫光。
+     */
     private fun parseWordTimings(line: String): List<LyricWord> {
         val tags = WORD_TAG.findAll(line).toList()
         if (tags.isEmpty()) return emptyList()
-        return tags.mapIndexedNotNull { index, tag ->
-            val start = tag.range.last + 1
+        // 第一个逐字标签之前还有文字：无法和时间对齐，退回整行高亮
+        if (line.substring(0, tags.first().range.first).replace(TIME_TAG, "").isNotBlank()) return emptyList()
+        val segments = tags.mapIndexedNotNull { index, tag ->
+            val time = parseTagTime(tag.value) ?: return@mapIndexedNotNull null
             val end = tags.getOrNull(index + 1)?.range?.first ?: line.length
-            val text = line.substring(start, end).trim()
-            if (text.isEmpty()) return@mapIndexedNotNull null
-            val raw = tag.value.removePrefix("<").removeSuffix(">")
-            val parts = raw.split(':', '.')
-            if (parts.size < 2) return@mapIndexedNotNull null
-            val minutes = parts[0].toLongOrNull() ?: return@mapIndexedNotNull null
-            val seconds = parts[1].toLongOrNull() ?: return@mapIndexedNotNull null
-            val fractionRaw = parts.getOrNull(2).orEmpty()
-            val fraction = when (fractionRaw.length) {
-                0 -> 0L
-                1 -> (fractionRaw.toLongOrNull() ?: 0L) * 100L
-                2 -> (fractionRaw.toLongOrNull() ?: 0L) * 10L
-                else -> fractionRaw.toLongOrNull() ?: 0L
-            }
-            LyricWord((minutes * 60L + seconds) * 1_000L + fraction, text)
+            time to line.substring(tag.range.last + 1, end)
         }
+        val words = ArrayList<LyricWord>()
+        segments.forEachIndexed { index, (time, raw) ->
+            val text = raw.trim()
+            if (text.isEmpty()) {
+                // 纯空白片段：只表示上一个字后面有空格
+                if (raw.isNotEmpty() && words.isNotEmpty()) words[words.lastIndex] = words.last().copy(spaceAfter = true)
+                return@forEachIndexed
+            }
+            if (raw.first().isWhitespace() && words.isNotEmpty()) words[words.lastIndex] = words.last().copy(spaceAfter = true)
+            val duration = segments.getOrNull(index + 1)?.let { (it.first - time).coerceAtLeast(0L) } ?: 0L
+            words += LyricWord(time, text, duration, spaceAfter = raw.last().isWhitespace())
+        }
+        return words
+    }
+
+    private fun parseTagTime(tag: String): Long? {
+        val parts = tag.removePrefix("<").removeSuffix(">").split(':', '.')
+        if (parts.size < 2) return null
+        val minutes = parts[0].toLongOrNull() ?: return null
+        val seconds = parts[1].toLongOrNull() ?: return null
+        val fractionRaw = parts.getOrNull(2).orEmpty()
+        val fraction = when (fractionRaw.length) {
+            0 -> 0L
+            1 -> (fractionRaw.toLongOrNull() ?: 0L) * 100L
+            2 -> (fractionRaw.toLongOrNull() ?: 0L) * 10L
+            else -> fractionRaw.toLongOrNull() ?: 0L
+        }
+        return (minutes * 60L + seconds) * 1_000L + fraction
     }
 
     private fun parseTranslationLrc(raw: String): List<Pair<Long, String>> =
@@ -399,7 +422,10 @@ object LyricsRepository {
             val words = item.optJSONArray("words")?.let { array ->
                 (0 until array.length()).mapNotNull { wordIndex ->
                     val word = array.optJSONObject(wordIndex) ?: return@mapNotNull null
-                    LyricWord(word.optLong("timeMs", -1L), word.optString("text"))
+                    LyricWord(
+                        word.optLong("timeMs", -1L), word.optString("text"),
+                        word.optLong("dur", 0L), word.optBoolean("space", false)
+                    )
                 }
             }.orEmpty()
             LyricLine(item.optLong("timeMs", -1L), item.optString("original"), item.optString("translated"), words)
@@ -417,7 +443,10 @@ object LyricsRepository {
             result.lines.forEach { line ->
                 val words = JSONArray()
                 line.wordTimings.forEach { word ->
-                    words.put(JSONObject().put("timeMs", word.timeMs).put("text", word.text))
+                    words.put(
+                        JSONObject().put("timeMs", word.timeMs).put("text", word.text)
+                            .put("dur", word.durationMs).put("space", word.spaceAfter)
+                    )
                 }
                 lines.put(JSONObject().put("timeMs", line.timeMs)
                     .put("original", line.originalText).put("translated", line.translatedText)
