@@ -1451,8 +1451,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val latencyFrames = audioEngine.outputLatencyFrames()
         val sampleRate = audioEngine.outputSampleRate().coerceAtLeast(1)
         positionAnchorFrames = mixTargetAnchorFrames
-        positionBaseMs = 0L
-        positionMs = ((outputFrames - mixTargetAnchorFrames - latencyFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
+        positionBaseMs = mixTargetBaseMs
+        positionMs = mixTargetBaseMs + ((outputFrames - mixTargetAnchorFrames - latencyFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
         deckBPositionMs = 0L
         onTrackChanged(tracks[nextIndex], nextIndex, "auto-mix", progressOriginMs = 0L)
         isMixing = false
@@ -1460,6 +1460,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         manualOverrideForTrack = false
         crossfadeValue = 0f
         mixCompleted = true
+        deck(oldDeck).setTimeStretchRatio(1f)
+        deck(activeDeck).setTimeStretchRatio(1f)
         deck(oldDeck).stop()
         audioEngine.setDeckGain(oldDeck, 0f)
         audioEngine.setDeckGain(activeDeck, 1f)
@@ -1508,6 +1510,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun seekToPosition(targetMs: Long) {
         if (currentIndex !in tracks.indices) return
+        mixPreparationJob?.cancel()
+        mixPreparationJob = null
+        if (mixPreparing) {
+            mixPreparing = false
+            deck(mixTargetDeck).stop()
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+        }
         // 界面此时展示的已经是下一首：用户拖的是新歌的进度，所以先把过渡收尾，再在新歌上跳转。
         if (isMixing && mixLabelIndex >= 0) finishMix()
         val target = targetMs.coerceIn(0L, tracks[currentIndex].durationMs)
@@ -1555,8 +1564,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             return
         }
         val x = value.coerceIn(0f, 1f)
+        if (mixPreparing) {
+            mixPreparationJob?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+        }
         if (isMixing) {
             isMixing = false
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
             cancelMixLabel()
             manualOverrideForTrack = true
             status = "自动过渡已取消 · 手动交叉淡化"
