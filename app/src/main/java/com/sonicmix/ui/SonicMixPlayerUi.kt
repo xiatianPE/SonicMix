@@ -770,7 +770,7 @@ fun SonicMixPlayerUi(
                                     Text("下一首该播放什么？", color = TextMain, fontWeight = FontWeight.SemiBold)
                                     Text(
                                         if (next != null) {
-                                            if (smartDJEnabled) "智能 DJ 已为你安排下一首" else "播放队列中的下一首"
+                                            if (smartDjEnabled) "智能 DJ 已为你安排下一首" else "播放队列中的下一首"
                                         } else "当前没有可接续的歌曲",
                                         color = Muted,
                                         fontSize = 11.sp
