@@ -892,8 +892,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val indexById = tracks.indices.associateBy { tracks[it].id }
         val restoredQueue = session.queueOrder.mapNotNull(indexById::get).distinct()
         val restoredIndex = indexById[session.currentTrackId]
-        val normalizedQueue = if (restoredIndex != null) {
-            (listOf(restoredIndex) + restoredQueue.filterNot { it == restoredIndex }).distinct()
+        val normalizedQueue = if (restoredIndex != null && restoredIndex !in restoredQueue) {
+            listOf(restoredIndex) + restoredQueue
         } else restoredQueue
         queueOrder.clear()
         queueOrder.addAll(if (normalizedQueue.isEmpty()) tracks.indices.toList() else normalizedQueue)
@@ -963,6 +963,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun setPlaybackMode(mode: PlaybackMode) {
         if (playbackMode == mode) return
+        // Do not let a mode change reorder the incoming track underneath an active crossfade.
+        if (isMixing) finishMix()
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            mixPreparationJob?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+            deck(mixTargetDeck).stop()
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+        }
         smartQueueGeneration++
         smartQueueDebounceJob?.cancel()
         smartQueueDebounceJob = null
@@ -1501,12 +1511,22 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun finishMix() {
         if (!isMixing) return
+        val nextIndex = nextTrackIndex() ?: run {
+            isMixing = false
+            mixLabelIndex = -1
+            deck(mixTargetDeck).stop()
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+            audioEngine.setCrossfade(0f, false)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(mixTargetDeck, 0f)
+            crossfadeValue = 0f
+            manualOverrideForTrack = true
+            return
+        }
         val oldDeck = activeDeck
-        val oldTrackDuration = tracks[currentIndex].durationMs
         activeDeck = mixTargetDeck
         audioEngine.setActiveDeck(activeDeck)
         audioEngine.setCrossfade(0f, false)
-        val nextIndex = nextTrackIndex() ?: return
         val outputFrames = audioEngine.outputFrames()
         val latencyFrames = audioEngine.outputLatencyFrames()
         val sampleRate = audioEngine.outputSampleRate().coerceAtLeast(1)
@@ -1550,6 +1570,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     override fun togglePlayback() {
         if (currentIndex !in tracks.indices) {
             if (tracks.isNotEmpty()) playIndex(0)
+            return
+        }
+        if (!isPlaying && positionMs >= tracks[currentIndex].durationMs && nextTrackIndex() == null) {
+            val restartOrder = queueOrder.ifEmpty { tracks.indices.toList() }
+            val restartIndex = restartOrder.firstOrNull() ?: currentIndex
+            rebuildQueueFrom(restartIndex, restartOrder, preservePlayed = false)
+            playIndex(restartIndex, "queue-restart")
             return
         }
         if (isPlaying) {
