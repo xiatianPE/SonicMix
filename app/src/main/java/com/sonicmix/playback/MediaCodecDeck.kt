@@ -287,7 +287,13 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                                         chunk.sampleCount,
                                         timeStretchRatio
                                     )
-                                    seekAfterRelease = pushAll(stretched, stretched.size)
+                                    val tail = timeStretcher.flush()
+                                    val finalPcm = if (tail.isEmpty()) stretched else
+                                        FloatArray(stretched.size + tail.size).also {
+                                            System.arraycopy(stretched, 0, it, 0, stretched.size)
+                                            System.arraycopy(tail, 0, it, stretched.size, tail.size)
+                                        }
+                                    seekAfterRelease = pushAll(finalPcm, finalPcm.size)
                                 }
                             }
                         } finally {
