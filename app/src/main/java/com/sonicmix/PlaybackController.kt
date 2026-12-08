@@ -546,7 +546,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val outro = fields[3].toLong().takeIf { it >= 0L }
             val energyDrop = fields[4].toLong().takeIf { it >= 0L }
             val confidence = fields[5].toInt() / 10_000f
-            if (bpm !in 60..180 || period <= 0L || firstBeat < 0L) return@runCatching null
+            val hasBeatGrid = bpm in 60..180 && period > 0L
+            val energyOnly = bpm == 0 && period == 0L
+            if ((!hasBeatGrid && !energyOnly) || firstBeat < 0L) return@runCatching null
             TrackBeatAnalysis(bpm, period, firstBeat, outro, energyDrop, confidence.coerceIn(0f, 1f))
         }.getOrNull()
     }
@@ -566,7 +568,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val cachedAnalysis = decodeBeatAnalysis(bpmPrefs.getString(beatCacheKey(track), null))
             if (cachedAnalysis != null) {
                 beatAnalysisById[track.id] = cachedAnalysis
-                bpmById[track.id] = cachedAnalysis.bpm
+                if (cachedAnalysis.bpm in 60..180) bpmById[track.id] = cachedAnalysis.bpm
+                else bpmById.remove(track.id)
                 bpmAnalyzing[track.id] = false
             } else {
                 bpmAnalyzing[track.id] = true
@@ -861,7 +864,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         bpmAnalyzing[track.id] = false
                         if (analysis != null) {
                             beatAnalysisById[track.id] = analysis
-                            bpmById[track.id] = analysis.bpm
+                            if (analysis.bpm in 60..180) bpmById[track.id] = analysis.bpm
+                            else bpmById.remove(track.id)
                             bpmPrefs.edit()
                                 .putInt("bpm:${track.filePath}:${track.modifiedTimeSec}", analysis.bpm)
                                 .putString(beatCacheKey(track), encodeBeatAnalysis(analysis))
@@ -1331,8 +1335,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     private fun buildAutoMixPlan(current: Track, next: Track): AutoMixPlan {
-        val outgoing = beatAnalysisById[current.id]?.takeIf { it.confidence >= 0.20f }
-        val incoming = beatAnalysisById[next.id]?.takeIf { it.confidence >= 0.20f }
+        val outgoingAnalysis = beatAnalysisById[current.id]
+        val outgoing = outgoingAnalysis?.takeIf { it.confidence >= 0.20f && it.bpm in 60..180 && it.beatPeriodMs > 0L }
+        val incoming = beatAnalysisById[next.id]?.takeIf { it.confidence >= 0.20f && it.bpm in 60..180 }
         val limitMs = transitionSeconds.coerceIn(2, 16) * 1_000L
         val tempoCompatible = outgoing != null && incoming != null &&
             kotlin.math.abs(outgoing.bpm - incoming.bpm).toFloat() / outgoing.bpm <= 0.06f
@@ -1345,15 +1350,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val beatDuration = if (beatCount > 0 && outgoing != null) outgoing.beatPeriodMs * beatCount else limitMs
         val fallbackStart = (current.durationMs - beatDuration).coerceAtLeast(0L)
 
-        // Energy decline is independent of BPM matching. Snap its onset backward
-        // to the outgoing beat grid so the fade begins on a musical boundary.
-        val detectedDrop = outgoing?.energyDropStartMs
+        // Energy detection remains usable even when no reliable beat grid exists.
+        // Only snap to a beat boundary when the outgoing BPM/phase is trustworthy.
+        val detectedDrop = outgoingAnalysis?.energyDropStartMs
         val rawStart = detectedDrop ?: fallbackStart
         val startMs = if (detectedDrop != null && outgoing != null) {
             val beatsFromFirst = ((rawStart - outgoing.firstBeatMs) / outgoing.beatPeriodMs)
             (outgoing.firstBeatMs + beatsFromFirst * outgoing.beatPeriodMs)
                 .coerceIn(0L, current.durationMs)
-        } else fallbackStart
+        } else rawStart.coerceIn(0L, current.durationMs)
         val durationMs = beatDuration.coerceAtMost(limitMs).coerceAtLeast(500L)
         val tempoSpeed = if (tempoCompatible && outgoing != null && incoming != null) {
             (outgoing.bpm.toFloat() / incoming.bpm).coerceIn(0.94f, 1.06f)
