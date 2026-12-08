@@ -34,7 +34,7 @@ internal class SessionStore(context: Context) {
     }
 
     fun save(session: Session) {
-        val queueJson = JSONArray().apply { session.queueOrder.distinct().forEach(::put) }.toString()
+        val queueJson = JSONArray().apply { session.queueOrder.distinct().forEach { put(it) } }.toString()
         preferences.edit()
             .putLong(KEY_CURRENT_TRACK_ID, session.currentTrackId)
             .putLong(KEY_POSITION_MS, session.positionMs.coerceAtLeast(0L))

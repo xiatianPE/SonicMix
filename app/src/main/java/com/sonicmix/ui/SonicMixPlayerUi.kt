@@ -856,7 +856,6 @@ fun SonicMixPlayerUi(
                                     if (queuedTrack != null) {
                                         Row(
                                             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                                .clickable { onSelect(trackIndex) }
                                                 .padding(vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
@@ -1018,7 +1017,20 @@ fun SonicMixPlayerUi(
                                 LazyColumn(contentPadding = PaddingValues(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     itemsIndexed(playlistTracks, key = { _, track -> track.id }) { _, track ->
                                         val trackIndex = tracks.indexOfFirst { it.id == track.id }
-                                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { if (trackIndex >= 0) onSelect(trackIndex) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    if (trackIndex >= 0) {
+                                                        val orderedIndices = playlistTracks.mapNotNull { item ->
+                                                            tracks.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
+                                                        }
+                                                        val startAt = orderedIndices.indexOf(trackIndex).coerceAtLeast(0)
+                                                        onPlayPlaylist(orderedIndices.drop(startAt) + orderedIndices.take(startAt))
+                                                    }
+                                                }
+                                                .padding(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Cover(track, 46.dp)
                                             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                                 Text(track.title, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
