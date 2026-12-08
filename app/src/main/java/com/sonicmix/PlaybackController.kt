@@ -1398,6 +1398,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 if (remainingNow < 500L) {
                     deck(targetDeck).stop()
                     deck(targetDeck).setTimeStretchRatio(1f)
+                    manualOverrideForTrack = true
                     return@launch
                 }
                 isMixing = true
