@@ -1694,6 +1694,19 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         routeRestartInFlight = true
         if (isPlaying) updatePlaybackPosition()
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            mixPreparationJob?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+            deck(mixTargetDeck).stop()
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+            manualOverrideForTrack = true
+        }
+        // A route rebuild can reset the output-frame counter. Finish an active
+        // transition on the old stream first so the incoming absolute position
+        // is captured before that clock is replaced.
+        if (isMixing) finishMix()
         val heldPosition = positionMs
         activityScope.launch {
             val restarted = try {
