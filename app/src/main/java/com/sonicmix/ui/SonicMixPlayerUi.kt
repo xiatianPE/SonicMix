@@ -250,11 +250,16 @@ fun SonicMixPlayerUi(
     LaunchedEffect(current?.id, lyricsReload) {
         // 先清空，避免切歌后（或网络较慢时）还显示上一首的歌词
         lyricsResult = LyricsResult(emptyList(), false, "尚未加载")
-        if (current != null) {
-            lyricsLoading = true
-            lyricsResult = withContext(Dispatchers.IO) { LyricsRepository.load(context, current) }
-            lyricsLoading = false
-        } else {
+        try {
+            if (current != null) {
+                lyricsLoading = true
+                lyricsResult = withContext(Dispatchers.IO) { LyricsRepository.load(context, current) }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            lyricsResult = LyricsResult(emptyList(), false, "获取歌词失败")
+        } finally {
             lyricsLoading = false
         }
     }

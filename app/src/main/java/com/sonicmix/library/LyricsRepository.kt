@@ -84,8 +84,8 @@ object LyricsRepository {
     )
 
     suspend fun load(context: Context, track: Track): LyricsResult {
-        loadLocalLrc(track)?.let { return it }
-        loadCache(context, track)?.let { return it }
+        runCatchingCancellable { loadLocalLrc(track) }.getOrNull()?.let { return it }
+        runCatchingCancellable { loadCache(context, track) }.getOrNull()?.let { return it }
         return loadOnline(context, track)
     }
 
@@ -150,6 +150,14 @@ object LyricsRepository {
         // 某个来源请求失败时，不把「没有译文」的结果写进缓存，下次打开还能再试一次拿双语
         if (chosen.hasTranslation || (lrclibRun.isSuccess && neteaseRun.isSuccess)) saveCache(context, track, chosen)
         chosen
+    }
+
+    private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     private inline fun <T> attempt(block: () -> T): Result<T> = try {
@@ -412,7 +420,7 @@ object LyricsRepository {
         return File(File(context.cacheDir, CACHE_DIR).apply { mkdirs() }, "$digest.json")
     }
 
-    private fun loadCache(context: Context, track: Track): LyricsResult? = runCatching {
+    private fun loadCache(context: Context, track: Track): LyricsResult? = runCatchingCancellable {
         val file = cacheFile(context, track)
         if (!file.isFile) return null
         val json = JSONObject(file.readText(Charsets.UTF_8))
