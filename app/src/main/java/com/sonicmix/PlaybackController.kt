@@ -92,6 +92,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val queueManager = PlaybackQueueManager()
     val bpmById = mutableStateMapOf<Long, Int>()
     val bpmAnalyzing = mutableStateMapOf<Long, Boolean>()
+    @set:kotlin.jvm.JvmName("setPlaybackModeState")
     var playbackMode by mutableStateOf(PlaybackMode.SEQUENTIAL)
         private set
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
