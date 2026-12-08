@@ -260,13 +260,32 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     val incoming = sin(fraction * PI / 2.0).toFloat()
                     audioEngine.setDeckGain(oldDeck, outgoing)
                     audioEngine.setDeckGain(mixTargetDeck, incoming)
+                    deck(mixTargetDeck).setTimeStretchRatio(
+                        (mixTempoSpeed + (1f - mixTempoSpeed) * fraction).coerceIn(0.94f, 1.06f)
+                    )
                     crossfadeValue = fraction
                     audioEngine.setCrossfade(fraction, true)
                     // remaining <= 0 作为兜底：position 被钳在曲目时长上，不能只靠 fraction 判断结束
                     if (fraction >= 1f || remaining <= 0L) finishMix()
                     else if (mixLabelIndex < 0 && fraction >= MIX_LABEL_FLIP_FRACTION) flipMixLabel()
-                } else if (autoMixEnabled && !manualOverrideForTrack && remaining <= transitionSeconds * 1_000L && tracks.size > 1) {
-                    beginMix(false)
+                } else if (mixPreparing) {
+                    // Keep the outgoing Deck running while the incoming Deck seeks to its
+                    // detected first beat and fills its PCM buffer.
+                } else if (autoMixEnabled && !manualOverrideForTrack && tracks.size > 1) {
+                    val nextIndex = nextTrackIndex()
+                    val plan = nextIndex?.let { tracks.getOrNull(it) }?.let { buildAutoMixPlan(current, it) }
+                    if (plan != null && positionMs >= plan.startPositionMs) {
+                        beginMix(false)
+                    } else if (remaining <= 0L) {
+                        nextIndex?.let { next ->
+                            Log.i("SonicMixTrack", "auto-end -> playIndex($next)")
+                            playIndex(next, "auto-end")
+                        } ?: run {
+                            isPlaying = false
+                            status = "播放列表已结束"
+                            audioEngine.setPaused(true)
+                        }
+                    }
                 } else if (remaining <= 0L) {
                     if (tracks.size > 1) nextTrackIndex()?.let { next ->
                         Log.i("SonicMixTrack", "auto-end -> playIndex($next)")
@@ -1305,29 +1324,97 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         target.start(nextTrack.uri)
     }
 
-    private fun beginMix(manual: Boolean) {
-        if (!isPlaying || currentIndex !in tracks.indices || isMixing) return
-        if (tracks.size < 2) {
-            status = "已经是列表最后一首"
-            return
+    private fun buildAutoMixPlan(current: Track, next: Track): AutoMixPlan {
+        val outgoing = beatAnalysisById[current.id]?.takeIf { it.confidence >= 0.20f }
+        val incoming = beatAnalysisById[next.id]?.takeIf { it.confidence >= 0.20f }
+        val limitMs = transitionSeconds.coerceIn(2, 16) * 1_000L
+        val beatCount = outgoing?.let { analysis ->
+            listOf(16, 8, 4).firstOrNull { count -> analysis.beatPeriodMs * count <= limitMs }
+        } ?: 0
+        val beatDuration = if (beatCount > 0 && outgoing != null) outgoing.beatPeriodMs * beatCount else limitMs
+        val fallbackStart = (current.durationMs - beatDuration).coerceAtLeast(0L)
+        val detectedOutro = outgoing?.outroStartMs?.takeIf { outro ->
+            val tailLength = current.durationMs - outro
+            tailLength in 500L..limitMs
         }
-        val next = nextTrackIndex() ?: return
+        val startMs = detectedOutro ?: fallbackStart
+        val durationMs = (current.durationMs - startMs).coerceIn(500L, limitMs)
+        val tempoSpeed = if (outgoing != null && incoming != null) {
+            val difference = kotlin.math.abs(outgoing.bpm - incoming.bpm).toFloat() / outgoing.bpm
+            if (difference <= 0.06f) {
+                (outgoing.bpm.toFloat() / incoming.bpm).coerceIn(0.94f, 1.06f)
+            } else 1f
+        } else 1f
+        val targetStartMs = incoming?.firstBeatMs?.coerceIn(0L, next.durationMs) ?: 0L
+        return AutoMixPlan(startMs, durationMs, targetStartMs, tempoSpeed, beatCount)
+    }
+
+    private fun beginMix(manual: Boolean) {
+        if (!isPlaying || currentIndex !in tracks.indices || isMixing || mixPreparing) return
+        val current = tracks.getOrNull(currentIndex) ?: return
+        val nextIndex = nextTrackIndex() ?: return
+        val next = tracks.getOrNull(nextIndex) ?: return
         mixTargetDeck = 1 - activeDeck
-        isMixing = true
-        mixLabelIndex = -1
-        crossfadeValue = 0f
-        audioEngine.setCrossfade(0f, true)
-        mixCompleted = false
-        mixStartPosition = positionMs
-        // 过渡时长不能超过当前曲目剩余时间，否则 positionMs 到顶(=曲目时长)时 fraction 永远到不了 1，
-        // finishMix 永远不触发，界面就停在旧歌上
-        val remainingNow = (tracks[currentIndex].durationMs - positionMs).coerceAtLeast(0L)
-        mixDurationMs = (transitionSeconds * 1_000L).coerceAtMost(remainingNow).coerceAtLeast(500L)
-        mixTargetAnchorFrames = (audioEngine.outputFrames() - audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
-        deckBPositionMs = 0L
-        status = if (manual) "手动过渡 · 8 拍渐变（120 BPM 预设）" else "AutoMix · 8 拍渐变（120 BPM 预设）"
-        audioEngine.setDeckGain(mixTargetDeck, 0f)
-        audioEngine.setPaused(false)
+        val targetDeck = mixTargetDeck
+        val currentId = current.id
+        val plan = buildAutoMixPlan(current, next)
+        mixPreparing = true
+        mixPreparationJob?.cancel()
+        mixPreparationJob = activityScope.launch {
+            try {
+                // Rebuild the incoming Deck so its ring starts at the detected first beat
+                // and pre-buffered unity-speed PCM cannot bypass WSOLA.
+                deck(targetDeck).stop()
+                deck(targetDeck).setTimeStretchRatio(plan.tempoSpeed)
+                audioEngine.setDeckGain(targetDeck, 0f)
+                assignDeckTrack(targetDeck, next)
+                deck(targetDeck).start(next.uri, plan.targetStartMs)
+                val primed = audioEngine.awaitDeckReady(targetDeck, minBufferMs = 120, maxWaitMs = 1_500L)
+                if (!primed || !isPlaying || currentIndex !in tracks.indices ||
+                    tracks[currentIndex].id != currentId || nextTrackIndex() != nextIndex
+                ) {
+                    deck(targetDeck).stop()
+                    deck(targetDeck).setTimeStretchRatio(1f)
+                    return@launch
+                }
+
+                updatePlaybackPosition()
+                val remainingNow = (current.durationMs - positionMs).coerceAtLeast(0L)
+                if (remainingNow < 500L) {
+                    deck(targetDeck).stop()
+                    deck(targetDeck).setTimeStretchRatio(1f)
+                    return@launch
+                }
+                isMixing = true
+                mixLabelIndex = -1
+                crossfadeValue = 0f
+                mixCompleted = false
+                mixStartPosition = positionMs
+                mixTargetBaseMs = plan.targetStartMs
+                mixDurationMs = plan.durationMs.coerceAtMost(remainingNow).coerceAtLeast(500L)
+                mixTempoSpeed = plan.tempoSpeed
+                mixTargetAnchorFrames = (audioEngine.outputFrames() - audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                deckBPositionMs = mixTargetBaseMs
+                audioEngine.setCrossfade(0f, true)
+                audioEngine.setDeckGain(targetDeck, 0f)
+                status = when {
+                    manual -> "手动节拍过渡"
+                    plan.tempoSpeed != 1f -> "AutoMix · 节拍匹配（轻微变速）"
+                    plan.beatCount > 0 -> "AutoMix · ${plan.beatCount} 拍节拍过渡"
+                    else -> "AutoMix · 平滑交叉淡化"
+                }
+                audioEngine.setPaused(false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                deck(targetDeck).setTimeStretchRatio(1f)
+                status = "AutoMix 准备失败 · 将在曲目结束时切换"
+                Log.w("SonicMixMix", "Unable to prepare incoming Deck", error)
+            } finally {
+                mixPreparing = false
+                mixPreparationJob = null
+            }
+        }
     }
 
     /**
@@ -1414,7 +1501,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val elapsedFrames = (frames - positionAnchorFrames - latency).coerceAtLeast(0L)
         positionMs = (positionBaseMs + elapsedFrames * 1_000L / rate).coerceIn(0L, tracks[currentIndex].durationMs)
         playbackViewModel.updateProgress(positionMs)
-        deckBPositionMs = if (isMixing) ((frames - mixTargetAnchorFrames - latency).coerceAtLeast(0L) * 1_000L) / rate else 0L
+        deckBPositionMs = if (isMixing) {
+            mixTargetBaseMs + ((frames - mixTargetAnchorFrames - latency).coerceAtLeast(0L) * 1_000L) / rate
+        } else 0L
     }
 
     override fun seekToPosition(targetMs: Long) {
