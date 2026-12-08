@@ -1384,6 +1384,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 ) {
                     deck(targetDeck).stop()
                     deck(targetDeck).setTimeStretchRatio(1f)
+                    if (preparationGeneration == mixPreparationGeneration && !primed &&
+                        isPlaying && currentIndex in tracks.indices && tracks[currentIndex].id == currentId
+                    ) {
+                        manualOverrideForTrack = true
+                        status = "AutoMix 缓冲不足 · 本曲结束后正常切歌"
+                    }
                     return@launch
                 }
 
@@ -1417,7 +1423,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 throw cancelled
             } catch (error: Exception) {
                 deck(targetDeck).setTimeStretchRatio(1f)
-                status = "AutoMix 准备失败 · 将在曲目结束时切换"
+                if (preparationGeneration == mixPreparationGeneration && currentIndex in tracks.indices &&
+                    tracks[currentIndex].id == currentId
+                ) {
+                    manualOverrideForTrack = true
+                    status = "AutoMix 准备失败 · 本曲结束后正常切歌"
+                }
                 Log.w("SonicMixMix", "Unable to prepare incoming Deck", error)
             } finally {
                 if (preparationGeneration == mixPreparationGeneration) {
