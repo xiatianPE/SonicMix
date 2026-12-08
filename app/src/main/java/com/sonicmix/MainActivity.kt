@@ -99,6 +99,10 @@ class MainActivity : ComponentActivity() {
             val deckBPositionState = remember(serviceState) {
                 serviceState.map { it.deckBPositionMs }.distinctUntilChanged()
             }.collectAsState(initial = serviceState.value.deckBPositionMs)
+            // 歌词页播放键单独订阅播放/暂停状态，避免被进度快照的 distinctUntilChanged 链路影响。
+            val lyricPlaybackState = remember(serviceState) {
+                serviceState.map { it.isPlaying }.distinctUntilChanged()
+            }.collectAsState(initial = serviceState.value.isPlaying)
             val positionProvider = remember(positionState) { { positionState.value } }
             val deckBPositionProvider = remember(deckBPositionState) { { deckBPositionState.value } }
             com.sonicmix.ui.SonicMixPlayerUi(
@@ -109,6 +113,7 @@ class MainActivity : ComponentActivity() {
                 loudnessDone = state.loudnessDone,
                 loudnessTotal = state.loudnessTotal,
                 isPlaying = state.isPlaying,
+                lyricPlaybackState = lyricPlaybackState,
                 isMixing = state.isMixing,
                 positionMs = positionProvider,
                 deckBPositionMs = deckBPositionProvider,
