@@ -20,12 +20,14 @@ internal class WsolaTimeStretcher(sampleRate: Int) {
     private var input = FloatArray(windowFrames * 4 * CHANNELS)
     private var inputFrames = 0
     private var expectedFrame = 0
+    private var lastOutputEndFrame = 0
     private val tail = FloatArray(overlapFrames * CHANNELS)
     private var hasTail = false
 
     fun reset() {
         inputFrames = 0
         expectedFrame = 0
+        lastOutputEndFrame = 0
         hasTail = false
     }
 
@@ -40,11 +42,12 @@ internal class WsolaTimeStretcher(sampleRate: Int) {
 
         if (abs(speed - 1f) < 0.001f) {
             if (!hasTail) return samples.copyOf(safeCount)
-            val pendingFrames = (inputFrames - expectedFrame).coerceAtLeast(0)
+            val pendingStart = max(expectedFrame, lastOutputEndFrame).coerceAtMost(inputFrames)
+            val pendingFrames = (inputFrames - pendingStart).coerceAtLeast(0)
             val result = FloatArray((overlapFrames + pendingFrames) * CHANNELS + safeCount)
             System.arraycopy(tail, 0, result, 0, tail.size)
             if (pendingFrames > 0) {
-                System.arraycopy(input, expectedFrame * CHANNELS, result, tail.size, pendingFrames * CHANNELS)
+                System.arraycopy(input, pendingStart * CHANNELS, result, tail.size, pendingFrames * CHANNELS)
             }
             System.arraycopy(samples, 0, result, (overlapFrames + pendingFrames) * CHANNELS, safeCount)
             reset()
@@ -95,6 +98,7 @@ internal class WsolaTimeStretcher(sampleRate: Int) {
             }
             System.arraycopy(input, (best + overlapFrames) * CHANNELS, tail, 0, tail.size)
             outputFrames += overlapFrames
+            lastOutputEndFrame = best + windowFrames
             expectedFrame = best + (overlapFrames * speed).roundToInt().coerceAtLeast(1)
         }
 
