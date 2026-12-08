@@ -22,6 +22,7 @@ import com.sonicmix.audio.NativeAudio
 import com.sonicmix.audio.PlaybackAudioRouter
 import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.Track
+import com.sonicmix.library.TrackBeatAnalysis
 import com.sonicmix.playback.MediaCodecDeck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -58,6 +59,14 @@ private data class PendingPlayRequest(
     val requestId: Int,
 )
 
+private data class AutoMixPlan(
+    val startPositionMs: Long,
+    val durationMs: Long,
+    val targetStartMs: Long,
+    val tempoSpeed: Float,
+    val beatCount: Int,
+)
+
 class PlaybackController private constructor(context: Context) : PlaybackActions {
     private val ctx: Context = context.applicationContext
     val playbackViewModel = PlaybackViewModel()
@@ -87,6 +96,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private set
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val pendingBpmTracks = ArrayDeque<Track>()
+    private val beatAnalysisById = HashMap<Long, TrackBeatAnalysis>()
     private var bpmWorkers = 0
     private var bpmGeneration = 0
     private var smartQueueGeneration = 0
@@ -184,6 +194,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private set
     private var mixTargetDeck = 1
     private var mixStartPosition = 0L
+    private var mixTargetBaseMs = 0L
+    private var mixTempoSpeed = 1f
+    private var mixPreparing = false
+    private var mixPreparationJob: Job? = null
     /** AutoMix 过渡过半后，界面/通知改为展示即将接棒的下一首；-1 表示仍展示当前曲目。仅影响“展示”，不影响播放。 */
     private var mixLabelIndex = -1
     private fun shownIndex(): Int =
@@ -467,6 +481,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 refreshQueueSnapshots()
                 bpmById.clear()
                 bpmAnalyzing.clear()
+                beatAnalysisById.clear()
                 refreshBpmSnapshots()
                 scheduleBpmAnalysis(found)
                 scheduleLoudnessAnalysis(found)
@@ -489,6 +504,29 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
+    private fun beatCacheKey(track: Track) = "beat:${track.filePath}:${track.modifiedTimeSec}"
+
+    private fun encodeBeatAnalysis(value: TrackBeatAnalysis): String =
+        listOf(
+            value.bpm,
+            value.beatPeriodMs,
+            value.firstBeatMs,
+            value.outroStartMs ?: -1L,
+            (value.confidence * 10_000f).toInt()
+        ).joinToString(",")
+
+    private fun decodeBeatAnalysis(value: String?): TrackBeatAnalysis? = runCatching {
+        val fields = value?.split(",") ?: return null
+        if (fields.size != 5) return null
+        val bpm = fields[0].toInt()
+        val period = fields[1].toLong()
+        val firstBeat = fields[2].toLong()
+        val outro = fields[3].toLong().takeIf { it >= 0L }
+        val confidence = fields[4].toInt() / 10_000f
+        if (bpm !in 60..180 || period <= 0L || firstBeat < 0L) return null
+        TrackBeatAnalysis(bpm, period, firstBeat, outro, confidence.coerceIn(0f, 1f))
+    }.getOrNull()
+
     private fun scheduleBpmAnalysis(items: List<Track>) {
         bpmGeneration++
         smartQueueGeneration++
@@ -496,13 +534,17 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         smartQueueDebounceJob = null
         bpmWorkerJobs.toList().forEach { it.cancel() }
         pendingBpmTracks.clear()
+        beatAnalysisById.clear()
         items.forEach { track ->
-            val cacheKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
-            val cached = if (bpmPrefs.contains(cacheKey)) bpmPrefs.getInt(cacheKey, -1) else -1
-            if (cached > 0) {
-                bpmById[track.id] = cached
+            val oldKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
+            val oldBpm = if (bpmPrefs.contains(oldKey)) bpmPrefs.getInt(oldKey, -1) else -1
+            if (oldBpm > 0) bpmById[track.id] = oldBpm
+            val cachedAnalysis = decodeBeatAnalysis(bpmPrefs.getString(beatCacheKey(track), null))
+            if (cachedAnalysis != null) {
+                beatAnalysisById[track.id] = cachedAnalysis
+                bpmById[track.id] = cachedAnalysis.bpm
+                bpmAnalyzing[track.id] = false
             } else {
-                if (bpmPrefs.contains(cacheKey)) bpmPrefs.edit().remove(cacheKey).apply()
                 bpmAnalyzing[track.id] = true
                 pendingBpmTracks.addLast(track)
             }
@@ -781,21 +823,26 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             bpmWorkers++
             val worker = activityScope.launch {
                 try {
-                    val bpm = try {
+                    val analysis = try {
                         withContext(Dispatchers.IO) {
-                            com.sonicmix.library.BpmAnalyzer.analyze(ctx, track.uri)
+                            com.sonicmix.library.BpmAnalyzer.analyzeDetailed(ctx, track.uri, track.durationMs)
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        Log.w("SonicMixBpm", "BPM analysis failed for ${track.title}", error)
+                        Log.w("SonicMixBpm", "Beat analysis failed for ${track.title}", error)
                         null
                     }
                     if (generation == bpmGeneration) {
-                        val cacheKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
-                        if (bpm != null) bpmPrefs.edit().putInt(cacheKey, bpm).apply()
                         bpmAnalyzing[track.id] = false
-                        if (bpm != null) bpmById[track.id] = bpm
+                        if (analysis != null) {
+                            beatAnalysisById[track.id] = analysis
+                            bpmById[track.id] = analysis.bpm
+                            bpmPrefs.edit()
+                                .putInt("bpm:${track.filePath}:${track.modifiedTimeSec}", analysis.bpm)
+                                .putString(beatCacheKey(track), encodeBeatAnalysis(analysis))
+                                .apply()
+                        }
                         refreshBpmSnapshots()
                         if (smartDJEnabled && currentIndex in tracks.indices && !isMixing) {
                             rebuildSmartQueue(currentIndex, debounceMs = 800L)
@@ -999,6 +1046,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             }
             if (pendingPlayRequest?.requestId == requestId) pendingPlayRequest = null
             if (startPaused) audioEngine.setPaused(true)
+            mixPreparationJob?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+            deckA.setTimeStretchRatio(1f)
+            deckB.setTimeStretchRatio(1f)
             isMixing = false
             manualOverrideForTrack = false
             crossfadeValue = 0f
