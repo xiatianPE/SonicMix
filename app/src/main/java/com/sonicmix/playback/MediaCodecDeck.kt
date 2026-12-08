@@ -38,6 +38,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
     private var decodePushWindowStartMs = 0L
     private var decodePushWindowNs = 0L
     private var decodePushWindowFrames = 0L
+    @Volatile private var timeStretchRatio = 1f
     var currentUri: Uri? = null
         private set
     val isWorkerRunning: Boolean
@@ -102,7 +103,12 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
         return result.await()
     }
 
-    fun stop() { worker?.cancel(); worker = null; currentUri = null }
+    /** Set a subtle playback-speed correction; PCM is stretched on this Deck's decode worker. */
+    fun setTimeStretchRatio(ratio: Float) {
+        timeStretchRatio = ratio.coerceIn(0.94f, 1.06f)
+    }
+
+    fun stop() { worker?.cancel(); worker = null; currentUri = null; timeStretchRatio = 1f }
     fun release() { stop(); scope.cancel(); decodeDispatcher.close() }
 
     private suspend fun decode(uri: Uri, startPositionMs: Long, onDecoderStarted: () -> Unit) {
@@ -160,6 +166,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
             // Oboe requests 48 kHz, but shared-mode devices may negotiate another rate.
             val outputRate = pcmOutput?.sampleRate?.takeIf { it > 0 } ?: NativeAudio.nativeGetOutputSampleRate().takeIf { it > 0 } ?: 48_000
             var resampler = SincResampler(rate, outputRate)
+            val timeStretcher = WsolaTimeStretcher(outputRate)
             com.sonicmix.AppLog.i("解码", "Deck $deck 解码器=${codec.name} 源=${rate}Hz ${channels}ch 编码=${pcmEncodingName(encoding)} → 输出${outputRate}Hz${if (rate != outputRate) " (需重采样)" else ""}")
             Log.i(TAG, "Deck $deck initial output format: pcmEncoding=$encoding (${pcmEncodingName(encoding)}), sampleRate=$rate, channels=$channels, outputRate=$outputRate, pcmEncodingKey=${format.containsKey(MediaFormat.KEY_PCM_ENCODING)}")
             var inputEos = false
@@ -185,6 +192,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                 Log.i("SonicMixSeek", "restart-after-flush id=${command.requestId} deck=$deck codecState=$codecState codecName=${activeCodec.name}")
                 clearOutputDeck()
                 resampler = SincResampler(rate, outputRate)
+                timeStretcher.reset()
                 inputEos = false
                 outputEos = false
                 Log.i("SonicMixSeek", "decode-end id=${command.requestId} deck=$deck targetMs=${command.positionMs} t=${android.os.SystemClock.elapsedRealtime()} codecState=$codecState codecName=${activeCodec.name} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
@@ -263,13 +271,23 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                                 } else 0
                                 val inputOffset = min(skipFrames, decodedFrames) * 2
                                 val chunk = resampler.process(stereoScratch, decodedSamples, false, inputOffset)
-                                seekAfterRelease = pushAll(chunk.samples, chunk.sampleCount)
+                                val stretched = timeStretcher.process(
+                                    chunk.samples,
+                                    chunk.sampleCount,
+                                    timeStretchRatio
+                                )
+                                seekAfterRelease = pushAll(stretched, stretched.size)
                             }
                             if (seekAfterRelease == null) {
                                 outputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                                 if (outputEos) {
                                     val chunk = resampler.process(EMPTY_PCM, 0, true)
-                                    seekAfterRelease = pushAll(chunk.samples, chunk.sampleCount)
+                                    val stretched = timeStretcher.process(
+                                        chunk.samples,
+                                        chunk.sampleCount,
+                                        timeStretchRatio
+                                    )
+                                    seekAfterRelease = pushAll(stretched, stretched.size)
                                 }
                             }
                         } finally {
