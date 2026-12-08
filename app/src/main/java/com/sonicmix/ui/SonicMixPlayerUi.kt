@@ -762,38 +762,66 @@ fun SonicMixPlayerUi(
                         }
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("混音台", color = TextMain, fontWeight = FontWeight.SemiBold)
-                                    Text("让两首歌自然衔接", color = Muted, fontSize = 11.sp)
+                                    Text("下一首该播放什么？", color = TextMain, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (next != null) {
+                                            if (smartDJEnabled) "智能 DJ 已为你安排下一首" else "播放队列中的下一首"
+                                        } else "当前没有可接续的歌曲",
+                                        color = Muted,
+                                        fontSize = 11.sp
+                                    )
                                 }
-                                Switch(checked = autoMixEnabled, onCheckedChange = onAutoMixChange)
+                                Icon(
+                                    Icons.Rounded.QueueMusic,
+                                    contentDescription = null,
+                                    tint = DeckB,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
-                            Spacer(Modifier.height(12.dp))
-                            DeckLine(DeckA, current, active = activeDeck == 0, bpmById = bpmById, positionMs = positionMs)
-                            Spacer(Modifier.height(12.dp))
-                            DeckLine(DeckB, next, active = isMixing || activeDeck == 1, bpmById = bpmById, positionMs = deckBPositionMs)
                             Spacer(Modifier.height(14.dp))
-                            Text("交叉淡化", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Slider(
-                                value = crossfadeValue,
-                                onValueChange = onCrossfadeChange,
-                                enabled = hasDeckB && (!autoMixEnabled || isMixing),
-                                colors = SliderDefaults.colors(thumbColor = DeckB, activeTrackColor = DeckB),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("过渡时长", color = TextMain, fontSize = 13.sp)
-                                Spacer(Modifier.weight(1f))
-                                Text("${transitionSecondsUi.toInt()} 秒", color = Muted, fontSize = 11.sp)
+                            if (next != null) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(
+                                        model = next.albumArtUri,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                        Text(
+                                            next.title,
+                                            color = TextMain,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            next.artist.ifBlank { "未知艺术家" },
+                                            color = Muted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    bpmById[next.id]?.let { bpm ->
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text("$bpm", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                            Text("BPM", color = Muted, fontSize = 9.sp)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text("添加更多歌曲后，这里会显示队列中的下一首。", color = Muted, fontSize = 12.sp)
                             }
-                            Slider(
-                                value = transitionSecondsUi,
-                                onValueChange = { transitionSecondsUi = it },
-                                onValueChangeFinished = { onTransitionSecondsChange(transitionSecondsUi.toInt()) },
-                                valueRange = 2f..16f, steps = 6,
-                                colors = SliderDefaults.colors(thumbColor = DeckB, activeTrackColor = DeckB),
-                            )
                         }
                         Spacer(Modifier.height(12.dp))
                         if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
