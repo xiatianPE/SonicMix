@@ -255,7 +255,7 @@ object BpmAnalyzer {
             smoothed[i] = sum / minOf(i + 1, windowBuckets)
         }
 
-        val searchStart = max(envelope.size * 0.55, envelope.size - 45 * 20).toInt()
+        val searchStart = max((envelope.size * 0.55).toInt(), envelope.size - 45 * 20)
         val searchEnd = envelope.size - minimumTailBuckets
         if (searchEnd <= searchStart + sustainBuckets) return null
         var peakIndex = searchStart
