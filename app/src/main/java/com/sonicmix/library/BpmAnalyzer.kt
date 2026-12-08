@@ -25,6 +25,7 @@ data class TrackBeatAnalysis(
     val beatPeriodMs: Long,
     val firstBeatMs: Long,
     val outroStartMs: Long?,
+    val energyDropStartMs: Long?,
     val confidence: Float,
 )
 
@@ -221,6 +222,12 @@ object BpmAnalyzer {
             (tailStart * 50L).coerceIn(0L, durationMs)
         } else null
 
+        // Detect the beginning of a sustained musical energy decline, not just
+        // the final near-silent tail. A 2-second RMS window suppresses kick/snare
+        // transients; the decline must remain present for several seconds so a
+        // short breakdown or one quiet beat does not trigger an early transition.
+        val energyDropStartMs = detectSustainedEnergyDrop(envelope, durationMs)
+
         // A low confidence value is still useful to the UI/Smart DJ, but the
         // transition planner will require >= 0.20 before using beat alignment.
         if (confidence < 0.10f) return null
@@ -229,7 +236,49 @@ object BpmAnalyzer {
             beatPeriodMs = beatPeriodMs,
             firstBeatMs = firstBeatMs.coerceIn(0L, durationMs),
             outroStartMs = outroStartMs,
+            energyDropStartMs = energyDropStartMs,
             confidence = confidence,
         )
+    }
+
+    private fun detectSustainedEnergyDrop(envelope: List<Double>, durationMs: Long): Long? {
+        val windowBuckets = 40 // 2 seconds at the 50 ms envelope resolution
+        val sustainBuckets = 80 // 4 seconds of sustained decline
+        val minimumTailBuckets = 120 // leave at least 6 seconds after the trigger
+        if (envelope.size < windowBuckets + minimumTailBuckets) return null
+
+        val smoothed = DoubleArray(envelope.size)
+        var sum = 0.0
+        for (i in envelope.indices) {
+            sum += envelope[i]
+            if (i >= windowBuckets) sum -= envelope[i - windowBuckets]
+            smoothed[i] = sum / minOf(i + 1, windowBuckets)
+        }
+
+        val searchStart = max(envelope.size * 0.55, envelope.size - 45 * 20).toInt()
+        val searchEnd = envelope.size - minimumTailBuckets
+        if (searchEnd <= searchStart + sustainBuckets) return null
+        var peakIndex = searchStart
+        for (i in searchStart..searchEnd) {
+            if (smoothed[i] > smoothed[peakIndex]) peakIndex = i
+        }
+        val reference = smoothed[peakIndex]
+        if (reference < 0.001) return null
+        val threshold = reference * 0.72 // approximately -2.9 dB from the recent peak
+
+        for (i in (peakIndex + 1)..(searchEnd - sustainBuckets)) {
+            if (smoothed[i] > threshold) continue
+            var belowCount = 0
+            var sustainedSum = 0.0
+            for (j in i until i + sustainBuckets) {
+                sustainedSum += smoothed[j]
+                if (smoothed[j] <= reference * 0.82) belowCount++
+            }
+            val sustainedAverage = sustainedSum / sustainBuckets
+            if (belowCount >= sustainBuckets * 0.75 && sustainedAverage <= reference * 0.78) {
+                return (i * 50L).coerceIn(0L, durationMs)
+            }
+        }
+        return null
     }
 }
