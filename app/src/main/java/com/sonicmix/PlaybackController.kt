@@ -90,6 +90,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     val tracks = mutableStateListOf<Track>()
     val queueOrder = mutableStateListOf<Int>()
     private val queueManager = PlaybackQueueManager()
+    private var isPlaylistQueue = false
     val bpmById = mutableStateMapOf<Long, Int>()
     val bpmAnalyzing = mutableStateMapOf<Long, Boolean>()
     @set:kotlin.jvm.JvmName("setPlaybackModeState")
@@ -891,11 +892,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         transitionSeconds = session.transitionSeconds.coerceIn(2, 16).let { value -> (value / 2) * 2 }
 
         val indexById = tracks.indices.associateBy { tracks[it].id }
+        isPlaylistQueue = session.isPlaylistQueue
         val restoredQueue = session.queueOrder.mapNotNull(indexById::get).distinct()
         val restoredIndex = indexById[session.currentTrackId]
-        val normalizedQueue = if (restoredIndex != null && restoredIndex !in restoredQueue) {
-            listOf(restoredIndex) + restoredQueue
-        } else restoredQueue
+        val baseQueue = if (isPlaylistQueue) restoredQueue else {
+            (restoredQueue + tracks.indices.filterNot { it in restoredQueue }).distinct()
+        }
+        val normalizedQueue = if (restoredIndex != null && restoredIndex !in baseQueue) {
+            listOf(restoredIndex) + baseQueue
+        } else baseQueue
         queueOrder.clear()
         queueOrder.addAll(if (normalizedQueue.isEmpty()) tracks.indices.toList() else normalizedQueue)
         refreshQueueSnapshots()
@@ -935,6 +940,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 positionMs = positionMs.coerceAtLeast(0L),
                 queueOrder = queueOrder.mapNotNull { tracks.getOrNull(it)?.id },
                 playbackMode = playbackMode.name,
+                isPlaylistQueue = isPlaylistQueue,
                 autoMixEnabled = autoMixEnabled,
                 transitionSeconds = transitionSeconds
             )
@@ -948,6 +954,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun selectTrack(index: Int) {
         if (index !in tracks.indices) return
+        isPlaylistQueue = false
         rebuildQueueFrom(index, tracks.indices.toList(), preservePlayed = false)
         playIndex(index)
     }
@@ -958,6 +965,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             status = "这个播放列表还没有可播放的歌曲"
             return
         }
+        isPlaylistQueue = true
         rebuildQueueFrom(valid.first(), valid, preservePlayed = false)
         playIndex(valid.first(), "playlist")
     }
@@ -979,7 +987,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         smartQueueDebounceJob = null
         playbackMode = mode
         if (currentIndex in tracks.indices) {
-            rebuildQueueFrom(currentIndex, queueOrder.ifEmpty { tracks.indices.toList() }, preservePlayed = true)
+            rebuildQueueFrom(currentIndex, if (isPlaylistQueue) queueOrder.ifEmpty { tracks.indices.toList() } else tracks.indices.toList(), preservePlayed = true)
         } else if (tracks.isNotEmpty()) {
             rebuildQueueFrom(tracks.indices.first(), tracks.indices.toList(), preservePlayed = false)
         }
@@ -1020,7 +1028,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val queueBefore = queueOrder.toList()
         val currentPosition = queueBefore.indexOf(startIndex)
         val playedPrefix = if (currentPosition > 0) queueBefore.take(currentPosition).distinct() else emptyList()
-        val candidates = queueBefore.ifEmpty { tracks.indices.toList() }
+        val candidates = if (isPlaylistQueue) queueBefore.ifEmpty { tracks.indices.toList() } else tracks.indices.toList()
         smartQueueDebounceJob = activityScope.launch {
             if (debounceMs > 0L) delay(debounceMs)
             if (generation != smartQueueGeneration || playbackMode != PlaybackMode.SMART_DJ) return@launch

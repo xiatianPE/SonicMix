@@ -11,6 +11,7 @@ internal class SessionStore(context: Context) {
         val positionMs: Long,
         val queueOrder: List<Long>,
         val playbackMode: String,
+        val isPlaylistQueue: Boolean,
         val autoMixEnabled: Boolean,
         val transitionSeconds: Int
     )
@@ -28,6 +29,7 @@ internal class SessionStore(context: Context) {
             positionMs = preferences.getLong(KEY_POSITION_MS, 0L).coerceAtLeast(0L),
             queueOrder = queue,
             playbackMode = preferences.getString(KEY_PLAYBACK_MODE, legacyMode) ?: legacyMode,
+            isPlaylistQueue = preferences.getBoolean(KEY_IS_PLAYLIST_QUEUE, false),
             autoMixEnabled = preferences.getBoolean(KEY_AUTO_MIX_ENABLED, true),
             transitionSeconds = preferences.getInt(KEY_TRANSITION_SECONDS, 4)
         )
@@ -40,6 +42,7 @@ internal class SessionStore(context: Context) {
             .putLong(KEY_POSITION_MS, session.positionMs.coerceAtLeast(0L))
             .putString(KEY_QUEUE_ORDER, queueJson)
             .putString(KEY_PLAYBACK_MODE, session.playbackMode)
+            .putBoolean(KEY_IS_PLAYLIST_QUEUE, session.isPlaylistQueue)
             .putBoolean(KEY_AUTO_MIX_ENABLED, session.autoMixEnabled)
             .putInt(KEY_TRANSITION_SECONDS, session.transitionSeconds)
             .apply()
@@ -51,6 +54,7 @@ internal class SessionStore(context: Context) {
         private const val KEY_POSITION_MS = "position_ms"
         private const val KEY_QUEUE_ORDER = "queue_order"
         private const val KEY_PLAYBACK_MODE = "playback_mode"
+        private const val KEY_IS_PLAYLIST_QUEUE = "is_playlist_queue"
         private const val KEY_SMART_DJ_ENABLED = "smart_dj_enabled"
         private const val KEY_AUTO_MIX_ENABLED = "auto_mix_enabled"
         private const val KEY_TRANSITION_SECONDS = "transition_seconds"
