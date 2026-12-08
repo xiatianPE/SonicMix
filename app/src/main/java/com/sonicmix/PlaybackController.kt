@@ -1419,9 +1419,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 // The Deck is prepared several seconds before the scheduled fade.
                 // Keep the planned start so preparation latency cannot push the
                 // transition beyond the outgoing track's end.
-                mixStartPosition = plan.startPositionMs.coerceAtLeast(positionMs.coerceAtMost(plan.startPositionMs))
+                mixStartPosition = max(plan.startPositionMs, positionMs)
                 mixTargetBaseMs = actualTargetStartMs
                 mixDurationMs = plan.durationMs.coerceAtMost((current.durationMs - mixStartPosition).coerceAtLeast(500L)).coerceAtLeast(500L)
+                Log.i(
+                    "SonicMixMix",
+                    "prepared track=${current.title} positionMs=$positionMs scheduledStartMs=${plan.startPositionMs} " +
+                        "fadeStartMs=$mixStartPosition durationMs=$mixDurationMs energyDropMs=${beatAnalysisById[current.id]?.energyDropStartMs}"
+                )
                 mixTempoSpeed = plan.tempoSpeed
                 mixTargetAnchorFrames = (audioEngine.outputFrames() - audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
                 deckBPositionMs = mixTargetBaseMs
@@ -1880,6 +1885,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private const val MIN_GAIN_DB = -30f
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
         private const val SESSION_SAVE_INTERVAL_MS = 10_000L
+        // Prepare/seek the incoming Deck before the energy-drop-aligned fade point.
+        private const val MIX_PREP_LEAD_MS = 4_000L
         /** AutoMix 过渡进行到这个比例时，界面与通知改为展示下一首。 */
         private const val MIX_LABEL_FLIP_FRACTION = 0.4f
         @Volatile private var instance: PlaybackController? = null
