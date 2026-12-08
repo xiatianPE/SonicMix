@@ -36,7 +36,7 @@ data class TrackBeatAnalysis(
   */
 object BpmAnalyzer {
     suspend fun analyze(context: Context, uri: Uri): Int? =
-        analyzeDetailed(context, uri)?.bpm
+        analyzeDetailed(context, uri)?.bpm?.takeIf { it in 60..180 }
 
     suspend fun analyzeDetailed(
         context: Context,
@@ -152,6 +152,9 @@ object BpmAnalyzer {
         if (envelope.size < 160) return null
         val mean = envelope.average()
         val peak = envelope.maxOrNull() ?: return null
+        // Keep energy analysis independent from beat confidence so ambient,
+        // classical and other non-beat-driven tracks can still transition well.
+        val energyDropStartMs = detectSustainedEnergyDrop(envelope, requestedDurationMs.takeIf { it > 0L } ?: envelope.size * 50L)
         val onset = DoubleArray(envelope.size)
         for (i in 1 until envelope.size) {
             val delta = envelope[i] - envelope[i - 1]
@@ -184,7 +187,16 @@ object BpmAnalyzer {
                 secondScore = normalized
             }
         }
-        if (bestLag < 0 || bestScore < 0.08 || mean < 0.0005) return null
+        if (bestLag < 0 || bestScore < 0.08 || mean < 0.0005) {
+            return TrackBeatAnalysis(
+                bpm = 0,
+                beatPeriodMs = 0L,
+                firstBeatMs = 0L,
+                outroStartMs = null,
+                energyDropStartMs = energyDropStartMs,
+                confidence = 0f,
+            )
+        }
 
         var bpm = 1200.0 / bestLag
         while (bpm < 60.0) bpm *= 2.0
@@ -226,11 +238,8 @@ object BpmAnalyzer {
         // the final near-silent tail. A 2-second RMS window suppresses kick/snare
         // transients; the decline must remain present for several seconds so a
         // short breakdown or one quiet beat does not trigger an early transition.
-        val energyDropStartMs = detectSustainedEnergyDrop(envelope, durationMs)
-
         // A low confidence value is still useful to the UI/Smart DJ, but the
         // transition planner will require >= 0.20 before using beat alignment.
-        if (confidence < 0.10f) return null
         return TrackBeatAnalysis(
             bpm = bpmInt,
             beatPeriodMs = beatPeriodMs,
