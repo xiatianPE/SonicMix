@@ -197,6 +197,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var mixTargetBaseMs = 0L
     private var mixTempoSpeed = 1f
     private var mixPreparing = false
+    private var mixPreparationGeneration = 0
     private var mixPreparationJob: Job? = null
     /** AutoMix 过渡过半后，界面/通知改为展示即将接棒的下一首；-1 表示仍展示当前曲目。仅影响“展示”，不影响播放。 */
     private var mixLabelIndex = -1
@@ -1065,6 +1066,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             }
             if (pendingPlayRequest?.requestId == requestId) pendingPlayRequest = null
             if (startPaused) audioEngine.setPaused(true)
+            mixPreparationGeneration++
             mixPreparationJob?.cancel()
             mixPreparationJob = null
             mixPreparing = false
@@ -1360,7 +1362,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val plan = buildAutoMixPlan(current, next)
         mixPreparing = true
         mixPreparationJob?.cancel()
+        val preparationGeneration = ++mixPreparationGeneration
         mixPreparationJob = activityScope.launch {
+            var actualTargetStartMs = plan.targetStartMs
             try {
                 // Rebuild the incoming Deck so its ring starts at the detected first beat
                 // and pre-buffered unity-speed PCM cannot bypass WSOLA.
@@ -1368,9 +1372,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 deck(targetDeck).setTimeStretchRatio(plan.tempoSpeed)
                 audioEngine.setDeckGain(targetDeck, 0f)
                 assignDeckTrack(targetDeck, next)
-                deck(targetDeck).start(next.uri, plan.targetStartMs)
+                deck(targetDeck).start(next.uri, plan.targetStartMs) {
+                    actualTargetStartMs = 0L
+                    status = "下一首首拍定位失败 · 已从头预载"
+                }
                 val primed = audioEngine.awaitDeckReady(targetDeck, minBufferMs = 120, maxWaitMs = 1_500L)
-                if (!primed || !isPlaying || currentIndex !in tracks.indices ||
+                if (preparationGeneration != mixPreparationGeneration || !primed || !isPlaying || currentIndex !in tracks.indices ||
                     tracks[currentIndex].id != currentId || nextTrackIndex() != nextIndex
                 ) {
                     deck(targetDeck).stop()
@@ -1390,7 +1397,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 crossfadeValue = 0f
                 mixCompleted = false
                 mixStartPosition = positionMs
-                mixTargetBaseMs = plan.targetStartMs
+                mixTargetBaseMs = actualTargetStartMs
                 mixDurationMs = plan.durationMs.coerceAtMost(remainingNow).coerceAtLeast(500L)
                 mixTempoSpeed = plan.tempoSpeed
                 mixTargetAnchorFrames = (audioEngine.outputFrames() - audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
@@ -1411,8 +1418,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 status = "AutoMix 准备失败 · 将在曲目结束时切换"
                 Log.w("SonicMixMix", "Unable to prepare incoming Deck", error)
             } finally {
-                mixPreparing = false
-                mixPreparationJob = null
+                if (preparationGeneration == mixPreparationGeneration) {
+                    mixPreparing = false
+                    mixPreparationJob = null
+                }
             }
         }
     }
@@ -1510,6 +1519,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun seekToPosition(targetMs: Long) {
         if (currentIndex !in tracks.indices) return
+        mixPreparationGeneration++
         mixPreparationJob?.cancel()
         mixPreparationJob = null
         if (mixPreparing) {
@@ -1565,6 +1575,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         val x = value.coerceIn(0f, 1f)
         if (mixPreparing) {
+            mixPreparationGeneration++
             mixPreparationJob?.cancel()
             mixPreparationJob = null
             mixPreparing = false
