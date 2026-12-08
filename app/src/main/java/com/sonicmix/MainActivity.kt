@@ -126,7 +126,8 @@ class MainActivity : ComponentActivity() {
                 onSelect = c::selectTrack,
                 onPlayPlaylist = c::playPlaylist,
                 onPrevious = c::previousAction,
-                onSeek = { targetMs -> c.seekToPosition(targetMs + state.progressOriginMs) },
+                // 界面上的进度本身就是歌曲内的绝对位置，跳转目标不能再叠加 progressOriginMs
+                onSeek = { targetMs -> c.seekToPosition(targetMs) },
                 onCrossfadeChange = c::setManualCrossfade,
                 onTransitionSecondsChange = c::setTransitionSeconds,
                 onNext = c::nextAction,
