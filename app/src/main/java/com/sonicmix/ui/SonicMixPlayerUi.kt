@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
 import coil.compose.AsyncImage
 import com.sonicmix.AUDIO_OUTPUT_UNAVAILABLE_STATUS
+import com.sonicmix.PlaybackMode
 import com.sonicmix.audio.NativeAudio
 import com.sonicmix.library.Track
 import com.sonicmix.library.LyricLine
@@ -118,11 +119,11 @@ fun SonicMixPlayerUi(
     status: String,
     bpmById: Map<Long, Int>,
     bpmAnalyzing: Map<Long, Boolean>,
-    smartDjEnabled: Boolean,
+    playbackMode: PlaybackMode,
     autoMixEnabled: Boolean,
     activeDeck: Int,
     displayOrder: List<Int>,
-    onToggleSmartDJ: (Boolean) -> Unit,
+    onPlaybackModeChange: (PlaybackMode) -> Unit,
     onSelect: (Int) -> Unit,
     onPlayPlaylist: (List<Int>) -> Unit,
     onPrevious: () -> Unit,
@@ -222,10 +223,9 @@ fun SonicMixPlayerUi(
         }
     }
     val queuePosition = displayOrder.indexOf(currentIndex)
-    val nextIndex = if (displayOrder.size > 1 && queuePosition >= 0) {
-        displayOrder[(queuePosition + 1) % displayOrder.size]
-    } else tracks.indices.firstOrNull { it != currentIndex } ?: -1
+    val nextIndex = if (queuePosition >= 0 && queuePosition + 1 < displayOrder.size) displayOrder[queuePosition + 1] else -1
     val next = tracks.getOrNull(nextIndex)
+    val upcomingQueue = if (queuePosition >= 0) displayOrder.drop(queuePosition + 1) else displayOrder
     // 播放页位于 BoxWithConstraints（子组合）里，闭包捕获的普通参数可能停留在旧值：
     // 日志显示外层已收到新曲目，播放页内部却仍是上一首。改为在子组合里通过 State 读取，保证随时最新。
     val currentState = rememberUpdatedState(currentSong)
@@ -770,21 +770,40 @@ fun SonicMixPlayerUi(
                                 Column(Modifier.weight(1f)) {
                                     Text("下一首该播放什么？", color = TextMain, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        if (next != null) {
-                                            if (smartDjEnabled) "智能 DJ 已为你安排下一首" else "播放队列中的下一首"
-                                        } else "当前没有可接续的歌曲",
+                                        when {
+                                            next != null && playbackMode == PlaybackMode.SMART_DJ -> "智能 DJ 已安排下一首 · 本轮不重复"
+                                            next != null -> "本轮还剩 ${upcomingQueue.size} 首 · 不重复播放"
+                                            current != null -> "本轮队列已播放完毕"
+                                            else -> "选择歌曲后开始播放"
+                                        },
                                         color = Muted,
                                         fontSize = 11.sp
                                     )
                                 }
-                                Icon(
-                                    Icons.Rounded.QueueMusic,
-                                    contentDescription = null,
-                                    tint = DeckB,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                TextButton(
+                                    onClick = { showPlaylists = true; selectedPlaylistId = null },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PlaylistPlay, null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("播放列表", fontSize = 12.sp)
+                                }
                             }
-                            Spacer(Modifier.height(14.dp))
+                            Spacer(Modifier.height(10.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                PlaybackMode.values().forEach { mode ->
+                                    FilterChip(
+                                        selected = playbackMode == mode,
+                                        onClick = { onPlaybackModeChange(mode) },
+                                        label = { Text(mode.title, fontSize = 11.sp) },
+                                        leadingIcon = if (playbackMode == mode) {
+                                            { Icon(Icons.Rounded.Check, null, modifier = Modifier.size(14.dp)) }
+                                        } else null,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
                             if (next != null) {
                                 Row(
                                     Modifier.fillMaxWidth(),
@@ -821,7 +840,36 @@ fun SonicMixPlayerUi(
                                     }
                                 }
                             } else {
-                                Text("添加更多歌曲后，这里会显示队列中的下一首。", color = Muted, fontSize = 12.sp)
+                                Text("本轮队列没有待播放歌曲。切换模式或从曲库选择歌曲即可开始新一轮。", color = Muted, fontSize = 12.sp)
+                            }
+                            if (upcomingQueue.isNotEmpty()) {
+                                Spacer(Modifier.height(12.dp))
+                                HorizontalDivider(color = Hairline)
+                                Spacer(Modifier.height(8.dp))
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("接下来播放", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("${upcomingQueue.size} 首待播", color = Muted, fontSize = 10.sp)
+                                }
+                                upcomingQueue.take(3).forEachIndexed { index, trackIndex ->
+                                    val queuedTrack = tracks.getOrNull(trackIndex)
+                                    if (queuedTrack != null) {
+                                        Row(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                                .clickable { onSelect(trackIndex) }
+                                                .padding(vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("${index + 1}", color = Muted, fontSize = 10.sp, modifier = Modifier.width(20.dp))
+                                            Cover(queuedTrack, 34.dp, corner = 8.dp)
+                                            Column(Modifier.weight(1f).padding(start = 9.dp)) {
+                                                Text(queuedTrack.title, color = TextMain, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(queuedTrack.artist.ifBlank { "未知艺术家" }, color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (upcomingQueue.size > 3) Text("还有 ${upcomingQueue.size - 3} 首歌曲…", color = Muted, fontSize = 10.sp)
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -1073,15 +1121,6 @@ fun SonicMixPlayerUi(
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.PlaylistPlay, null, tint = DeckA)
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text("播放列表", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text("管理和播放你的歌单", color = Muted, fontSize = 11.sp)
-                                }
-                                TextButton(onClick = { showSettings = false; showPlaylists = true; selectedPlaylistId = null }) { Text("打开") }
-                            }
-                            HorizontalDivider(color = Hairline)
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Refresh, null, tint = DeckA)
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                     Text("重新扫描曲库", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
@@ -1090,10 +1129,6 @@ fun SonicMixPlayerUi(
                                 TextButton(onClick = onRefresh) { Text("扫描") }
                             }
                             HorizontalDivider(color = Hairline)
-                            SettingsSwitchRow(
-                                Icons.Rounded.AutoAwesome, "智能 DJ", "根据 BPM 自动排列下一首",
-                                smartDjEnabled, onToggleSmartDJ,
-                            )
                         }
                         Spacer(Modifier.height(24.dp))
                         Text("主题", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)

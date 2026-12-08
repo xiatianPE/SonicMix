@@ -92,7 +92,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val queueManager = PlaybackQueueManager()
     val bpmById = mutableStateMapOf<Long, Int>()
     val bpmAnalyzing = mutableStateMapOf<Long, Boolean>()
-    var smartDJEnabled by mutableStateOf(false)
+    var playbackMode by mutableStateOf(PlaybackMode.SEQUENTIAL)
         private set
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val pendingBpmTracks = ArrayDeque<Track>()
@@ -278,25 +278,17 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     if (plan != null && positionMs >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)) {
                         beginMix(false)
                     } else if (remaining <= 0L) {
-                        nextIndex?.let { next ->
-                            Log.i("SonicMixTrack", "auto-end -> playIndex($next)")
-                            playIndex(next, "auto-end")
-                        } ?: run {
-                            isPlaying = false
-                            status = "播放列表已结束"
-                            audioEngine.setPaused(true)
-                        }
+                        if (nextIndex != null) {
+                            Log.i("SonicMixTrack", "auto-end -> playIndex($nextIndex)")
+                            playIndex(nextIndex, "auto-end")
+                        } else finishQueueAtEnd()
                     }
                 } else if (remaining <= 0L) {
-                    if (tracks.size > 1) nextTrackIndex()?.let { next ->
-                        Log.i("SonicMixTrack", "auto-end -> playIndex($next)")
-                        playIndex(next, "auto-end")
-                    }
-                    else {
-                        isPlaying = false
-                        status = "播放列表已结束"
-                        audioEngine.setPaused(true)
-                    }
+                    val nextIndex = nextTrackIndex()
+                    if (nextIndex != null) {
+                        Log.i("SonicMixTrack", "auto-end -> playIndex($nextIndex)")
+                        playIndex(nextIndex, "auto-end")
+                    } else finishQueueAtEnd()
                 }
             } else {
                 lastClock = 0L
@@ -872,7 +864,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                                 .apply()
                         }
                         refreshBpmSnapshots()
-                        if (smartDJEnabled && currentIndex in tracks.indices && !isMixing) {
+                        if (playbackMode == PlaybackMode.SMART_DJ && currentIndex in tracks.indices && !isMixing) {
                             rebuildSmartQueue(currentIndex, debounceMs = 800L)
                         }
                     }
@@ -893,17 +885,19 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun restoreSessionAfterScan() {
         val session = sessionStore.load() ?: return
-        smartDJEnabled = session.smartDjEnabled
+        playbackMode = runCatching { PlaybackMode.valueOf(session.playbackMode) }.getOrDefault(PlaybackMode.SEQUENTIAL)
         autoMixEnabled = session.autoMixEnabled
         transitionSeconds = session.transitionSeconds.coerceIn(2, 16).let { value -> (value / 2) * 2 }
 
         val indexById = tracks.indices.associateBy { tracks[it].id }
         val restoredQueue = session.queueOrder.mapNotNull(indexById::get).distinct()
-        queueOrder.clear()
-        queueOrder.addAll(if (restoredQueue.isEmpty()) tracks.indices.toList() else restoredQueue)
-        refreshQueueSnapshots()
-
         val restoredIndex = indexById[session.currentTrackId]
+        val normalizedQueue = if (restoredIndex != null) {
+            (listOf(restoredIndex) + restoredQueue.filterNot { it == restoredIndex }).distinct()
+        } else restoredQueue
+        queueOrder.clear()
+        queueOrder.addAll(if (normalizedQueue.isEmpty()) tracks.indices.toList() else normalizedQueue)
+        refreshQueueSnapshots()
         if (restoredIndex != null) {
             restorePaused(restoredIndex, session.positionMs)
         } else {
@@ -939,7 +933,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 currentTrackId = currentTrackId,
                 positionMs = positionMs.coerceAtLeast(0L),
                 queueOrder = queueOrder.mapNotNull { tracks.getOrNull(it)?.id },
-                smartDjEnabled = smartDJEnabled,
+                playbackMode = playbackMode.name,
                 autoMixEnabled = autoMixEnabled,
                 transitionSeconds = transitionSeconds
             )
@@ -952,7 +946,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     override fun selectTrack(index: Int) {
-        if (smartDJEnabled) rebuildSmartQueue(index)
+        if (index !in tracks.indices) return
+        rebuildQueueFrom(index, tracks.indices.toList(), preservePlayed = false)
         playIndex(index)
     }
 
@@ -962,59 +957,77 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             status = "这个播放列表还没有可播放的歌曲"
             return
         }
-        smartDJEnabled = false
-        queueOrder.clear()
-        queueOrder.addAll(valid)
-        refreshQueueSnapshots()
+        rebuildQueueFrom(valid.first(), valid, preservePlayed = false)
         playIndex(valid.first(), "playlist")
     }
 
-    override fun setSmartDJ(enabled: Boolean) {
-        if (!enabled) {
-            smartQueueGeneration++
-            smartQueueDebounceJob?.cancel()
-            smartQueueDebounceJob = null
+    override fun setPlaybackMode(mode: PlaybackMode) {
+        if (playbackMode == mode) return
+        smartQueueGeneration++
+        smartQueueDebounceJob?.cancel()
+        smartQueueDebounceJob = null
+        playbackMode = mode
+        if (currentIndex in tracks.indices) {
+            rebuildQueueFrom(currentIndex, queueOrder.ifEmpty { tracks.indices.toList() }, preservePlayed = true)
+        } else if (tracks.isNotEmpty()) {
+            rebuildQueueFrom(tracks.indices.first(), tracks.indices.toList(), preservePlayed = false)
         }
-        smartDJEnabled = enabled
-        if (!enabled) {
-            queueOrder.clear()
-            queueOrder.addAll(tracks.indices)
-            refreshQueueSnapshots()
-            status = "智能 DJ 已关闭 · 恢复曲库默认顺序"
-        } else {
-            if (currentIndex in tracks.indices) rebuildSmartQueue(currentIndex)
-            else {
-                queueOrder.clear()
-                queueOrder.addAll(tracks.indices)
-            }
-            refreshQueueSnapshots()
-            status = "智能 DJ 已开启 · BPM 最近邻排序"
+        if (isPlaying) loadUpcoming()
+        status = when (mode) {
+            PlaybackMode.SEQUENTIAL -> "已切换为顺序播放 · 本轮歌曲不会重复"
+            PlaybackMode.SHUFFLE -> "已切换为随机播放 · 本轮歌曲不会重复"
+            PlaybackMode.SMART_DJ -> "智能 DJ 已开启 · 按 BPM 安排未播放歌曲"
         }
         saveSession()
+        publishPlayerState()
+        if (mode == PlaybackMode.SMART_DJ && currentIndex in tracks.indices) rebuildSmartQueue(currentIndex)
+    }
+
+    /** Preserve the already-played prefix; only reorder the unplayed tail. */
+    private fun rebuildQueueFrom(startIndex: Int, candidates: List<Int>, preservePlayed: Boolean) {
+        if (startIndex !in tracks.indices) return
+        val currentPosition = if (preservePlayed) queueOrder.indexOf(currentIndex) else -1
+        val playedPrefix = if (currentPosition > 0) queueOrder.take(currentPosition).distinct() else emptyList()
+        val excluded = playedPrefix.toSet() + startIndex
+        val remaining = candidates.distinct().filter { it in tracks.indices && it !in excluded }
+        val future = when (playbackMode) {
+            PlaybackMode.SEQUENTIAL -> remaining
+            PlaybackMode.SHUFFLE -> remaining.shuffled()
+            PlaybackMode.SMART_DJ -> queueManager.buildSmartQueue(
+                tracks.toList(), bpmById.toMap(), startIndex, playedPrefix.toSet(), candidates
+            ).drop(1)
+        }
+        queueOrder.clear()
+        queueOrder.addAll((playedPrefix + startIndex + future).distinct())
+        refreshQueueSnapshots()
     }
 
     private fun rebuildSmartQueue(startIndex: Int, debounceMs: Long = 0L) {
+        if (playbackMode != PlaybackMode.SMART_DJ || startIndex !in tracks.indices) return
         smartQueueDebounceJob?.cancel()
         val generation = ++smartQueueGeneration
+        val queueBefore = queueOrder.toList()
+        val currentPosition = queueBefore.indexOf(startIndex)
+        val playedPrefix = if (currentPosition > 0) queueBefore.take(currentPosition).distinct() else emptyList()
+        val candidates = queueBefore.ifEmpty { tracks.indices.toList() }
         smartQueueDebounceJob = activityScope.launch {
             if (debounceMs > 0L) delay(debounceMs)
-            if (generation != smartQueueGeneration || !smartDJEnabled) return@launch
-
+            if (generation != smartQueueGeneration || playbackMode != PlaybackMode.SMART_DJ) return@launch
             val trackSnapshot = tracks.toList()
             val bpmSnapshot = bpmById.toMap()
             val sorted = withContext(Dispatchers.Default) {
-                queueManager.buildSmartQueue(trackSnapshot, bpmSnapshot, startIndex)
+                queueManager.buildSmartQueue(trackSnapshot, bpmSnapshot, startIndex, playedPrefix.toSet(), candidates)
             }
-
-            if (generation != smartQueueGeneration || !smartDJEnabled || sorted.isEmpty()) return@launch
-
+            if (generation != smartQueueGeneration || playbackMode != PlaybackMode.SMART_DJ || sorted.isEmpty()) return@launch
             val previousNextId = nextTrackIndex()?.let { tracks.getOrNull(it)?.id }
             queueOrder.clear()
-            queueOrder.addAll(sorted)
+            queueOrder.addAll((playedPrefix + sorted).distinct())
             refreshQueueSnapshots()
             val updatedNextId = nextTrackIndex()?.let { tracks.getOrNull(it)?.id }
             if (isPlaying && previousNextId != updatedNextId) loadUpcoming()
             smartQueueDebounceJob = null
+            saveSession()
+            publishPlayerState()
         }
     }
 
@@ -1493,7 +1506,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         activeDeck = mixTargetDeck
         audioEngine.setActiveDeck(activeDeck)
         audioEngine.setCrossfade(0f, false)
-        val nextIndex = nextTrackIndex() ?: ((currentIndex + 1) % tracks.size)
+        val nextIndex = nextTrackIndex() ?: return
         val outputFrames = audioEngine.outputFrames()
         val latencyFrames = audioEngine.outputLatencyFrames()
         val sampleRate = audioEngine.outputSampleRate().coerceAtLeast(1)
@@ -1518,6 +1531,20 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         audioEngine.setDeckGain(activeDeck, 1f)
         status = "无感过渡完成 · 已切换至下一首"
         loadUpcoming()
+    }
+
+    private fun finishQueueAtEnd() {
+        isPlaying = false
+        pendingResumePlayback = false
+        resumeRequestId++
+        lastClock = 0L
+        positionMs = tracks.getOrNull(currentIndex)?.durationMs ?: positionMs
+        positionBaseMs = positionMs
+        audioEngine.setPaused(true)
+        status = "本轮播放完成 · 所有歌曲均已播放"
+        saveSession()
+        syncMedia(forceState = true)
+        publishPlayerState()
     }
 
     override fun togglePlayback() {
@@ -1794,7 +1821,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.status == status &&
             previous.bpmById === bpmByIdSnapshot &&
             previous.bpmAnalyzing === bpmAnalyzingSnapshot &&
-            previous.smartDjEnabled == smartDJEnabled &&
+            previous.playbackMode == playbackMode &&
             previous.autoMixEnabled == autoMixEnabled &&
             previous.activeDeck == activeDeck &&
             previous.displayOrder === queueSnapshot &&
@@ -1819,7 +1846,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             status = status,
             bpmById = bpmByIdSnapshot,
             bpmAnalyzing = bpmAnalyzingSnapshot,
-            smartDjEnabled = smartDJEnabled,
+            playbackMode = playbackMode,
             autoMixEnabled = autoMixEnabled,
             activeDeck = activeDeck,
             displayOrder = queueSnapshot,
