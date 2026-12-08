@@ -107,6 +107,7 @@ fun SonicMixPlayerUi(
     loudnessDone: Int = 0,
     loudnessTotal: Int = 0,
     isPlaying: Boolean,
+    lyricPlaybackState: State<Boolean>,
     isMixing: Boolean,
     /** 以 lambda 传入：只有真正显示进度的小组件去读取，避免整个界面随播放进度每 200ms 重组。 */
     positionMs: () -> Long,
@@ -850,7 +851,7 @@ fun SonicMixPlayerUi(
                     activeIndex = lyricIndexState,
                     positionMs = positionMs,
                     durationMs = currentDurationMs,
-                    isPlaying = isPlaying,
+                    isPlaying = lyricPlaybackState,
                     status = status,
                     primary = artworkColors.primary,
                     secondary = artworkColors.secondary,
