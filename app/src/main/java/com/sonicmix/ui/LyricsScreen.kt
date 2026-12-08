@@ -603,12 +603,21 @@ private fun LyricsTransportControls(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        if (isPlaying) "暂停" else "播放",
-                        tint = TextMain,
-                        modifier = Modifier.size(34.dp),
-                    )
+                    AnimatedContent(
+                        targetState = isPlaying,
+                        transitionSpec = {
+                            (fadeIn(tween(130)) + scaleIn(initialScale = .78f)) togetherWith
+                                (fadeOut(tween(90)) + scaleOut(targetScale = .78f))
+                        },
+                        label = "lyrics-play-pause-icon",
+                    ) { playing ->
+                        Icon(
+                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playing) "暂停" else "播放",
+                            tint = TextMain,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 Text(lyricTime(durationMs), color = Muted, fontSize = 10.sp,
