@@ -547,10 +547,13 @@ private fun LyricsTransportControls(
     onSeek: (Long) -> Unit,
     onTogglePlayback: () -> Unit
 ) {
-    var seeking by remember { mutableStateOf(false) }
-    var seekProgress by remember { mutableFloatStateOf(0f) }
+    // 与主界面进度条共用同一套“乐观跳转”状态：松手后先停在目标位置，等播放时钟追上再恢复，避免回弹/闪跳
+    val seek = rememberSeekState(trackId = durationMs, positionMs = positionMs, durationMs = durationMs)
     val position = positionMs()
     val progress = if (durationMs > 0L) (position.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val shownProgress = seek.displayProgress(progress)
+    val latestOnToggle by rememberUpdatedState(onTogglePlayback)
+    val haptic = LocalHapticFeedback.current
     Box(
         modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)
             .liquidGlassFrame(RoundedCornerShape(30.dp))
@@ -558,47 +561,58 @@ private fun LyricsTransportControls(
         LiquidGlassBackdrop(hazeState, LyricsCapsuleHazeStyle, cornerRadius = 30.dp)
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Slider(
-                value = if (seeking) seekProgress else progress,
-                onValueChange = { seekProgress = it; seeking = true },
-                onValueChangeFinished = {
-                    onSeek((seekProgress * durationMs).toLong())
-                    seeking = false
-                },
+                value = shownProgress,
+                onValueChange = { seek.onValueChange(it) },
+                onValueChangeFinished = { seek.finish(durationMs, onSeek) },
                 enabled = durationMs > 0L,
                 modifier = Modifier.fillMaxWidth().height(26.dp),
                 colors = SliderDefaults.colors(
                     thumbColor = TextMain,
                     activeTrackColor = TextMain,
-                    inactiveTrackColor = TextMain.copy(alpha = .16f)
+                    inactiveTrackColor = TextMain.copy(alpha = .16f),
+                    disabledThumbColor = TextMain.copy(alpha = .3f),
+                    disabledActiveTrackColor = TextMain.copy(alpha = .3f),
+                    disabledInactiveTrackColor = TextMain.copy(alpha = .12f),
                 )
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(lyricTime(if (seeking) (seekProgress * durationMs).toLong() else position),
-                    color = Muted, fontSize = 10.sp)
+                Text(lyricTime(seek.displayedPosition(durationMs, position)), color = Muted, fontSize = 10.sp,
+                    modifier = Modifier.width(44.dp))
                 Spacer(Modifier.weight(1f))
-                val haptic = LocalHapticFeedback.current
-                SpringPressActionButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        AppLog.i("歌词页", "点击播放键 isPlaying=$isPlaying")
-                        onTogglePlayback()
-                    },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    androidx.compose.animation.AnimatedContent(
-                        targetState = isPlaying,
-                        transitionSpec = {
-                            (fadeIn(tween(160, delayMillis = 40)) + scaleIn(initialScale = .6f, animationSpec = spring(dampingRatio = .55f, stiffness = Spring.StiffnessMedium))) togetherWith
-                                (fadeOut(tween(110)) + scaleOut(targetScale = .6f, animationSpec = tween(110)))
+                // 独立的点击区域：用 rememberUpdatedState 取最新回调，进度 5Hz 重组时不会丢掉正在进行的按压
+                val playInteraction = remember { MutableInteractionSource() }
+                val playPressed by playInteraction.collectIsPressedAsState()
+                val playScale by animateFloatAsState(
+                    targetValue = if (playPressed) .88f else 1f,
+                    animationSpec = spring(dampingRatio = .52f, stiffness = Spring.StiffnessMedium),
+                    label = "lyrics-play-press",
+                )
+                Box(
+                    Modifier.size(52.dp)
+                        .graphicsLayer { scaleX = playScale; scaleY = playScale }
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = playInteraction,
+                            indication = null,
+                            role = androidx.compose.ui.semantics.Role.Button,
+                            onClickLabel = if (isPlaying) "暂停" else "播放",
+                        ) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            AppLog.i("歌词页", "点击播放键 isPlaying=$isPlaying")
+                            latestOnToggle()
                         },
-                        label = "lyrics-play-pause",
-                    ) { playing ->
-                        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            if (playing) "暂停" else "播放", tint = TextMain, modifier = Modifier.size(32.dp))
-                    }
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        if (isPlaying) "暂停" else "播放",
+                        tint = TextMain,
+                        modifier = Modifier.size(34.dp),
+                    )
                 }
                 Spacer(Modifier.weight(1f))
-                Text(lyricTime(durationMs), color = Muted, fontSize = 10.sp)
+                Text(lyricTime(durationMs), color = Muted, fontSize = 10.sp,
+                    modifier = Modifier.width(44.dp), textAlign = TextAlign.End)
             }
         }
     }
