@@ -275,7 +275,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 } else if (autoMixEnabled && !manualOverrideForTrack && tracks.size > 1) {
                     val nextIndex = nextTrackIndex()
                     val plan = nextIndex?.let { tracks.getOrNull(it) }?.let { buildAutoMixPlan(current, it) }
-                    if (plan != null && positionMs >= plan.startPositionMs) {
+                    if (plan != null && positionMs >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)) {
                         beginMix(false)
                     } else if (remaining <= 0L) {
                         nextIndex?.let { next ->
@@ -532,20 +532,22 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             value.beatPeriodMs,
             value.firstBeatMs,
             value.outroStartMs ?: -1L,
+            value.energyDropStartMs ?: -1L,
             (value.confidence * 10_000f).toInt()
         ).joinToString(",")
 
     private fun decodeBeatAnalysis(value: String?): TrackBeatAnalysis? {
         return runCatching {
             val fields = value?.split(",") ?: return@runCatching null
-            if (fields.size != 5) return@runCatching null
+            if (fields.size != 6) return@runCatching null
             val bpm = fields[0].toInt()
             val period = fields[1].toLong()
             val firstBeat = fields[2].toLong()
             val outro = fields[3].toLong().takeIf { it >= 0L }
-            val confidence = fields[4].toInt() / 10_000f
+            val energyDrop = fields[4].toLong().takeIf { it >= 0L }
+            val confidence = fields[5].toInt() / 10_000f
             if (bpm !in 60..180 || period <= 0L || firstBeat < 0L) return@runCatching null
-            TrackBeatAnalysis(bpm, period, firstBeat, outro, confidence.coerceIn(0f, 1f))
+            TrackBeatAnalysis(bpm, period, firstBeat, outro, energyDrop, confidence.coerceIn(0f, 1f))
         }.getOrNull()
     }
 
@@ -1335,19 +1337,24 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val tempoCompatible = outgoing != null && incoming != null &&
             kotlin.math.abs(outgoing.bpm - incoming.bpm).toFloat() / outgoing.bpm <= 0.06f
 
-        // Any low-confidence analysis or BPM gap beyond ±6% uses the original,
-        // un-stretched transition path instead of trusting a questionable beat grid.
-        val beatCount = if (tempoCompatible && outgoing != null) {
-            listOf(16, 8, 4).firstOrNull { count -> outgoing.beatPeriodMs * count <= limitMs } ?: 0
-        } else 0
+        // Choose a beat-aligned transition length from the outgoing track even
+        // when the next track is BPM-incompatible (it simply won't be stretched).
+        val beatCount = outgoing?.let { analysis ->
+            listOf(16, 8, 4).firstOrNull { count -> analysis.beatPeriodMs * count <= limitMs } ?: 0
+        } ?: 0
         val beatDuration = if (beatCount > 0 && outgoing != null) outgoing.beatPeriodMs * beatCount else limitMs
         val fallbackStart = (current.durationMs - beatDuration).coerceAtLeast(0L)
-        val detectedOutro = if (tempoCompatible) outgoing?.outroStartMs?.takeIf { outro ->
-            val tailLength = current.durationMs - outro
-            tailLength in 500L..limitMs
-        } else null
-        val startMs = detectedOutro ?: fallbackStart
-        val durationMs = (current.durationMs - startMs).coerceIn(500L, limitMs)
+
+        // Energy decline is independent of BPM matching. Snap its onset backward
+        // to the outgoing beat grid so the fade begins on a musical boundary.
+        val detectedDrop = outgoing?.energyDropStartMs
+        val rawStart = detectedDrop ?: fallbackStart
+        val startMs = if (detectedDrop != null && outgoing != null) {
+            val beatsFromFirst = ((rawStart - outgoing.firstBeatMs) / outgoing.beatPeriodMs)
+            (outgoing.firstBeatMs + beatsFromFirst * outgoing.beatPeriodMs)
+                .coerceIn(0L, current.durationMs)
+        } else fallbackStart
+        val durationMs = beatDuration.coerceAtMost(limitMs).coerceAtLeast(500L)
         val tempoSpeed = if (tempoCompatible && outgoing != null && incoming != null) {
             (outgoing.bpm.toFloat() / incoming.bpm).coerceIn(0.94f, 1.06f)
         } else 1f
@@ -1409,9 +1416,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 mixLabelIndex = -1
                 crossfadeValue = 0f
                 mixCompleted = false
-                mixStartPosition = positionMs
+                // The Deck is prepared several seconds before the scheduled fade.
+                // Keep the planned start so preparation latency cannot push the
+                // transition beyond the outgoing track's end.
+                mixStartPosition = plan.startPositionMs.coerceAtLeast(positionMs.coerceAtMost(plan.startPositionMs))
                 mixTargetBaseMs = actualTargetStartMs
-                mixDurationMs = plan.durationMs.coerceAtMost(remainingNow).coerceAtLeast(500L)
+                mixDurationMs = plan.durationMs.coerceAtMost((current.durationMs - mixStartPosition).coerceAtLeast(500L)).coerceAtLeast(500L)
                 mixTempoSpeed = plan.tempoSpeed
                 mixTargetAnchorFrames = (audioEngine.outputFrames() - audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
                 deckBPositionMs = mixTargetBaseMs
