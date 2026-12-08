@@ -274,7 +274,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 } else if (mixPreparing) {
                     // Keep the outgoing Deck running while the incoming Deck seeks to its
                     // detected first beat and fills its PCM buffer.
-                } else if (autoMixEnabled && !manualOverrideForTrack && tracks.size > 1) {
+                } else if (playbackMode == PlaybackMode.SMART_DJ && autoMixEnabled && !manualOverrideForTrack && tracks.size > 1) {
                     val nextIndex = nextTrackIndex()
                     val plan = nextIndex?.let { tracks.getOrNull(it) }?.let { buildAutoMixPlan(current, it) }
                     if (plan != null && positionMs >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)) {
