@@ -535,17 +535,19 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             (value.confidence * 10_000f).toInt()
         ).joinToString(",")
 
-    private fun decodeBeatAnalysis(value: String?): TrackBeatAnalysis? = runCatching {
-        val fields = value?.split(",") ?: return null
-        if (fields.size != 5) return null
-        val bpm = fields[0].toInt()
-        val period = fields[1].toLong()
-        val firstBeat = fields[2].toLong()
-        val outro = fields[3].toLong().takeIf { it >= 0L }
-        val confidence = fields[4].toInt() / 10_000f
-        if (bpm !in 60..180 || period <= 0L || firstBeat < 0L) return null
-        TrackBeatAnalysis(bpm, period, firstBeat, outro, confidence.coerceIn(0f, 1f))
-    }.getOrNull()
+    private fun decodeBeatAnalysis(value: String?): TrackBeatAnalysis? {
+        return runCatching {
+            val fields = value?.split(",") ?: return@runCatching null
+            if (fields.size != 5) return@runCatching null
+            val bpm = fields[0].toInt()
+            val period = fields[1].toLong()
+            val firstBeat = fields[2].toLong()
+            val outro = fields[3].toLong().takeIf { it >= 0L }
+            val confidence = fields[4].toInt() / 10_000f
+            if (bpm !in 60..180 || period <= 0L || firstBeat < 0L) return@runCatching null
+            TrackBeatAnalysis(bpm, period, firstBeat, outro, confidence.coerceIn(0f, 1f))
+        }.getOrNull()
+    }
 
     private fun scheduleBpmAnalysis(items: List<Track>) {
         bpmGeneration++
