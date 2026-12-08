@@ -568,7 +568,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val cachedAnalysis = decodeBeatAnalysis(bpmPrefs.getString(beatCacheKey(track), null))
             if (cachedAnalysis != null) {
                 beatAnalysisById[track.id] = cachedAnalysis
-                if (cachedAnalysis.bpm in 60..180) bpmById[track.id] = cachedAnalysis.bpm
+                if (cachedAnalysis.bpm in 60..180 && cachedAnalysis.confidence >= 0.10f) bpmById[track.id] = cachedAnalysis.bpm
                 else bpmById.remove(track.id)
                 bpmAnalyzing[track.id] = false
             } else {
@@ -864,7 +864,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         bpmAnalyzing[track.id] = false
                         if (analysis != null) {
                             beatAnalysisById[track.id] = analysis
-                            if (analysis.bpm in 60..180) bpmById[track.id] = analysis.bpm
+                            if (analysis.bpm in 60..180 && analysis.confidence >= 0.10f) bpmById[track.id] = analysis.bpm
                             else bpmById.remove(track.id)
                             bpmPrefs.edit()
                                 .putInt("bpm:${track.filePath}:${track.modifiedTimeSec}", analysis.bpm)
