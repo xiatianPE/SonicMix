@@ -633,19 +633,19 @@ fun SonicMixPlayerUi(
                                     targetState = current!!.id,
                                     transitionSpec = {
                                         if (trackChangeDirection >= 0) {
-                                            androidx.compose.animation.slideInHorizontally(
-                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
-                                            ) { it } togetherWith
-                                                androidx.compose.animation.slideOutHorizontally(
-                                                    animationSpec = tween(210, easing = FastOutSlowInEasing)
-                                                ) { -it }
+                                            (androidx.compose.animation.slideInHorizontally(
+                                                animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
+                                            ) { it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
+                                                (androidx.compose.animation.slideOutHorizontally(
+                                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                                ) { -it } + androidx.compose.animation.fadeOut(tween(180)))
                                         } else {
-                                            androidx.compose.animation.slideInHorizontally(
-                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
-                                            ) { -it } togetherWith
-                                                androidx.compose.animation.slideOutHorizontally(
-                                                    animationSpec = tween(210, easing = FastOutSlowInEasing)
-                                                ) { it }
+                                            (androidx.compose.animation.slideInHorizontally(
+                                                animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
+                                            ) { -it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
+                                                (androidx.compose.animation.slideOutHorizontally(
+                                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                                ) { it } + androidx.compose.animation.fadeOut(tween(180)))
                                         }
                                     },
                                     label = "track-artwork-swipe",
@@ -670,15 +670,19 @@ fun SonicMixPlayerUi(
                                 targetState = current!!.id,
                                 transitionSpec = {
                                     if (trackChangeDirection >= 0) {
-                                        androidx.compose.animation.slideInVertically(
-                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
-                                        ) { it / 2 } togetherWith
-                                            androidx.compose.animation.slideOutVertically(tween(180)) { -it / 2 }
+                                        (androidx.compose.animation.slideInVertically(
+                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.Stiffness.MediumLow)
+                                        ) { it / 2 } + androidx.compose.animation.fadeIn(tween(240))) togetherWith
+                                            (androidx.compose.animation.slideOutVertically(
+                                                animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.Stiffness.MediumLow)
+                                            ) { -it / 2 } + androidx.compose.animation.fadeOut(tween(170)))
                                     } else {
-                                        androidx.compose.animation.slideInVertically(
-                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
-                                        ) { -it / 2 } togetherWith
-                                            androidx.compose.animation.slideOutVertically(tween(180)) { it / 2 }
+                                        (androidx.compose.animation.slideInVertically(
+                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.Stiffness.MediumLow)
+                                        ) { -it / 2 } + androidx.compose.animation.fadeIn(tween(240))) togetherWith
+                                            (androidx.compose.animation.slideOutVertically(
+                                                animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.Stiffness.MediumLow)
+                                            ) { it / 2 } + androidx.compose.animation.fadeOut(tween(170)))
                                     }
                                 },
                                 label = "track-metadata-swipe",
