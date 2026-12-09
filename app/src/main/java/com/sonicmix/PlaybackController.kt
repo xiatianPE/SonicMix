@@ -274,6 +274,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 } else if (mixPreparing) {
                     // Keep the outgoing Deck running while the incoming Deck seeks to its
                     // detected first beat and fills its PCM buffer.
+                } else if (playbackMode == PlaybackMode.REPEAT_ONE) {
+                    // Single-repeat never crossfades to the queue's next item.
+                    // Restart this same track from zero when its decoder reaches EOS.
+                    if (remaining <= 0L) {
+                        Log.i("SonicMixTrack", "repeat-one -> replay current index=$currentIndex")
+                        playIndex(currentIndex, "repeat-one")
+                    }
                 } else if (autoMixEnabled && !manualOverrideForTrack && tracks.size > 1) {
                     val nextIndex = nextTrackIndex()
                     val nextTrack = nextIndex?.let { tracks.getOrNull(it) }
@@ -995,9 +1002,20 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         } else if (tracks.isNotEmpty()) {
             rebuildQueueFrom(tracks.indices.first(), tracks.indices.toList(), preservePlayed = false)
         }
-        if (isPlaying) loadUpcoming()
+        if (isPlaying && mode != PlaybackMode.REPEAT_ONE) {
+            loadUpcoming()
+        } else if (mode == PlaybackMode.REPEAT_ONE) {
+            val otherDeck = 1 - activeDeck
+            deck(otherDeck).stop()
+            deck(otherDeck).setTimeStretchRatio(1f)
+            audioEngine.setCrossfade(0f, false)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(otherDeck, 0f)
+            crossfadeValue = 0f
+        }
         status = when (mode) {
             PlaybackMode.SEQUENTIAL -> "已切换为顺序播放 · 本轮歌曲不会重复"
+            PlaybackMode.REPEAT_ONE -> "单曲循环已开启 · 当前歌曲结束后重新播放"
             PlaybackMode.SHUFFLE -> "已切换为随机播放 · 本轮歌曲不会重复"
             PlaybackMode.SMART_DJ -> "智能 DJ 已开启 · 按 BPM 安排未播放歌曲"
         }
@@ -1014,7 +1032,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val excluded = playedPrefix.toSet() + startIndex
         val remaining = candidates.distinct().filter { it in tracks.indices && it !in excluded }
         val future = when (playbackMode) {
-            PlaybackMode.SEQUENTIAL -> remaining
+            PlaybackMode.SEQUENTIAL, PlaybackMode.REPEAT_ONE -> remaining
             PlaybackMode.SHUFFLE -> remaining.shuffled()
             PlaybackMode.SMART_DJ -> queueManager.buildSmartQueue(
                 tracks.toList(), bpmById.toMap(), startIndex, playedPrefix.toSet(), candidates

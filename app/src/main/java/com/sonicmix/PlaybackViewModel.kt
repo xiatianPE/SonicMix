@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class PlaybackMode(val title: String, val subtitle: String) {
     SEQUENTIAL("顺序", "按曲库顺序播放"),
+    REPEAT_ONE("单曲循环", "重复播放当前歌曲"),
     SHUFFLE("随机", "随机排列本轮歌曲"),
     SMART_DJ("智能 DJ", "根据 BPM 与节拍安排顺序")
 }

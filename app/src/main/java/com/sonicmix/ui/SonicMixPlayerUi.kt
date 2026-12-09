@@ -802,6 +802,7 @@ fun SonicMixPlayerUi(
                                 Text(
                                     when (playbackMode) {
                                         PlaybackMode.SEQUENTIAL -> "顺序播放"
+                                        PlaybackMode.REPEAT_ONE -> "单曲循环"
                                         PlaybackMode.SHUFFLE -> "随机播放"
                                         PlaybackMode.SMART_DJ -> "智能 DJ"
                                     },
@@ -812,7 +813,8 @@ fun SonicMixPlayerUi(
                                 IconButton(
                                     onClick = {
                                         val nextMode = when (playbackMode) {
-                                            PlaybackMode.SEQUENTIAL -> PlaybackMode.SHUFFLE
+                                            PlaybackMode.SEQUENTIAL -> PlaybackMode.REPEAT_ONE
+                                            PlaybackMode.REPEAT_ONE -> PlaybackMode.SHUFFLE
                                             PlaybackMode.SHUFFLE -> PlaybackMode.SMART_DJ
                                             PlaybackMode.SMART_DJ -> PlaybackMode.SEQUENTIAL
                                         }
@@ -834,11 +836,13 @@ fun SonicMixPlayerUi(
                                         Icon(
                                             imageVector = when (mode) {
                                                 PlaybackMode.SEQUENTIAL -> Icons.Rounded.Repeat
+                                                PlaybackMode.REPEAT_ONE -> Icons.Rounded.RepeatOne
                                                 PlaybackMode.SHUFFLE -> Icons.Rounded.Shuffle
                                                 PlaybackMode.SMART_DJ -> Icons.Rounded.GraphicEq
                                             },
                                             contentDescription = when (mode) {
                                                 PlaybackMode.SEQUENTIAL -> "顺序播放，点击切换"
+                                                PlaybackMode.REPEAT_ONE -> "单曲循环，点击切换"
                                                 PlaybackMode.SHUFFLE -> "随机播放，点击切换"
                                                 PlaybackMode.SMART_DJ -> "智能 DJ，点击切换"
                                             },
