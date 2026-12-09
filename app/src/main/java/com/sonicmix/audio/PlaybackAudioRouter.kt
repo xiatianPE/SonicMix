@@ -58,6 +58,11 @@ class PlaybackAudioRouter(
         if (usingNewEngine) newEngine.clearDeck(deck) else NativeAudio.nativeClearDeck(deck)
     }
 
+    /** Keeps playback recovery notifications behind the router instead of exposing the legacy JNI bridge. */
+    fun setOutputRecoveryListener(listener: ((state: Int, consecutiveFailures: Int) -> Unit)?) {
+        NativeAudio.setOutputRecoveryListener(listener)
+    }
+
     fun ensureStarted(): Boolean {
         val wantNew = requestedNewEngine
         val backend = if (wantNew) requestedBackend else BACKEND_LEGACY
@@ -392,7 +397,7 @@ class PlaybackAudioRouter(
     fun stop() = stopActiveOutput()
     override fun close() = stop()
 
-    companion object {
+    companion object {\n        const val OUTPUT_RECOVERY_RECOVERING = 0\n        const val OUTPUT_RECOVERY_AVAILABLE = 1\n        const val OUTPUT_RECOVERY_UNAVAILABLE = 2
         const val KEY_ENGINE = "playback_engine"
         const val KEY_BACKEND = "new_output_backend"
         const val KEY_RATE = "out_rate"

@@ -327,7 +327,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         deckB = MediaCodecDeck(ctx, 1, pcmOutput = routedPcmOutput) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
-        NativeAudio.setOutputRecoveryListener { state, failures ->
+        audioEngine.setOutputRecoveryListener { state, failures ->
             handler.post { handleOutputRecoveryState(state, failures) }
         }
         mediaSessionManager = PlaybackMediaSessionManager(
@@ -1243,7 +1243,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun handleOutputRecoveryState(state: Int, consecutiveFailures: Int) {
         when (state) {
-            NativeAudio.OUTPUT_RECOVERY_RECOVERING -> {
+            PlaybackAudioRouter.OUTPUT_RECOVERY_RECOVERING -> {
                 if (isPlaying) {
                     updatePlaybackPosition()
                     positionBaseMs = positionMs
@@ -1258,11 +1258,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 }
                 Log.w("SonicMixAudio", "Output recovery in progress; failures=$consecutiveFailures")
             }
-            NativeAudio.OUTPUT_RECOVERY_UNAVAILABLE -> {
+            PlaybackAudioRouter.OUTPUT_RECOVERY_UNAVAILABLE -> {
                 status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
                 Log.e("SonicMixAudio", "Output unavailable after $consecutiveFailures consecutive failures")
             }
-            NativeAudio.OUTPUT_RECOVERY_AVAILABLE -> handleOutputAvailable()
+            PlaybackAudioRouter.OUTPUT_RECOVERY_AVAILABLE -> handleOutputAvailable()
         }
         syncMedia(forceState = true)
         publishPlayerState()
@@ -1956,7 +1956,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (noisyReceiverRegistered) { ctx.unregisterReceiver(noisyReceiver); noisyReceiverRegistered = false }
         audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
         audioFocusManager.abandon()
-        NativeAudio.setOutputRecoveryListener(null)
+        audioEngine.setOutputRecoveryListener(null)
         pendingPlayRequest = null
         pendingResumePlayback = false
         mediaSessionManager.release()
