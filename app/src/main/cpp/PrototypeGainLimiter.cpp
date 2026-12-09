@@ -31,13 +31,14 @@ void GainLimiter::process(float* samples,uint32_t count) noexcept {
   if(!std::isfinite(r))r=0.f;
   const float peak=std::max(std::fabs(l),std::fabs(r));
   const float required=(enabled&&peak>ceiling)?ceiling/peak:1.f;
+  // Expire before insertion so a full MAX_LOOKAHEAD deque never overwrites its head.
+  while(dqSize_>0&&dqIdx_[dqHead_]+L<=t_){dqHead_=(dqHead_+1)%MAX_LOOKAHEAD;--dqSize_;}
   while(dqSize_>0){
    const uint32_t back=(dqHead_+dqSize_-1)%MAX_LOOKAHEAD;
    if(dqVal_[back]>=required)--dqSize_;else break;
   }
   const uint32_t slot=(dqHead_+dqSize_)%MAX_LOOKAHEAD;
   dqVal_[slot]=required;dqIdx_[slot]=t_;++dqSize_;
-  while(dqSize_>0&&dqIdx_[dqHead_]+L<=t_){dqHead_=(dqHead_+1)%MAX_LOOKAHEAD;--dqSize_;}
   const float windowMin=dqSize_>0?dqVal_[dqHead_]:1.f;
   const float limited=std::min(windowMin,prevMin_+(1.f-prevMin_)*releaseCoef_);
   prevMin_=limited;
