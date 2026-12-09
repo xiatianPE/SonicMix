@@ -85,6 +85,10 @@ int32_t OboeAudioOutput::latencyFrames() const noexcept {
         0, static_cast<int32_t>(latencyMillis * static_cast<double>(rate) / 1000.0));
 }
 
+int32_t OboeAudioOutput::deviceId() const noexcept {
+    return stream_ ? stream_->getDeviceId() : -1;
+}
+
 int32_t OboeAudioOutput::underrunCount() const noexcept {
     if (!stream_) return -1;
     const auto count = stream_->getXRunCount();

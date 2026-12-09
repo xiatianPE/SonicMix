@@ -27,6 +27,7 @@ object NewAudioEngineNative {
     external fun sampleRate(): Int
     external fun outputFrames(): Long
     external fun latencyFrames(): Int
+    external fun outputDeviceId(): Int
     external fun isStarted(): Boolean
     external fun metrics(): FloatArray
     external fun counters(): LongArray
@@ -89,6 +90,7 @@ class NewAudioEngine : PcmDeckOutput {
     fun setPaused(paused: Boolean) = NewAudioEngineNative.setPaused(paused)
     fun outputFrames() = NewAudioEngineNative.outputFrames()
     fun latencyFrames() = NewAudioEngineNative.latencyFrames()
+    fun outputDeviceId() = NewAudioEngineNative.outputDeviceId()
     fun isStarted() = NewAudioEngineNative.isStarted()
     fun bufferedFrames(deck: Int) = NewAudioEngineNative.bufferedFrames(deck)
     fun counters() = NewAudioEngineNative.counters()

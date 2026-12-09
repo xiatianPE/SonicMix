@@ -95,6 +95,10 @@ int32_t AudioEngine::latencyFrames() const noexcept{
  std::lock_guard<std::mutex> lock(outputMutex_);
  return output_?output_->latencyFrames():0;
 }
+int32_t AudioEngine::outputDeviceId() const noexcept {
+ std::lock_guard<std::mutex> lock(outputMutex_);
+ return output_?output_->deviceId():-1;
+}
 void AudioEngine::render(float* output,int32_t frames) noexcept {
  if(!output||frames<=0)return;
  const uint32_t count=std::min<uint32_t>(static_cast<uint32_t>(frames),MAX_CB);

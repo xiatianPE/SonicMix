@@ -376,7 +376,9 @@ class PlaybackAudioRouter(
     fun streamState(): Int =
         if (usingNewEngine && newOutputRunning()) NativeAudio.STREAM_STATE_STARTED
         else if (usingNewEngine) 0 else NativeAudio.nativeGetStreamState()
-    fun outputDeviceId(): Int = if (usingNewEngine) -1 else NativeAudio.nativeGetOutputDeviceId()
+    fun outputDeviceId(): Int = if (usingNewEngine) {
+        audioTrackOutput?.routedDeviceId?.takeIf { it >= 0 } ?: newEngine.outputDeviceId()
+    } else NativeAudio.nativeGetOutputDeviceId()
     fun outputFormat(): Int = if (usingNewEngine) 0 else NativeAudio.nativeGetOutputFormat()
     fun outputConfigStatus(): Int = if (usingNewEngine) 0 else NativeAudio.nativeGetOutputConfigStatus()
     fun streamInfo(): String =

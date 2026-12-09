@@ -45,6 +45,7 @@ class AudioTrackOutput(
     val actualSampleRate: Int get() = track.sampleRate
     val bufferSizeInFrames: Int get() = track.bufferSizeInFrames
     val underrunCount: Int get() = track.underrunCount
+    val routedDeviceId: Int get() = runCatching { track.routedDevice?.id ?: -1 }.getOrDefault(-1)
 
     /** Frames handed to the track that have not been played yet (for position compensation). */
     fun latencyFrames(): Int {

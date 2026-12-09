@@ -103,6 +103,10 @@ int32_t AAudioOutput::latencyFrames() const noexcept {
         queuedFrames, static_cast<int64_t>(INT_MAX)));
 }
 
+int32_t AAudioOutput::deviceId() const noexcept {
+    return stream_ != nullptr ? AAudioStream_getDeviceId(stream_) : -1;
+}
+
 int32_t AAudioOutput::underrunCount() const noexcept {
     return stream_ != nullptr ? AAudioStream_getXRunCount(stream_) : -1;
 }
