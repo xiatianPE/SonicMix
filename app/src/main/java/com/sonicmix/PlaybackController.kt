@@ -274,9 +274,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 } else if (mixPreparing) {
                     // Keep the outgoing Deck running while the incoming Deck seeks to its
                     // detected first beat and fills its PCM buffer.
-                } else if (playbackMode == PlaybackMode.SMART_DJ && autoMixEnabled && !manualOverrideForTrack && tracks.size > 1) {
+                } else if (autoMixEnabled && !manualOverrideForTrack && tracks.size > 1) {
                     val nextIndex = nextTrackIndex()
-                    val plan = nextIndex?.let { tracks.getOrNull(it) }?.let { buildAutoMixPlan(current, it) }
+                    val nextTrack = nextIndex?.let { tracks.getOrNull(it) }
+                    val plan = nextTrack?.let {
+                        if (playbackMode == PlaybackMode.SMART_DJ) buildAutoMixPlan(current, it)
+                        else buildStandardTransitionPlan(current, it)
+                    }
                     if (plan != null && positionMs >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)) {
                         beginMix(false)
                     } else if (remaining <= 0L) {
@@ -1364,6 +1368,21 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         ensureQuickLoudness(nextTrack)
         assignDeckTrack(mixTargetDeck, nextTrack)
         target.start(nextTrack.uri)
+    }
+
+    private fun buildStandardTransitionPlan(current: Track, next: Track): AutoMixPlan {
+        // Sequential and shuffle modes use a predictable end-of-track crossfade.
+        // Smart DJ alone performs BPM/beat alignment in buildAutoMixPlan().
+        val durationMs = (transitionSeconds.coerceIn(2, 16) * 1_000L)
+            .coerceAtMost(current.durationMs.coerceAtLeast(500L))
+            .coerceAtLeast(500L)
+        return AutoMixPlan(
+            startPositionMs = (current.durationMs - durationMs).coerceAtLeast(0L),
+            durationMs = durationMs,
+            targetStartMs = 0L,
+            tempoSpeed = 1f,
+            beatCount = 0
+        )
     }
 
     private fun buildAutoMixPlan(current: Track, next: Track): AutoMixPlan {
