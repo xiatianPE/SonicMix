@@ -23,6 +23,7 @@ public:
  void setLimiterParams(float ceiling,float knee,float attack,float release) noexcept {limiter_.setParams(ceiling,knee,attack,release);}
  void setLimiterEnabled(bool enabled) noexcept {limiter_.setEnabled(enabled);}
  void setPaused(bool p) noexcept {paused_.store(p,std::memory_order_release);}
+ void setBluetoothOutput(bool enabled) noexcept;
  bool isStarted() const noexcept;
  int32_t sampleRate() const noexcept; int64_t outputFrames() const noexcept {return static_cast<int64_t>(outputFrames_.load(std::memory_order_acquire));}
  int32_t latencyFrames() const noexcept; int32_t outputDeviceId() const noexcept; void render(float* output,int32_t frames) noexcept;
@@ -39,7 +40,7 @@ private:
  static void pullThunk(void*,float*,int32_t) noexcept;
  mutable std::mutex outputMutex_;
  std::unique_ptr<sonicmix::audio::AudioOutput> output_;
- std::atomic<int32_t>sampleRate_{0};std::atomic<bool>paused_{true};
+ std::atomic<int32_t>sampleRate_{0};std::atomic<bool>paused_{true},bluetoothOutput_{false};
  std::atomic<uint64_t>outputFrames_{0},sumSqMicro_{0},samples_{0};std::atomic<float>peak_{0};
  Ring decks_[2];Mixer mixer_;GainLimiter limiter_;
  std::array<float,MAX_CB*2>a_{},b_{},mix_{};

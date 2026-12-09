@@ -42,6 +42,7 @@ public:
 
     virtual int32_t latencyFrames() const noexcept = 0;
     virtual int32_t deviceId() const noexcept = 0;
+    virtual void setBluetoothOutput(bool enabled) noexcept = 0;
     virtual int32_t underrunCount() const noexcept = 0;
     virtual AudioOutputFormat actualFormat() const noexcept = 0;
 };

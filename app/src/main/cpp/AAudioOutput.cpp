@@ -107,6 +107,15 @@ int32_t AAudioOutput::deviceId() const noexcept {
     return stream_ != nullptr ? AAudioStream_getDeviceId(stream_) : -1;
 }
 
+void AAudioOutput::setBluetoothOutput(bool enabled) noexcept {
+    if (stream_ == nullptr) return;
+    const int32_t burst = AAudioStream_getFramesPerBurst(stream_);
+    const int32_t capacity = AAudioStream_getBufferCapacityInFrames(stream_);
+    if (burst <= 0 || capacity <= 0) return;
+    const int32_t bursts = enabled ? 16 : 4;
+    (void)AAudioStream_setBufferSizeInFrames(stream_, std::min(burst * bursts, capacity));
+}
+
 int32_t AAudioOutput::underrunCount() const noexcept {
     return stream_ != nullptr ? AAudioStream_getXRunCount(stream_) : -1;
 }

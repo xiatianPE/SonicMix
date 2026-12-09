@@ -27,6 +27,7 @@ class PlaybackAudioRouter(
     // controller last asked for so a route-change/retry restart does not leave a playing
     // track silent.
     @Volatile private var pausedIntent = true
+    @Volatile private var bluetoothOutputIntent = false
     // High output rate the device was measured to mis-clock; the session uses SAFE_RATE instead.
     @Volatile private var rejectedRate = 0
     @Volatile private var activeSelectionNewEngine = false
@@ -98,6 +99,7 @@ class PlaybackAudioRouter(
         if (usingNewEngine || audioTrackOutput != null) stopNewEngine()
 
         val backend = requestedBackend
+        newEngine.setBluetoothOutput(bluetoothOutputIntent)
         val requestedRate = preferences.getInt(KEY_RATE, 0).takeIf { it > 0 } ?: 48_000
         if (requestedRate != rejectedRate) rejectedRate = 0
         val rate = when {
@@ -287,7 +289,9 @@ class PlaybackAudioRouter(
         if (usingNewEngine) newEngine.setRouteGain(gain) else NativeAudio.nativeSetOutputRouteGain(gain)
     }
     fun setBluetoothOutput(enabled: Boolean) {
-        if (!usingNewEngine) NativeAudio.nativeSetBluetoothOutput(enabled)
+        bluetoothOutputIntent = enabled
+        if (usingNewEngine) newEngine.setBluetoothOutput(enabled)
+        else NativeAudio.nativeSetBluetoothOutput(enabled)
     }
     fun setActiveDeck(deck: Int) {
         if (usingNewEngine) newEngine.setActiveDeck(deck)

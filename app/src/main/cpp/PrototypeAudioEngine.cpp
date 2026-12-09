@@ -53,6 +53,8 @@ bool AudioEngine::start(int32_t requestedRate){
  if(!output_->open(requestedRate,&AudioEngine::pullThunk,this)||!output_->start()){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
+ output_->setBluetoothOutput(bluetoothOutput_.load(std::memory_order_acquire));
+ output_->setBluetoothOutput(bluetoothOutput_.load(std::memory_order_acquire));
  sampleRate_.store(output_->actualFormat().sampleRate,std::memory_order_release);
  limiter_.setSampleRate(output_->actualFormat().sampleRate);
  return sampleRate()>0;
@@ -69,6 +71,7 @@ bool AudioEngine::startAAudio(int32_t requestedRate){
  if(!output_->open(requestedRate,&AudioEngine::pullThunk,this)||!output_->start()){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
+ output_->setBluetoothOutput(bluetoothOutput_.load(std::memory_order_acquire));
  sampleRate_.store(output_->actualFormat().sampleRate,std::memory_order_release);
  limiter_.setSampleRate(output_->actualFormat().sampleRate);
  return sampleRate()>0;
@@ -94,6 +97,11 @@ bool AudioEngine::isStarted() const noexcept {
 int32_t AudioEngine::latencyFrames() const noexcept{
  std::lock_guard<std::mutex> lock(outputMutex_);
  return output_?output_->latencyFrames():0;
+}
+void AudioEngine::setBluetoothOutput(bool enabled) noexcept {
+ bluetoothOutput_.store(enabled,std::memory_order_release);
+ std::lock_guard<std::mutex> lock(outputMutex_);
+ if(output_)output_->setBluetoothOutput(enabled);
 }
 int32_t AudioEngine::outputDeviceId() const noexcept {
  std::lock_guard<std::mutex> lock(outputMutex_);

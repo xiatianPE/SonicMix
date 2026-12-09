@@ -21,6 +21,7 @@ public:
 
     int32_t latencyFrames() const noexcept override;
     int32_t deviceId() const noexcept override;
+    void setBluetoothOutput(bool enabled) noexcept override;
     int32_t underrunCount() const noexcept override;
     AudioOutputFormat actualFormat() const noexcept override;
 

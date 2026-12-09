@@ -28,6 +28,7 @@ object NewAudioEngineNative {
     external fun outputFrames(): Long
     external fun latencyFrames(): Int
     external fun outputDeviceId(): Int
+    external fun setBluetoothOutput(enabled: Boolean)
     external fun isStarted(): Boolean
     external fun metrics(): FloatArray
     external fun counters(): LongArray
@@ -91,6 +92,7 @@ class NewAudioEngine : PcmDeckOutput {
     fun outputFrames() = NewAudioEngineNative.outputFrames()
     fun latencyFrames() = NewAudioEngineNative.latencyFrames()
     fun outputDeviceId() = NewAudioEngineNative.outputDeviceId()
+    fun setBluetoothOutput(enabled: Boolean) = NewAudioEngineNative.setBluetoothOutput(enabled)
     fun isStarted() = NewAudioEngineNative.isStarted()
     fun bufferedFrames(deck: Int) = NewAudioEngineNative.bufferedFrames(deck)
     fun counters() = NewAudioEngineNative.counters()

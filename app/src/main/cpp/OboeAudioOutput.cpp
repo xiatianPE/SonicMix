@@ -89,6 +89,15 @@ int32_t OboeAudioOutput::deviceId() const noexcept {
     return stream_ ? stream_->getDeviceId() : -1;
 }
 
+void OboeAudioOutput::setBluetoothOutput(bool enabled) noexcept {
+    if (!stream_) return;
+    const int32_t burst = stream_->getFramesPerBurst();
+    const int32_t capacity = stream_->getBufferCapacityInFrames();
+    if (burst <= 0 || capacity <= 0) return;
+    const int32_t bursts = enabled ? 16 : 4;
+    (void)stream_->setBufferSizeInFrames(std::min(burst * bursts, capacity));
+}
+
 int32_t OboeAudioOutput::underrunCount() const noexcept {
     if (!stream_) return -1;
     const auto count = stream_->getXRunCount();

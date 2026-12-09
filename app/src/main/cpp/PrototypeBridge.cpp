@@ -64,6 +64,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_latencyFrames(JNIEnv*,jobject){return engine.latencyFrames();}
 extern "C" JNIEXPORT jint JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_outputDeviceId(JNIEnv*,jobject){return engine.outputDeviceId();}
+extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NewAudioEngineNative_setBluetoothOutput(JNIEnv*,jobject,jboolean enabled){engine.setBluetoothOutput(enabled==JNI_TRUE);}
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_isStarted(JNIEnv*,jobject){return engine.isStarted()?JNI_TRUE:JNI_FALSE;}
 extern "C" JNIEXPORT jfloatArray JNICALL
