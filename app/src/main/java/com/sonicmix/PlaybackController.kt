@@ -1428,7 +1428,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         mixTargetDeck = 1 - activeDeck
         val targetDeck = mixTargetDeck
         val currentId = current.id
-        val plan = buildAutoMixPlan(current, next)
+        val plan = if (playbackMode == PlaybackMode.SMART_DJ) {
+            buildAutoMixPlan(current, next)
+        } else {
+            buildStandardTransitionPlan(current, next)
+        }
         mixPreparing = true
         mixPreparationJob?.cancel()
         val preparationGeneration = ++mixPreparationGeneration
