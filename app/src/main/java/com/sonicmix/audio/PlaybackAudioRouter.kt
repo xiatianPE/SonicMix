@@ -43,7 +43,7 @@ class PlaybackAudioRouter(
         else if (actualBackend == BACKEND_LEGACY_FALLBACK) "legacy-fallback" else ENGINE_LEGACY
 
     private fun newOutputRunning(): Boolean =
-        newEngine.isStarted() &&
+        !newEngine.hasOutputError() && newEngine.isStarted() &&
             (actualBackend != BACKEND_AUDIOTRACK || audioTrackOutput?.isRunning == true)
 
     /** Polled off the audio callback thread to detect a stopped output stream. */

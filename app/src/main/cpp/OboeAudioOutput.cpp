@@ -13,6 +13,7 @@ bool OboeAudioOutput::open(int32_t requestedSampleRate,
                            PullPcmCallback pull,
                            void* context) noexcept {
     close();
+    errorCode_.store(0, std::memory_order_release);
     if (pull == nullptr) return false;
 
     oboe::AudioStreamBuilder builder;
@@ -21,7 +22,8 @@ bool OboeAudioOutput::open(int32_t requestedSampleRate,
         ->setSharingMode(oboe::SharingMode::Shared)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Stereo)
-        ->setDataCallback(this);
+        ->setDataCallback(this)
+        ->setErrorCallback(this);
 
     if (requestedSampleRate > 0) {
         builder.setSampleRate(requestedSampleRate);
@@ -48,9 +50,21 @@ bool OboeAudioOutput::start() noexcept {
 }
 
 bool OboeAudioOutput::isRunning() const noexcept {
-    if (!stream_) return false;
+    if (!stream_ || hasError()) return false;
     const auto state = stream_->getState();
     return state == oboe::StreamState::Starting || state == oboe::StreamState::Started;
+}
+
+bool OboeAudioOutput::hasError() const noexcept {
+    return errorCode_.load(std::memory_order_acquire) != 0;
+}
+
+void OboeAudioOutput::onErrorBeforeClose(oboe::AudioStream*, oboe::Result error) {
+    errorCode_.store(static_cast<int32_t>(error), std::memory_order_release);
+}
+
+void OboeAudioOutput::onErrorAfterClose(oboe::AudioStream*, oboe::Result error) {
+    errorCode_.store(static_cast<int32_t>(error), std::memory_order_release);
 }
 
 void OboeAudioOutput::pause() noexcept {

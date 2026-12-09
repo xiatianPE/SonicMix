@@ -60,6 +60,8 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_sampleRate(JNIEnv*,jobject){return engine.sampleRate();}
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_outputFrames(JNIEnv*,jobject){return static_cast<jlong>(engine.outputFrames());}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_sonicmix_audio_NewAudioEngineNative_hasOutputError(JNIEnv*,jobject){return engine.hasOutputError()?JNI_TRUE:JNI_FALSE;}
 extern "C" JNIEXPORT jint JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_latencyFrames(JNIEnv*,jobject){return engine.latencyFrames();}
 extern "C" JNIEXPORT jint JNICALL

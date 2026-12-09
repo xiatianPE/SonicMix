@@ -36,6 +36,7 @@ public:
                       void* context) noexcept = 0;
     virtual bool start() noexcept = 0;
     virtual bool isRunning() const noexcept = 0;
+    virtual bool hasError() const noexcept = 0;
     virtual void pause() noexcept = 0;
     virtual void stop() noexcept = 0;
     virtual void close() noexcept = 0;

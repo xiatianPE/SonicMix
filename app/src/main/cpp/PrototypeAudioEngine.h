@@ -26,6 +26,7 @@ public:
  void setBluetoothOutput(bool enabled) noexcept;
  bool isStarted() const noexcept;
  int32_t sampleRate() const noexcept; int64_t outputFrames() const noexcept {return static_cast<int64_t>(outputFrames_.load(std::memory_order_acquire));}
+ bool hasOutputError() const noexcept;
  int32_t latencyFrames() const noexcept; int32_t outputDeviceId() const noexcept; void render(float* output,int32_t frames) noexcept;
  void metrics(float* output) noexcept; void counters(int64_t* output) noexcept;
  uint32_t bufferedFrames(int deck) const noexcept;

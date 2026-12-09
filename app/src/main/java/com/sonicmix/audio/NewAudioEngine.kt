@@ -26,6 +26,7 @@ object NewAudioEngineNative {
     external fun setPaused(paused: Boolean)
     external fun sampleRate(): Int
     external fun outputFrames(): Long
+    external fun hasOutputError(): Boolean
     external fun latencyFrames(): Int
     external fun outputDeviceId(): Int
     external fun setBluetoothOutput(enabled: Boolean)
@@ -90,6 +91,7 @@ class NewAudioEngine : PcmDeckOutput {
     fun setLimiterEnabled(enabled: Boolean) = NewAudioEngineNative.setLimiterEnabled(enabled)
     fun setPaused(paused: Boolean) = NewAudioEngineNative.setPaused(paused)
     fun outputFrames() = NewAudioEngineNative.outputFrames()
+    fun hasOutputError() = NewAudioEngineNative.hasOutputError()
     fun latencyFrames() = NewAudioEngineNative.latencyFrames()
     fun outputDeviceId() = NewAudioEngineNative.outputDeviceId()
     fun setBluetoothOutput(enabled: Boolean) = NewAudioEngineNative.setBluetoothOutput(enabled)

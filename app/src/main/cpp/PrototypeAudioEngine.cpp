@@ -93,6 +93,10 @@ bool AudioEngine::isStarted() const noexcept {
  std::lock_guard<std::mutex> lock(outputMutex_);
  return output_ ? output_->isRunning() : sampleRate()>0;
 }
+bool AudioEngine::hasOutputError() const noexcept {
+ std::lock_guard<std::mutex> lock(outputMutex_);
+ return output_ && output_->hasError();
+}
 int32_t AudioEngine::latencyFrames() const noexcept{
  std::lock_guard<std::mutex> lock(outputMutex_);
  return output_?output_->latencyFrames():0;

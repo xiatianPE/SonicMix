@@ -14,6 +14,7 @@ bool AAudioOutput::open(int32_t requestedSampleRate,
                         PullPcmCallback pull,
                         void* context) noexcept {
     close();
+    errorCode_.store(0, std::memory_order_release);
     if (pull == nullptr) return false;
 
     AAudioStreamBuilder* builder = nullptr;
@@ -63,10 +64,14 @@ bool AAudioOutput::start() noexcept {
 }
 
 bool AAudioOutput::isRunning() const noexcept {
-    if (stream_ == nullptr) return false;
+    if (stream_ == nullptr || hasError()) return false;
     const aaudio_stream_state_t state = AAudioStream_getState(stream_);
     return state == AAUDIO_STREAM_STATE_STARTING ||
            state == AAUDIO_STREAM_STATE_STARTED;
+}
+
+bool AAudioOutput::hasError() const noexcept {
+    return errorCode_.load(std::memory_order_acquire) != 0;
 }
 
 void AAudioOutput::pause() noexcept {
@@ -147,8 +152,10 @@ aaudio_data_callback_result_t AAudioOutput::onAudioReady(
 }
 
 void AAudioOutput::onErrorAfterClose(
-    AAudioStream*, void*, aaudio_result_t) noexcept {
-    // Stream recovery is owned by PlaybackAudioRouter on a non-audio thread.
+    AAudioStream*, void* userData, aaudio_result_t error) noexcept {
+    // Publish only an atomic error; recovery runs on the controller IO thread.
+    auto* self = static_cast<AAudioOutput*>(userData);
+    if (self != nullptr) self->errorCode_.store(static_cast<int32_t>(error), std::memory_order_release);
 }
 
 } // namespace sonicmix::audio

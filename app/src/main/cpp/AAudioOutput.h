@@ -2,6 +2,7 @@
 
 #include "AudioOutput.h"
 #include <aaudio/AAudio.h>
+#include <atomic>
 
 namespace sonicmix::audio {
 
@@ -17,6 +18,7 @@ public:
     void stop() noexcept override;
     void close() noexcept override;
 
+    bool hasError() const noexcept override;
     int32_t latencyFrames() const noexcept override;
     int32_t deviceId() const noexcept override;
     void setBluetoothOutput(bool enabled) noexcept override;
@@ -33,6 +35,7 @@ private:
     AAudioStream* stream_ = nullptr;
     PullPcmCallback pull_ = nullptr;
     void* context_ = nullptr;
+    std::atomic<int32_t> errorCode_{0};
 };
 
 } // namespace sonicmix::audio
