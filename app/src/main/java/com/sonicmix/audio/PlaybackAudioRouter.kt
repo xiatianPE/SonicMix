@@ -397,7 +397,10 @@ class PlaybackAudioRouter(
     fun stop() = stopActiveOutput()
     override fun close() = stop()
 
-    companion object {\n        const val OUTPUT_RECOVERY_RECOVERING = 0\n        const val OUTPUT_RECOVERY_AVAILABLE = 1\n        const val OUTPUT_RECOVERY_UNAVAILABLE = 2
+    companion object {
+        const val OUTPUT_RECOVERY_RECOVERING = 0
+        const val OUTPUT_RECOVERY_AVAILABLE = 1
+        const val OUTPUT_RECOVERY_UNAVAILABLE = 2
         const val KEY_ENGINE = "playback_engine"
         const val KEY_BACKEND = "new_output_backend"
         const val KEY_RATE = "out_rate"
