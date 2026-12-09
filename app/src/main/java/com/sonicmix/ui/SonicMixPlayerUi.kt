@@ -671,17 +671,17 @@ fun SonicMixPlayerUi(
                                 transitionSpec = {
                                     if (trackChangeDirection >= 0) {
                                         (androidx.compose.animation.slideInVertically(
-                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.Stiffness.MediumLow)
+                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
                                         ) { it / 2 } + androidx.compose.animation.fadeIn(tween(240))) togetherWith
                                             (androidx.compose.animation.slideOutVertically(
-                                                animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.Stiffness.MediumLow)
+                                                animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.StiffnessMediumLow)
                                             ) { -it / 2 } + androidx.compose.animation.fadeOut(tween(170)))
                                     } else {
                                         (androidx.compose.animation.slideInVertically(
-                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.Stiffness.MediumLow)
+                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
                                         ) { -it / 2 } + androidx.compose.animation.fadeIn(tween(240))) togetherWith
                                             (androidx.compose.animation.slideOutVertically(
-                                                animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.Stiffness.MediumLow)
+                                                animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.StiffnessMediumLow)
                                             ) { it / 2 } + androidx.compose.animation.fadeOut(tween(170)))
                                     }
                                 },
