@@ -790,17 +790,58 @@ fun SonicMixPlayerUi(
                                 }
                             }
                             Spacer(Modifier.height(10.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                PlaybackMode.values().forEach { mode ->
-                                    FilterChip(
-                                        selected = playbackMode == mode,
-                                        onClick = { onPlaybackModeChange(mode) },
-                                        label = { Text(mode.title, fontSize = 11.sp) },
-                                        leadingIcon = if (playbackMode == mode) {
-                                            { Icon(Icons.Rounded.Check, null, modifier = Modifier.size(14.dp)) }
-                                        } else null,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    when (playbackMode) {
+                                        PlaybackMode.SEQUENTIAL -> "顺序播放"
+                                        PlaybackMode.SHUFFLE -> "随机播放"
+                                        PlaybackMode.SMART_DJ -> "智能 DJ"
+                                    },
+                                    color = Muted,
+                                    fontSize = 11.sp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                IconButton(
+                                    onClick = {
+                                        val nextMode = when (playbackMode) {
+                                            PlaybackMode.SEQUENTIAL -> PlaybackMode.SHUFFLE
+                                            PlaybackMode.SHUFFLE -> PlaybackMode.SMART_DJ
+                                            PlaybackMode.SMART_DJ -> PlaybackMode.SEQUENTIAL
+                                        }
+                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onPlaybackModeChange(nextMode)
+                                    },
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    AnimatedContent(
+                                        targetState = playbackMode,
+                                        transitionSpec = {
+                                            (androidx.compose.animation.fadeIn(tween(190)) +
+                                                androidx.compose.animation.scaleIn(initialScale = 0.72f, animationSpec = tween(220))) togetherWith
+                                                (androidx.compose.animation.fadeOut(tween(120)) +
+                                                    androidx.compose.animation.scaleOut(targetScale = 0.72f, animationSpec = tween(150)))
+                                        },
+                                        label = "playback-mode-icon"
+                                    ) { mode ->
+                                        Icon(
+                                            imageVector = when (mode) {
+                                                PlaybackMode.SEQUENTIAL -> Icons.Rounded.Repeat
+                                                PlaybackMode.SHUFFLE -> Icons.Rounded.Shuffle
+                                                PlaybackMode.SMART_DJ -> Icons.Rounded.GraphicEq
+                                            },
+                                            contentDescription = when (mode) {
+                                                PlaybackMode.SEQUENTIAL -> "顺序播放，点击切换"
+                                                PlaybackMode.SHUFFLE -> "随机播放，点击切换"
+                                                PlaybackMode.SMART_DJ -> "智能 DJ，点击切换"
+                                            },
+                                            tint = TextMain,
+                                            modifier = Modifier.size(23.dp)
+                                        )
+                                    }
                                 }
                             }
                             Spacer(Modifier.height(12.dp))
