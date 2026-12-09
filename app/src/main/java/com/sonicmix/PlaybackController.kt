@@ -114,6 +114,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private lateinit var audioFocusManager: AudioFocusManager
     private var lastUnderrunPoll = 0L
     private var lastNewEngineDiagnosticsAt = 0L
+    private var lastOutputHealthCheckAt = 0L
     private var lastOutputXRunCount = -1
     private var lastMediaSyncAt = 0L
     private val lastUnderrunFrames = LongArray(2)
@@ -221,6 +222,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         override fun run() {
             val now = SystemClock.elapsedRealtime()
             if (isPlaying && currentIndex in tracks.indices) {
+                // Detect output streams that stop without a device-change notification.
+                // The existing restart path performs all teardown/reopen work on Dispatchers.IO.
+                if (audioEngine.isNewEngineActive && now - lastOutputHealthCheckAt >= 1_000L) {
+                    lastOutputHealthCheckAt = now
+                    if (!audioEngine.isOutputRunning()) {
+                        AppLog.w("输出恢复", "检测到新引擎输出流停止，准备重建输出")
+                        restartOutputAfterRouteChange()
+                    }
+                }
                 if (audioEngine.isPrototypeOutput && now - lastNewEngineDiagnosticsAt >= 5_000L) {
                     lastNewEngineDiagnosticsAt = now
                     audioEngine.logDiagnostics()

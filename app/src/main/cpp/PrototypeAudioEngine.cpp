@@ -54,7 +54,6 @@ bool AudioEngine::start(int32_t requestedRate){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
  output_->setBluetoothOutput(bluetoothOutput_.load(std::memory_order_acquire));
- output_->setBluetoothOutput(bluetoothOutput_.load(std::memory_order_acquire));
  sampleRate_.store(output_->actualFormat().sampleRate,std::memory_order_release);
  limiter_.setSampleRate(output_->actualFormat().sampleRate);
  return sampleRate()>0;

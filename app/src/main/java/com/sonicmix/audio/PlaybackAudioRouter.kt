@@ -46,6 +46,12 @@ class PlaybackAudioRouter(
         newEngine.isStarted() &&
             (actualBackend != BACKEND_AUDIOTRACK || audioTrackOutput?.isRunning == true)
 
+    /** Polled off the audio callback thread to detect a stopped output stream. */
+    fun isOutputRunning(): Boolean = if (usingNewEngine) newOutputRunning() else {
+        val state = NativeAudio.nativeGetStreamState()
+        state == NativeAudio.STREAM_STATE_STARTING || state == NativeAudio.STREAM_STATE_STARTED
+    }
+
     override val sampleRate: Int
         get() = if (usingNewEngine) newEngine.sampleRate
         else NativeAudio.nativeGetOutputSampleRate().takeIf { it > 0 }
