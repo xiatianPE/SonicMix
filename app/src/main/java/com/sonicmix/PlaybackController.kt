@@ -279,7 +279,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     val nextTrack = nextIndex?.let { tracks.getOrNull(it) }
                     val plan = nextTrack?.let {
                         if (playbackMode == PlaybackMode.SMART_DJ) buildAutoMixPlan(current, it)
-                        else buildStandardTransitionPlan(current, it)
+                        else buildStandardTransitionPlan(current)
                     }
                     if (plan != null && positionMs >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)) {
                         beginMix(false)
@@ -1370,7 +1370,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         target.start(nextTrack.uri)
     }
 
-    private fun buildStandardTransitionPlan(current: Track, next: Track): AutoMixPlan {
+    private fun buildStandardTransitionPlan(current: Track): AutoMixPlan {
         // Sequential and shuffle modes use a predictable end-of-track crossfade.
         // Smart DJ alone performs BPM/beat alignment in buildAutoMixPlan().
         val durationMs = (transitionSeconds.coerceIn(2, 16) * 1_000L)
@@ -1431,7 +1431,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val plan = if (playbackMode == PlaybackMode.SMART_DJ) {
             buildAutoMixPlan(current, next)
         } else {
-            buildStandardTransitionPlan(current, next)
+            buildStandardTransitionPlan(current)
         }
         mixPreparing = true
         mixPreparationJob?.cancel()
