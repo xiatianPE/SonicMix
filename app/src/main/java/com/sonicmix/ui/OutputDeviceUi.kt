@@ -76,7 +76,6 @@ import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
 import coil.compose.AsyncImage
 import com.sonicmix.AUDIO_OUTPUT_UNAVAILABLE_STATUS
-import com.sonicmix.audio.NativeAudio
 import com.sonicmix.library.Track
 import com.sonicmix.library.LyricLine
 import com.sonicmix.library.LyricsRepository
