@@ -2058,6 +2058,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 positionBaseMs = positionMs
                 positionAnchorFrames = (audioEngine.outputFrames() -
                     audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                outputDeckRebuildPending = false
                 isPlaying = wasPlaying
                 pendingResumePlayback = false
                 lastClock = if (wasPlaying) SystemClock.elapsedRealtime() else 0L
