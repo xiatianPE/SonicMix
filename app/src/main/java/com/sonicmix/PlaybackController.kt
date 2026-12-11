@@ -90,6 +90,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     val queueOrder = mutableStateListOf<Int>()
     private val queueManager = PlaybackQueueManager()
     private var isPlaylistQueue = false
+    /** Stable playlist source order; queueOrder is the active playback permutation. */
+    private val playlistQueueSource = mutableListOf<Int>()
     val bpmById = mutableStateMapOf<Long, Int>()
     val bpmAnalyzing = mutableStateMapOf<Long, Boolean>()
     @set:kotlin.jvm.JvmName("setPlaybackModeState")
@@ -521,6 +523,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 tracksSnapshot = found.toList()
                 queueOrder.clear()
                 queueOrder.addAll(found.indices)
+                playlistQueueSource.clear()
                 refreshQueueSnapshots()
                 bpmById.clear()
                 bpmAnalyzing.clear()
@@ -932,6 +935,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         } else baseQueue
         queueOrder.clear()
         queueOrder.addAll(if (normalizedQueue.isEmpty()) tracks.indices.toList() else normalizedQueue)
+        playlistQueueSource.clear()
+        if (isPlaylistQueue) playlistQueueSource.addAll(queueOrder)
         refreshQueueSnapshots()
         if (restoredIndex != null) {
             restorePaused(restoredIndex, session.positionMs)
@@ -984,6 +989,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     override fun selectTrack(index: Int) {
         if (index !in tracks.indices) return
         isPlaylistQueue = false
+        playlistQueueSource.clear()
         rebuildQueueFrom(index, tracks.indices.toList(), preservePlayed = false)
         playIndex(index)
     }
@@ -995,6 +1001,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             return
         }
         isPlaylistQueue = true
+        playlistQueueSource.clear()
+        playlistQueueSource.addAll(valid)
         rebuildQueueFrom(valid.first(), valid, preservePlayed = false)
         playIndex(valid.first(), "playlist")
     }
@@ -1016,7 +1024,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         smartQueueDebounceJob = null
         playbackMode = mode
         if (currentIndex in tracks.indices) {
-            rebuildQueueFrom(currentIndex, if (isPlaylistQueue) queueOrder.ifEmpty { tracks.indices.toList() } else tracks.indices.toList(), preservePlayed = true)
+            val sourceOrder = if (isPlaylistQueue) {
+                playlistQueueSource.ifEmpty { queueOrder.toList() }
+            } else tracks.indices.toList()
+            rebuildQueueFrom(currentIndex, sourceOrder, preservePlayed = true)
         } else if (tracks.isNotEmpty()) {
             rebuildQueueFrom(tracks.indices.first(), tracks.indices.toList(), preservePlayed = false)
         }
@@ -1068,7 +1079,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val queueBefore = queueOrder.toList()
         val currentPosition = queueBefore.indexOf(startIndex)
         val playedPrefix = if (currentPosition > 0) queueBefore.take(currentPosition).distinct() else emptyList()
-        val candidates = if (isPlaylistQueue) queueBefore.ifEmpty { tracks.indices.toList() } else tracks.indices.toList()
+        val candidates = if (isPlaylistQueue) {
+            playlistQueueSource.ifEmpty { queueBefore }
+        } else tracks.indices.toList()
         smartQueueDebounceJob = activityScope.launch {
             if (debounceMs > 0L) delay(debounceMs)
             if (generation != smartQueueGeneration || playbackMode != PlaybackMode.SMART_DJ) return@launch
