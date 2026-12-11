@@ -160,6 +160,13 @@ fun SonicMixPlayerUi(
     var showOutputDeviceMenu by remember { mutableStateOf(false) }
     var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE).getInt("out_device_id", -1)) }
     var switchingOutputDevice by remember { mutableStateOf(false) }
+    LaunchedEffect(showOutputDeviceMenu) {
+        if (showOutputDeviceMenu) {
+            selectedOutputDeviceId = context.getSharedPreferences(
+                "sonicmix_audio_preferences", Context.MODE_PRIVATE
+            ).getInt("out_device_id", -1)
+        }
+    }
     val uiScope = rememberCoroutineScope()
     var lyricsReload by remember { mutableIntStateOf(0) }
     var lyricsResult by remember { mutableStateOf(LyricsResult(emptyList(), false, "尚未加载")) }
