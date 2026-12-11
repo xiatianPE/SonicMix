@@ -7,7 +7,6 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
-import com.sonicmix.audio.NativeAudio
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -22,7 +21,7 @@ import kotlin.math.*
  * PCM conversion, FIR resampling and direct-buffer writes run on Dispatchers.IO.
  * Oboe's callback is the sole ring consumer and never enters JNI.
  */
-class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOutput: PcmDeckOutput? = null, private val onFinished: (String?) -> Unit) {
+class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOutput: PcmDeckOutput, private val onFinished: (String?) -> Unit) {
     private val app = context.applicationContext
     // Dedicated audio-priority thread: decoding + sinc resampling must not be starved by
     // other IO work, otherwise the ring buffer underruns (audible as stutter, esp. on Bluetooth).
@@ -164,7 +163,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                 intValue(selectedFormat, MediaFormat.KEY_CHANNEL_COUNT, 2))
             var encoding = if (isRaw) rawEncoding else intValue(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             // Oboe requests 48 kHz, but shared-mode devices may negotiate another rate.
-            val outputRate = pcmOutput?.sampleRate?.takeIf { it > 0 } ?: NativeAudio.nativeGetOutputSampleRate().takeIf { it > 0 } ?: 48_000
+            val outputRate = pcmOutput.sampleRate.takeIf { it > 0 } ?: 48_000
             var resampler = SincResampler(rate, outputRate)
             val timeStretcher = WsolaTimeStretcher(outputRate)
             com.sonicmix.AppLog.i("解码", "Deck $deck 解码器=${codec.name} 源=${rate}Hz ${channels}ch 编码=${pcmEncodingName(encoding)} → 输出${outputRate}Hz${if (rate != outputRate) " (需重采样)" else ""}")
@@ -320,9 +319,11 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
     }
 
     private fun logBufferSnapshot(requestId: Long, phase: String) {
-        if (pcmOutput?.isPrototypeOutput == true) { com.sonicmix.AppLog.i("NewAudioEngine", "seek id=$requestId deck=$deck phase=$phase prototype t=${android.os.SystemClock.elapsedRealtime()}"); return }
-        val stats = NativeAudio.nativeGetDeckStats(deck)
-        Log.i("SonicMixBuffer", "id=$requestId deck=$deck phase=$phase readIndex=${stats.getOrElse(0) { -1L }} writeIndex=${stats.getOrElse(1) { -1L }} readableFrames=${stats.getOrElse(2) { -1L }} t=${android.os.SystemClock.elapsedRealtime()}")
+        val buffered = pcmOutput.bufferedFrames(deck)
+        com.sonicmix.AppLog.i(
+            "NewAudioEngine",
+            "seek id=$requestId deck=$deck phase=$phase bufferedFrames=$buffered t=${android.os.SystemClock.elapsedRealtime()}"
+        )
     }
 
     /** Convert into a reusable decoder-thread buffer; returns the valid sample count. */
@@ -467,7 +468,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
         null
     }.getOrNull()
 
-    private fun clearOutputDeck() { if (pcmOutput != null) pcmOutput.clearDeck(deck) else NativeAudio.nativeClearDeck(deck) }
+    private fun clearOutputDeck() = pcmOutput.clearDeck(deck)
 
     private suspend fun pushAll(pcm: FloatArray, sampleCount: Int): DeckCommand.Seek? {
         val pushStartedNs = android.os.SystemClock.elapsedRealtimeNanos()
@@ -481,7 +482,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
             direct.asFloatBuffer().put(pcm, offset * 2, frames * 2)
             direct.position(0)
             direct.limit(frames * 2 * 4)
-            while (!(pcmOutput?.push(deck, direct, frames) ?: NativeAudio.nativePush(deck, direct, frames))) {
+            while (!(pcmOutput.push(deck, direct, frames))) {
                 currentCoroutineContext().ensureActive()
                 val pending = commands.tryReceive().getOrNull()
                 if (pending is DeckCommand.Seek) return pending
@@ -489,7 +490,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
             }
             offset += frames
         }
-        if (pcmOutput != null) {
+        if (pcmOutput.isPrototypeOutput) {
             if (decodePushWindowStartMs == 0L) decodePushWindowStartMs = android.os.SystemClock.elapsedRealtime()
             decodePushWindowNs += android.os.SystemClock.elapsedRealtimeNanos() - pushStartedNs
             decodePushWindowFrames += total

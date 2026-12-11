@@ -296,7 +296,7 @@ class PlaybackAudioRouter(
         !usingNewEngine || activeSelectionBackend != requestedBackend ||
             activeSelectionDeviceId != requestedDeviceId
 
-    fun bufferedFrames(deck: Int): Int =
+    override fun bufferedFrames(deck: Int): Int =
         if (usingNewEngine) newEngine.bufferedFrames(deck) else 0
 
     suspend fun awaitDeckReady(
