@@ -106,6 +106,14 @@ assert 'const val AUDIO_OUTPUT_UNAVAILABLE_STATUS = "音频输出不可用 · �
 
 # Device-route changes rebuild the complete PCM path at the newly negotiated sample rate.
 deck_source = read("app/src/main/java/com/sonicmix/playback/MediaCodecDeck.kt")
+manual_device_switch = function_body(controller, "suspend fun setOutputDeviceId")
+assert "audioEngine.setOutputDeviceId(deviceId)" in manual_device_switch
+assert "deckA.stopAndJoin()" in manual_device_switch and "deckB.stopAndJoin()" in manual_device_switch
+assert "audioEngine.clearDeck(0)" in manual_device_switch and "audioEngine.clearDeck(1)" in manual_device_switch
+assert "awaitDeckReady(activeDeck" in manual_device_switch
+play_index = function_body(controller, "private fun playIndex")
+assert "routeRestartInFlight || outputDeckRebuildInFlight" in play_index
+
 route_rebuild = function_body(controller, "private fun performOutputRestartAfterRouteChange")
 assert "deckA.stopAndJoin()" in route_rebuild and "deckB.stopAndJoin()" in route_rebuild
 assert "preparationToCancel?.cancelAndJoin()" in route_rebuild
