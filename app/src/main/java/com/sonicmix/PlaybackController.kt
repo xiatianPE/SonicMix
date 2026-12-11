@@ -1567,7 +1567,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 ) {
                     mixRetryAfterElapsedMs = SystemClock.elapsedRealtime() + MIX_PREP_RETRY_DELAY_MS
                     status = "AutoMix 准备失败 · 正在重试"
-                    AppLog.w("AutoMix", "incoming deck preparation failed; retrying", error)
+                    AppLog.w("AutoMix", "incoming deck preparation failed; retrying: ${error.message ?: error.javaClass.simpleName}")
                 }
                 Log.w("SonicMixMix", "Unable to prepare incoming Deck", error)
             } finally {
