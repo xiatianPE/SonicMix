@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -1015,12 +1016,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (playbackMode == mode) return
         // Do not let a mode change reorder the incoming track underneath an active crossfade.
         if (isMixing) finishMix()
+        val preparationToCancel = mixPreparationJob
         if (mixPreparing) {
             mixPreparationGeneration++
-            mixPreparationJob?.cancel()
+            preparationToCancel?.cancel()
             mixPreparationJob = null
             mixPreparing = false
-            deck(mixTargetDeck).stop()
             deck(mixTargetDeck).setTimeStretchRatio(1f)
         }
         smartQueueGeneration++
@@ -1906,8 +1907,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
         activityScope.launch {
             try {
-                // Join both producers before clearing their SPSC rings. A plain cancel()
-                // can leave a decoder briefly writing stale-rate PCM into the new route.
+                // Join the preparation coroutine and both producers before clearing rings.
+                preparationToCancel?.cancelAndJoin()
                 deckA.stopAndJoin()
                 deckB.stopAndJoin()
                 audioEngine.clearDeck(0)
