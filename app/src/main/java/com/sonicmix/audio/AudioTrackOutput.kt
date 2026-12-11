@@ -114,7 +114,7 @@ class AudioTrackOutput(
                     framesWritten.addAndGet((written / (2 * Float.SIZE_BYTES)).toLong())
                 }
             }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // Route teardown can race a blocking write. Treat platform exceptions as
             // a recoverable backend failure instead of letting the worker crash the process.
             failureCode.compareAndSet(0, -2)
