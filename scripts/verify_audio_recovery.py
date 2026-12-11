@@ -104,6 +104,22 @@ assert "AudioOutputUnavailableBanner(onRetryAudioOutput)" in ui
 assert "onRetryAudioOutput: () -> Unit" in ui
 assert 'const val AUDIO_OUTPUT_UNAVAILABLE_STATUS = "音频输出不可用 · 点击重试"' in view_model
 
+# Device-route changes rebuild the complete PCM path at the newly negotiated sample rate.
+deck_source = read("app/src/main/java/com/sonicmix/playback/MediaCodecDeck.kt")
+route_rebuild = function_body(controller, "private fun performOutputRestartAfterRouteChange")
+assert "deckA.stopAndJoin()" in route_rebuild and "deckB.stopAndJoin()" in route_rebuild
+assert "audioEngine.clearDeck(0)" in route_rebuild and "audioEngine.clearDeck(1)" in route_rebuild
+assert "audioEngine.restartOutput()" in route_rebuild
+assert "deck(activeDeck).start(heldTrack.uri, resumePosition)" in route_rebuild
+assert "awaitDeckReady(activeDeck" in route_rebuild
+assert "outputSampleRate()" in route_rebuild and "positionAnchorFrames" in route_rebuild
+assert "suspend fun stopAndJoin()" in deck_source and "active?.cancelAndJoin()" in deck_source
+
+# AudioTrack route teardown must not let a platform write exception escape its worker.
+audio_track_worker = function_body(audio_track, "private fun writeLoop")
+assert "catch (_: Throwable)" in audio_track_worker
+assert "finally" in audio_track_worker and "running.set(false)" in audio_track_worker
+
 # The AudioTrack path is pulled by a dedicated audio-priority worker, not JNI callback.
 assert "Process.THREAD_PRIORITY_AUDIO" in audio_track
 assert "NewAudioEngineNative.pull(pcm, framesPerWrite)" in audio_track
