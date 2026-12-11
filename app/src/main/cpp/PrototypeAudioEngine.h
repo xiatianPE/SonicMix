@@ -29,6 +29,7 @@ public:
  bool hasOutputError() const noexcept;
  int32_t latencyFrames() const noexcept; int32_t outputDeviceId() const noexcept; void render(float* output,int32_t frames) noexcept;
  void metrics(float* output) noexcept; void counters(int64_t* output) noexcept;
+ float takeLimiterMinGainForUi() noexcept { return limiter_.takeMinGainForUi(); }
  uint32_t bufferedFrames(int deck) const noexcept;
 private:
  static constexpr uint32_t CAP=131072,MASK=CAP-1,MAX_CB=8192;
