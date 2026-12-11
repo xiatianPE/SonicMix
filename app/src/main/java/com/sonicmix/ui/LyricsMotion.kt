@@ -157,14 +157,16 @@ internal suspend fun LazyListState.alignLyricTo(
     shifts: List<Animatable<Float, AnimationVector1D>>,
     instant: Boolean,
 ) {
+    if (shifts.isEmpty()) return
+    val targetIndex = index.coerceIn(0, shifts.lastIndex)
     var info = layoutInfo
-    var item = info.visibleItemsInfo.firstOrNull { it.index == index }
+    var item = info.visibleItemsInfo.firstOrNull { it.index == targetIndex }
     if (item == null) {
         // 目标不在屏幕内（拖动很远 / seek）：直接跳过去
         shifts.forEach { it.snapTo(0f) }
-        scrollToItem(index)
+        scrollToItem(targetIndex)
         info = layoutInfo
-        item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+        item = info.visibleItemsInfo.firstOrNull { it.index == targetIndex } ?: return
         val fix = item.offset - (info.viewportStartOffset + anchorPx)
         if (abs(fix) >= 1f) scrollBy(fix)
         return
