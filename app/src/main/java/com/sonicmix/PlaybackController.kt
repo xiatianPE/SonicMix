@@ -506,8 +506,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
 
         routeRestartInFlight = true
-        val wasPlaying = isPlaying
-        if (wasPlaying) updatePlaybackPosition()
+        val wasPlaying = isPlaying || pendingResumePlayback
+        pendingResumePlayback = false
+        if (isPlaying) updatePlaybackPosition()
         if (isMixing) finishMix()
         val heldIndex = currentIndex
         val heldTrack = tracks.getOrNull(heldIndex)
@@ -588,6 +589,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             }
 
             outputDeckRebuildPending = false
+            pendingResumePlayback = false
+            isMixing = false
+            mixLabelIndex = -1
+            crossfadeValue = 0f
+            mixCompleted = false
+            manualOverrideForTrack = false
+            mixRetryAfterElapsedMs = 0L
             status = when {
                 !changed -> "目标设备不可用 · 已恢复原输出"
                 wasPlaying -> "输出设备已切换 · 已继续播放"
@@ -2095,8 +2103,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         routeRestartInFlight = true
 
-        val wasPlaying = isPlaying
-        if (wasPlaying) updatePlaybackPosition()
+        val wasPlaying = isPlaying || pendingResumePlayback
+        pendingResumePlayback = false
+        if (isPlaying) updatePlaybackPosition()
         val preparationToCancel = mixPreparationJob
         if (mixPreparing) {
             mixPreparationGeneration++
