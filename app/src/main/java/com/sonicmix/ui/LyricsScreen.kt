@@ -143,6 +143,7 @@ internal fun LyricsScreen(
     activeIndex: State<Int>,
     positionMs: () -> Long,
     durationMs: Long,
+    trackId: Long,
     isPlaying: State<Boolean>,
     status: String = "",
     primary: Color,
@@ -391,6 +392,7 @@ internal fun LyricsScreen(
                     hazeState = hazeState,
                     positionMs = positionMs,
                     durationMs = durationMs,
+                    trackId = trackId,
                     isPlaying = playing,
                     onSeek = onSeek,
                     onTogglePlayback = onTogglePlayback
@@ -545,12 +547,13 @@ private fun LyricsTransportControls(
     hazeState: HazeState,
     positionMs: () -> Long,
     durationMs: Long,
+    trackId: Long,
     isPlaying: Boolean,
     onSeek: (Long) -> Unit,
     onTogglePlayback: () -> Unit
 ) {
     // 与主界面进度条共用同一套“乐观跳转”状态：松手后先停在目标位置，等播放时钟追上再恢复，避免回弹/闪跳
-    val seek = rememberSeekState(trackId = durationMs, positionMs = positionMs, durationMs = durationMs)
+    val seek = rememberSeekState(trackId = trackId, positionMs = positionMs, durationMs = durationMs)
     val position = positionMs()
     val progress = if (durationMs > 0L) (position.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val shownProgress = seek.displayProgress(progress)
