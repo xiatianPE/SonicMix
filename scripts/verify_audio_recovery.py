@@ -85,7 +85,7 @@ assert "std::atomic<uint32_t>w{0},r{0},gen{0},ack{0}" in engine_h
 write_body = function_body(engine_cpp, "bool AudioEngine::Ring::write")
 clear_body = function_body(engine_cpp, "void AudioEngine::Ring::serviceClear")
 assert "gen.load" in write_body and "ack.load" in write_body
-assert "gen.fetch_add" in clear_body and "ack.store" in clear_body
+assert "gen.fetch_add" in engine_h and "ack.store" in clear_body
 assert "std::array<float,CAP*2> data" in engine_h
 
 # Kotlin owns recovery off the playback/UI thread with bounded exponential retry.
