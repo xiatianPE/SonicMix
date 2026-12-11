@@ -362,7 +362,11 @@ class PlaybackAudioRouter(
     fun bufferedFrames(deck: Int): Int =
         if (usingNewEngine) newEngine.bufferedFrames(deck) else 0
 
-    suspend fun awaitDeckReady(deck: Int, minBufferMs: Int = 120, maxWaitMs: Long = 1_000L): Boolean {
+    suspend fun awaitDeckReady(
+        deck: Int,
+        minBufferMs: Int = AudioTuning.values.primeMs.toInt().coerceIn(0, 1_000),
+        maxWaitMs: Long = 1_000L,
+    ): Boolean {
         if (!usingNewEngine) return true
         val required = (sampleRate.coerceAtLeast(1) * minBufferMs / 1_000L).toInt()
         val attempts = (maxWaitMs / 20L).toInt().coerceAtLeast(1)
