@@ -1980,17 +1980,25 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 loadUpcoming()
                 syncMedia(forceState = true)
                 publishPlayerState()
-                AppLog.i("路由", "完整重建完成 track=\${heldTrack.id} position=\${positionMs}ms rate=\${audioEngine.outputSampleRate()}Hz backend=\${audioEngine.actualBackend}")
+                AppLog.i("路由", "完整重建完成 track=" + heldTrack.id + " position=" + positionMs + "ms rate=" + audioEngine.outputSampleRate() + "Hz backend=" + audioEngine.actualBackend)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                AppLog.e("路由", "完整重建异常: \${error.message ?: error.javaClass.simpleName}")
+                AppLog.e("路由", "完整重建异常: " + (error.message ?: error.javaClass.simpleName))
                 status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
-                if (heldTrack != null && pendingPlayRequest == null) {
-                    pendingPlayRequest = PendingPlayRequest(
-                        heldIndex, "route-change-recovery", !wasPlaying,
-                        false, heldPosition.coerceAtMost(heldTrack.durationMs), ++playRequestId
-                    )
+                if (heldTrack != null) {
+                    if (audioEngine.isOutputRunning()) {
+                        playIndex(
+                            heldIndex, "route-change-recovery", startPaused = !wasPlaying,
+                            persistTrackChange = false,
+                            startPositionMs = heldPosition.coerceAtMost(heldTrack.durationMs)
+                        )
+                    } else if (pendingPlayRequest == null) {
+                        pendingPlayRequest = PendingPlayRequest(
+                            heldIndex, "route-change-recovery", !wasPlaying,
+                            false, heldPosition.coerceAtMost(heldTrack.durationMs), ++playRequestId
+                        )
+                    }
                 }
             } finally {
                 routeRestartInFlight = false
