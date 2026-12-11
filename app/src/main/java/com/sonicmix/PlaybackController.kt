@@ -223,6 +223,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var routeRestartInFlight = false
     private var routeRestartPending = false
     private var outputDeckRebuildPending = false
+    private var outputDeckRebuildInFlight = false
     private val routeRestartRunnable = Runnable { performOutputRestartAfterRouteChange() }
     private val tick = object : Runnable {
         override fun run() {
@@ -1123,6 +1124,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         startPositionMs: Long = 0L
     ) {
         if (index !in tracks.indices) return
+        if (routeRestartInFlight || outputDeckRebuildInFlight) {
+            pendingPlayRequest = PendingPlayRequest(
+                index, source, startPaused, persistTrackChange, startPositionMs, ++playRequestId
+            )
+            status = "正在切换音频设备…"
+            publishPlayerState()
+            return
+        }
         if (persistTrackChange && currentIndex in tracks.indices) saveSession()
         val track = tracks[index]
         if (!startPaused && !audioFocusManager.request()) {
@@ -1946,7 +1955,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      */
     private fun performOutputRestartAfterRouteChange() {
         if (!engineStarted) return
-        if (routeRestartInFlight) {
+        if (routeRestartInFlight || outputDeckRebuildInFlight) {
             routeRestartPending = true
             return
         }
@@ -1954,12 +1963,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
         val wasPlaying = isPlaying
         if (wasPlaying) updatePlaybackPosition()
+        val preparationToCancel = mixPreparationJob
         if (mixPreparing) {
             mixPreparationGeneration++
-            mixPreparationJob?.cancel()
+            preparationToCancel?.cancel()
             mixPreparationJob = null
             mixPreparing = false
-            deck(mixTargetDeck).stop()
             deck(mixTargetDeck).setTimeStretchRatio(1f)
         }
         if (isMixing) finishMix()
@@ -2016,10 +2025,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 if (requestGeneration != playRequestId || heldIndex != currentIndex ||
                     (heldTrack != null && tracks.getOrNull(currentIndex)?.id != heldTrack.id)
                 ) {
-                    AppLog.i("路由", "切换期间播放请求已更新，丢弃旧曲目恢复请求")
-                    if (pendingPlayRequest == null && currentIndex in tracks.indices) {
-                        playIndex(currentIndex, "route-change-refresh", startPaused = !wasPlaying)
-                    }
+                    AppLog.i("路由", "切换期间播放请求已更新，稍后执行新的播放请求")
                     return@launch
                 }
 
@@ -2090,6 +2096,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 }
             } finally {
                 routeRestartInFlight = false
+                if (pendingPlayRequest != null && audioEngine.isOutputRunning()) {
+                    handleOutputAvailable()
+                }
                 if (routeRestartPending) {
                     routeRestartPending = false
                     restartOutputAfterRouteChange()
