@@ -8,5 +8,5 @@ interface PcmDeckOutput {
     val isPrototypeOutput: Boolean get() = false
     fun push(deck: Int, pcm: ByteBuffer, frames: Int): Boolean
     fun clearDeck(deck: Int)
-    fun bufferedFrames(deck: Int): Int
+    fun bufferedFrames(deck: Int): Int = 0
 }
