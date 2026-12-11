@@ -108,6 +108,16 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
     }
 
     fun stop() { worker?.cancel(); worker = null; currentUri = null; timeStretchRatio = 1f }
+
+    /** Cancel and join the decoder producer before its PCM ring is cleared/reused. */
+    suspend fun stopAndJoin() {
+        val active = worker
+        active?.cancelAndJoin()
+        if (worker === active) worker = null
+        currentUri = null
+        timeStretchRatio = 1f
+    }
+
     fun release() { stop(); scope.cancel(); decodeDispatcher.close() }
 
     private suspend fun decode(uri: Uri, startPositionMs: Long, onDecoderStarted: () -> Unit) {
