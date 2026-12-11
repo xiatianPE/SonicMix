@@ -1852,6 +1852,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         handler.postDelayed(routeRestartRunnable, ROUTE_RESTART_DEBOUNCE_MS)
     }
 
+    /**
+     * Rebuild the complete playback route, not just the platform output stream.
+     * MediaCodecDeck captures pcmOutput.sampleRate when decoding starts; keeping
+     * old decks/ring data after a route reopen can cause speed and pitch changes.
+     */
     private fun performOutputRestartAfterRouteChange() {
         if (!engineStarted) return
         if (routeRestartInFlight) {
@@ -1859,7 +1864,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             return
         }
         routeRestartInFlight = true
-        if (isPlaying) updatePlaybackPosition()
+
+        val wasPlaying = isPlaying
+        if (wasPlaying) updatePlaybackPosition()
         if (mixPreparing) {
             mixPreparationGeneration++
             mixPreparationJob?.cancel()
@@ -1867,37 +1874,128 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             mixPreparing = false
             deck(mixTargetDeck).stop()
             deck(mixTargetDeck).setTimeStretchRatio(1f)
-            manualOverrideForTrack = true
         }
-        // A route rebuild can reset the output-frame counter. Finish an active
-        // transition on the old stream first so the incoming absolute position
-        // is captured before that clock is replaced.
         if (isMixing) finishMix()
-        val heldPosition = positionMs
+
+        val heldIndex = currentIndex
+        val heldTrack = tracks.getOrNull(heldIndex)
+        val heldPosition = positionMs.coerceAtLeast(0L)
+        val requestGeneration = playRequestId
+
+        // Quiesce both PCM producers and mute before destroying the platform stream.
+        isPlaying = false
+        lastClock = 0L
+        audioEngine.setPaused(true)
+        seekRequestId++
+        deckA.stop()
+        deckB.stop()
+        audioEngine.clearDeck(0)
+        audioEngine.clearDeck(1)
+        deckTrackIds[0] = null
+        deckTrackIds[1] = null
+        isMixing = false
+        mixLabelIndex = -1
+        crossfadeValue = 0f
+        mixCompleted = false
+        manualOverrideForTrack = false
+        mixRetryAfterElapsedMs = 0L
+        audioEngine.setCrossfade(0f, false)
+        audioEngine.setActiveDeck(activeDeck)
+        audioEngine.setDeckGain(0, if (activeDeck == 0) 1f else 0f)
+        audioEngine.setDeckGain(1, if (activeDeck == 1) 1f else 0f)
+        deckA.setTimeStretchRatio(1f)
+        deckB.setTimeStretchRatio(1f)
+        status = "正在切换音频设备…"
+        publishPlayerState()
+
         activityScope.launch {
-            val restarted = try {
-                withContext(Dispatchers.IO) { audioEngine.restartOutput() }
+            try {
+                val restarted = withContext(Dispatchers.IO) { audioEngine.restartOutput() }
+                if (!restarted) {
+                    AppLog.w("路由", "输出设备切换后重建失败")
+                    status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+                    if (heldTrack != null && pendingPlayRequest == null) {
+                        pendingPlayRequest = PendingPlayRequest(
+                            heldIndex, "route-change-recovery", !wasPlaying,
+                            false, heldPosition.coerceAtMost(heldTrack.durationMs), ++playRequestId
+                        )
+                    }
+                    return@launch
+                }
+
+                // A newer user track request wins over this route-change snapshot.
+                if (requestGeneration != playRequestId || heldIndex != currentIndex ||
+                    (heldTrack != null && tracks.getOrNull(currentIndex)?.id != heldTrack.id)
+                ) {
+                    AppLog.i("路由", "切换期间播放请求已更新，丢弃旧曲目恢复请求")
+                    if (pendingPlayRequest == null && currentIndex in tracks.indices) {
+                        playIndex(currentIndex, "route-change-refresh", startPaused = !wasPlaying)
+                    }
+                    return@launch
+                }
+
+                audioEngine.setActiveDeck(activeDeck)
+                audioEngine.setCrossfade(0f, false)
+                audioEngine.setDeckGain(activeDeck, 1f)
+                audioEngine.setDeckGain(1 - activeDeck, 0f)
+                updateOutputRouteGain(quiet = true)
+
+                if (heldTrack == null || heldIndex !in tracks.indices) {
+                    audioEngine.setPaused(true)
+                    status = "音频输出设备已切换"
+                    return@launch
+                }
+
+                val resumePosition = heldPosition.coerceIn(0L, heldTrack.durationMs.coerceAtLeast(0L))
+                assignDeckTrack(activeDeck, heldTrack)
+                ensureQuickLoudness(heldTrack)
+                positionMs = resumePosition
+                positionBaseMs = resumePosition
+                deckBPositionMs = 0L
+                deck(activeDeck).start(heldTrack.uri, resumePosition) {
+                    positionMs = 0L
+                    positionBaseMs = 0L
+                    positionAnchorFrames = (audioEngine.outputFrames() -
+                        audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                    playbackViewModel.updateProgress(0L)
+                    status = "设备已切换 · 进度恢复失败，已从头播放"
+                    publishPlayerState()
+                }
+
+                val primed = audioEngine.awaitDeckReady(activeDeck, minBufferMs = 180, maxWaitMs = 2_500L)
+                if (!primed) {
+                    AppLog.w("路由", "设备切换后 Deck $activeDeck 未达到预缓冲目标")
+                }
+                positionBaseMs = positionMs
+                positionAnchorFrames = (audioEngine.outputFrames() -
+                    audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                isPlaying = wasPlaying
+                pendingResumePlayback = false
+                lastClock = if (wasPlaying) SystemClock.elapsedRealtime() else 0L
+                audioEngine.setPaused(!wasPlaying)
+                status = if (wasPlaying) "音频设备已切换 · 已继续播放" else "音频设备已切换 · 保持暂停"
+                reapplyDeckNormalization()
+                loadUpcoming()
+                syncMedia(forceState = true)
+                publishPlayerState()
+                AppLog.i("路由", "完整重建完成 track=\${heldTrack.id} position=\${positionMs}ms rate=\${audioEngine.outputSampleRate()}Hz backend=\${audioEngine.actualBackend}")
             } catch (cancelled: CancellationException) {
-                routeRestartInFlight = false
                 throw cancelled
             } catch (error: Exception) {
-                Log.w("SonicMix", "Oboe output restart threw after route change", error)
-                false
-            }
-            routeRestartInFlight = false
-            if (!restarted) {
-                Log.w("SonicMix", "Oboe output restart failed after route change")
-            } else {
-                updateOutputRouteGain()
-                positionBaseMs = heldPosition
-                positionAnchorFrames = (audioEngine.outputFrames() - audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
-                if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS || status == "正在恢复音频输出…") {
-                    handleOutputAvailable()
+                AppLog.e("路由", "完整重建异常: \${error.message ?: error.javaClass.simpleName}")
+                status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+                if (heldTrack != null && pendingPlayRequest == null) {
+                    pendingPlayRequest = PendingPlayRequest(
+                        heldIndex, "route-change-recovery", !wasPlaying,
+                        false, heldPosition.coerceAtMost(heldTrack.durationMs), ++playRequestId
+                    )
                 }
-            }
-            if (routeRestartPending) {
-                routeRestartPending = false
-                restartOutputAfterRouteChange()
+            } finally {
+                routeRestartInFlight = false
+                if (routeRestartPending) {
+                    routeRestartPending = false
+                    restartOutputAfterRouteChange()
+                }
             }
         }
     }
