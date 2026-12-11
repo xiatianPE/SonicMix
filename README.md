@@ -64,18 +64,18 @@ The workflow checks out the committed wrapper, installs JDK 17, Android SDK Plat
 ## Audio pipeline notes
 
 - Each MediaCodec decoder coroutine is the sole producer for its deck's lock-free SPSC ring.
-- The Oboe data callback is the sole consumer. It does not allocate, lock, log or call JNI.
+- Oboe and native AAudio callbacks pull from the same new-engine renderer. Neither callback nor the renderer allocates, locks, logs or calls JNI.
 - JNI receives a reused direct `ByteBuffer`; the previous `FloatArray` pin/copy path is removed.
 - Decoder output supports PCM 16-bit, float and packed 24-bit. Channel conversion folds mono to stereo and downmixes multichannel layouts.
 - A stateful 32-tap windowed-sinc FIR converts decoded PCM to 48 kHz. Its phase and history are retained between MediaCodec output buffers.
-- The output bus has a stereo-linked 5 ms look-ahead limiter with instant attack and an 80 ms release.
+- The output bus has a stereo-linked, preallocated look-ahead limiter with configurable ceiling, knee, attack and release; its processing path is allocation- and lock-free.
 - Ring-buffer underruns are counted in native code and periodically logged from the Kotlin control thread.
 - Audio focus supports pause, duck and resume. Becoming-noisy pauses playback; audio-device changes request an Oboe stream restart.
-- The native `engineEnabled_` flag records expected-running intent. Only an explicit `stop()` clears it; a failed open or restart schedules recovery instead of disabling future retries.
-- The dedicated recovery thread retries indefinitely with exponential backoff from 200 ms up to 2 s. After five consecutive failures it reports output unavailable, but keeps retrying; a successful open resets the failure counter.
-- Recovery state is sent to Kotlin from the recovery thread through JNI. The recovery thread attaches to the JVM as needed and detaches afterward. The Oboe data callback never calls JNI, allocates, locks or logs.
-- Kotlin checks `nativeGetStreamState()` before play/resume. Only Oboe `Starting` and `Started` are accepted; any other state triggers a start/restart on `Dispatchers.IO`. If recovery remains unavailable, the library and full player show `音频输出不可用 · 点击重试`.
-- `scripts/verify_audio_recovery.py` is an automatically run source-level regression check for retry intent, capped backoff, JNI thread attachment, play/resume state checks, UI retry wiring, real-time callback restrictions and the RingBuffer generation handshake.
+- `PlaybackAudioRouter` is the sole output owner and always uses the new PCM engine. The old native engine, JNI bridge and `NativeAudio` Kotlin facade have been removed from the source tree and CMake target.
+- Output recovery is owned by a Kotlin `CoroutineScope` on `Dispatchers.IO`; it retries failed starts and disconnected streams with exponential backoff from 200 ms up to 2 s. After five consecutive failures it reports output unavailable while continuing to retry; a successful open resets the failure counter.
+- The recovery monitor preserves the paused/playing intent and selected backend/device. Oboe remains the default backend; AAudio and AudioTrack can fall back to Oboe when their requested backend cannot start. The AudioTrack backend is pulled by a dedicated audio-priority worker.
+- If recovery remains unavailable, the library and full player show `音频输出不可用 · 点击重试`. Retry is routed through `PlaybackAudioRouter`, without a legacy-engine fallback.
+- `scripts/verify_audio_recovery.py` checks the single-engine CMake target, removal of legacy files, native callback real-time constraints, JNI bridge coverage, the RingBuffer generation handshake, IO-dispatched bounded recovery, AudioTrack worker behavior and UI retry wiring.
 
 ## Real-device validation checklist
 
