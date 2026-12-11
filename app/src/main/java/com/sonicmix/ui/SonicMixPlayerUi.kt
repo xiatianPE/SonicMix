@@ -1286,6 +1286,7 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(12.dp))
+                        val newEngineSelected = true
                         var outputBackend by remember {
                             mutableStateOf(audioPreferences.getString("new_output_backend", "oboe") ?: "oboe")
                         }
