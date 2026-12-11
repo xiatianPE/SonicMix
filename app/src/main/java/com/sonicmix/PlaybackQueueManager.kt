@@ -43,15 +43,21 @@ internal class PlaybackQueueManager {
 
     fun nextTrackIndex(trackCount: Int, queueOrder: List<Int>, currentIndex: Int): Int? {
         if (trackCount <= 0) return null
-        val order = queueOrder.filter { it in 0 until trackCount }.distinct().ifEmpty { (0 until trackCount).toList() }
+        val order = queueOrder.filter { it in 0 until trackCount }.distinct()
+            .ifEmpty { (0 until trackCount).toList() }
         val position = order.indexOf(currentIndex)
-        return if (position < 0) order.firstOrNull() else order.getOrNull(position + 1)
+        // A stale queue must never restart from its first item: that silently
+        // replays tracks and breaks the one-pass guarantee.
+        if (position < 0) return null
+        return order.getOrNull(position + 1)
     }
 
     fun previousTrackIndex(trackCount: Int, queueOrder: List<Int>, currentIndex: Int): Int? {
         if (trackCount <= 0) return null
-        val order = queueOrder.filter { it in 0 until trackCount }.distinct().ifEmpty { (0 until trackCount).toList() }
+        val order = queueOrder.filter { it in 0 until trackCount }.distinct()
+            .ifEmpty { (0 until trackCount).toList() }
         val position = order.indexOf(currentIndex)
-        return if (position > 0) order[position - 1] else null
+        if (position <= 0) return null
+        return order[position - 1]
     }
 }
