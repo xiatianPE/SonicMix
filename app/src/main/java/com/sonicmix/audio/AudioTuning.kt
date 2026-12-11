@@ -89,10 +89,9 @@ object AudioTuning {
         )
     }
 
-    /** Publish new values, push the native ones, persist, and notify the controller. */
+    /** Publish new values, persist them, and notify the active playback controller. */
     fun update(context: Context, next: Values) {
         values = next
-        applyNative()
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putFloat("targetLufs", next.targetLufs)
             .putFloat("maxBoostDb", next.maxBoostDb)
