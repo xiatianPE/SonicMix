@@ -431,7 +431,7 @@ private fun LyricsLineItem(
     onClick: () -> Unit,
 ) {
     val bright = TextMain
-    val wordSynced = synced && line.wordTimings.isNotEmpty()
+    val wordSynced = synced && line.wordTimings.any { it.text.isNotBlank() }
     val lineEnd = remember(line) { lyricLineEndMs(line) }
     // 这一行唱完到下一行开始之间有长空档 → 在这一行下面显示间奏圆点
     val gapStart = if (synced && nextLineStartMs != null && nextLineStartMs - lineEnd >= LYRIC_INTERLUDE_MIN_GAP_MS) lineEnd else -1L
