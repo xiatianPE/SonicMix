@@ -122,11 +122,18 @@ void AudioEngine::render(float* output,int32_t frames) noexcept {
  else if(mixer_.activeDeck()==0){decks_[0].read(a_.data(),count);decks_[1].serviceClear();std::fill_n(b_.data(),count*2,0.0f);}
  else{decks_[1].read(b_.data(),count);decks_[0].serviceClear();std::fill_n(a_.data(),count*2,0.0f);}
  mixer_.process(a_.data(),b_.data(),mix_.data(),count);limiter_.process(mix_.data(),count*2);
- std::copy_n(mix_.data(),count*2,output);
- if(frames>static_cast<int32_t>(count))std::fill(output+count*2,output+frames*2,0.0f);
- double sumSquares=0.0;float peak=0.0f;
- for(uint32_t i=0;i<count*2;i++){const float v=output[i];sumSquares+=static_cast<double>(v)*v;peak=std::max(peak,std::fabs(v));}
- sumSqMicro_.fetch_add(static_cast<uint64_t>(sumSquares*1000000.0),std::memory_order_relaxed);
+ // Copy and collect lightweight peak/RMS telemetry in one pass. This avoids a second
+ // full read of the callback buffer and keeps the real-time path single precision.
+ float sumSquares=0.0f,peak=0.0f;
+ const uint32_t samples=count*2;
+ for(uint32_t i=0;i<samples;i++){
+  const float v=mix_[i];
+  output[i]=v;
+  sumSquares+=v*v;
+  peak=std::max(peak,std::fabs(v));
+ }
+ if(frames>static_cast<int32_t>(count))std::fill(output+samples,output+frames*2,0.0f);
+ sumSqMicro_.fetch_add(static_cast<uint64_t>(static_cast<double>(sumSquares)*1000000.0),std::memory_order_relaxed);
  samples_.fetch_add(count*2,std::memory_order_relaxed);
  float previous=peak_.load(std::memory_order_relaxed);
  while(peak>previous&&!peak_.compare_exchange_weak(previous,peak,std::memory_order_relaxed)){}
