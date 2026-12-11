@@ -94,6 +94,7 @@ class PlaybackAudioRouter(
         }
     }
 
+    @Synchronized
     fun ensureStarted(): Boolean {
         if (usingNewEngine && newOutputRunning() && !hasPendingSelection()) return true
         stopActiveOutput()
@@ -119,6 +120,7 @@ class PlaybackAudioRouter(
             }.getOrDefault(false)
         }
 
+    @Synchronized
     private fun startSelectedNewEngine(rateOverride: Int = 0): Boolean {
         if (usingNewEngine || audioTrackOutput != null) stopNewEngine()
 
@@ -205,6 +207,7 @@ class PlaybackAudioRouter(
         mixerCrossfadeActive = false
     }
 
+    @Synchronized
     private fun stopActiveOutput() {
         recoveryEnabled = false
         recoveryJob?.cancel()
@@ -213,11 +216,13 @@ class PlaybackAudioRouter(
         actualBackend = BACKEND_UNAVAILABLE
     }
 
+    @Synchronized
     fun restartOutput(): Boolean {
         stopActiveOutput()
         return startSelectedNewEngine()
     }
 
+    @Synchronized
     fun setOutputDeviceId(deviceId: Int): Boolean {
         if (deviceId < -1) return false
         val previous = requestedDeviceId
@@ -367,6 +372,7 @@ class PlaybackAudioRouter(
         if (actualBackend == BACKEND_AUDIOTRACK) audioTrackOutput?.underrunCount ?: -1
         else newEngine.counters().getOrElse(3) { -1L }.toInt()
 
+    @Synchronized
     fun stop() = stopActiveOutput()
 
     override fun close() {
