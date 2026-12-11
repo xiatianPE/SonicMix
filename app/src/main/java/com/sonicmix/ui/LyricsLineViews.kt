@@ -54,7 +54,7 @@ private fun isLatinWordChar(c: Char): Boolean =
     c.code < 128 && (c.isLetterOrDigit() || c == '\'' || c == '’')
 
 private fun buildWordSpecs(line: LyricLine, nextLineStartMs: Long?): List<WordSpec> {
-    val words = line.wordTimings
+    val words = line.wordTimings.filter { it.text.isNotBlank() }
     val fileHasSpaces = words.any { it.spaceAfter }
     return words.mapIndexed { i, w ->
         val next = words.getOrNull(i + 1)
@@ -223,7 +223,7 @@ internal fun WordSyncedText(
 ) {
     val measurer = rememberTextMeasurer()
     val specs = remember(line, nextLineStartMs) { buildWordSpecs(line, nextLineStartMs) }
-    val block = remember(specs, style) { WordBlock(specs, style) }
+    val block = remember(specs, style, measurer) { WordBlock(specs, style) }
     Spacer(
         modifier
             .fillMaxWidth()
