@@ -222,6 +222,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val appLogInit = AppLog.init(context.applicationContext)
     private var routeRestartInFlight = false
     private var routeRestartPending = false
+    private var outputDeckRebuildPending = false
     private val routeRestartRunnable = Runnable { performOutputRestartAfterRouteChange() }
     private val tick = object : Runnable {
         override fun run() {
@@ -1281,6 +1282,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private fun handleOutputRecoveryState(state: Int, consecutiveFailures: Int) {
         when (state) {
             PlaybackAudioRouter.OUTPUT_RECOVERY_RECOVERING -> {
+                outputDeckRebuildPending = currentIndex in tracks.indices
                 if (isPlaying) {
                     updatePlaybackPosition()
                     positionBaseMs = positionMs
@@ -1288,8 +1290,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     pendingResumePlayback = true
                     resumeRequestId++
                     lastClock = 0L
-                    audioEngine.setPaused(true)
                 }
+                audioEngine.setPaused(true)
                 if (status != AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                     status = "正在恢复音频输出…"
                 }
@@ -1324,10 +1326,79 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             )
             return
         }
+        if (outputDeckRebuildPending) {
+            outputDeckRebuildPending = false
+            val resume = pendingResumePlayback
+            pendingResumePlayback = false
+            rebuildDeckAfterOutputRecovery(resume)
+            return
+        }
         if (pendingResumePlayback) {
             pendingResumePlayback = false
             resumeRequestId++
             resumePlaybackNow("已恢复播放")
+        }
+    }
+
+    /** Recovery can negotiate a different sample rate; recreate the decoder/resampler too. */
+    private fun rebuildDeckAfterOutputRecovery(resume: Boolean) {
+        val index = currentIndex
+        val track = tracks.getOrNull(index)
+        val heldPosition = positionMs
+        val requestGeneration = playRequestId
+        isPlaying = false
+        lastClock = 0L
+        audioEngine.setPaused(true)
+        status = "正在恢复解码器…"
+        activityScope.launch {
+            try {
+                deckA.stopAndJoin()
+                deckB.stopAndJoin()
+                audioEngine.clearDeck(0)
+                audioEngine.clearDeck(1)
+                if (requestGeneration != playRequestId || index != currentIndex) return@launch
+                if (track == null) {
+                    status = "音频输出已恢复"
+                    return@launch
+                }
+                isMixing = false
+                mixLabelIndex = -1
+                crossfadeValue = 0f
+                audioEngine.setCrossfade(0f, false)
+                audioEngine.setActiveDeck(activeDeck)
+                audioEngine.setDeckGain(activeDeck, 1f)
+                audioEngine.setDeckGain(1 - activeDeck, 0f)
+                updateOutputRouteGain(quiet = true)
+                val target = heldPosition.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
+                assignDeckTrack(activeDeck, track)
+                deck(activeDeck).start(track.uri, target)
+                val primed = audioEngine.awaitDeckReady(activeDeck, minBufferMs = 180, maxWaitMs = 2_500L)
+                if (!primed) AppLog.w("输出恢复", "Deck $activeDeck 未达到预缓冲目标")
+                positionMs = target
+                positionBaseMs = target
+                positionAnchorFrames = (audioEngine.outputFrames() -
+                    audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                isPlaying = resume
+                lastClock = if (resume) SystemClock.elapsedRealtime() else 0L
+                pendingResumePlayback = false
+                audioEngine.setPaused(!resume)
+                reapplyDeckNormalization()
+                loadUpcoming()
+                status = if (resume) "音频输出已恢复 · 已继续播放" else "音频输出已恢复 · 保持暂停"
+                syncMedia(forceState = true)
+                publishPlayerState()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                AppLog.e("输出恢复", "解码器重建失败: " + (error.message ?: error.javaClass.simpleName))
+                status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+                if (track != null && audioEngine.isOutputRunning()) {
+                    playIndex(
+                        index, "output-recovery", startPaused = !resume,
+                        persistTrackChange = false, startPositionMs = heldPosition
+                    )
+                }
+            }
         }
     }
 
