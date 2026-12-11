@@ -118,7 +118,7 @@ assert "suspend fun stopAndJoin()" in deck_source and "active?.cancelAndJoin()" 
 
 # AudioTrack route teardown must not let a platform write exception escape its worker.
 audio_track_worker = function_body(audio_track, "private fun writeLoop")
-assert "catch (_: Throwable)" in audio_track_worker
+assert "catch (_: Exception)" in audio_track_worker
 assert "finally" in audio_track_worker and "running.set(false)" in audio_track_worker
 
 # The AudioTrack path is pulled by a dedicated audio-priority worker, not JNI callback.
