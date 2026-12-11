@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /** Single output-routing facade used by PlaybackController and both decoder Decks. */
 class PlaybackAudioRouter(
@@ -91,7 +92,7 @@ class PlaybackAudioRouter(
                 if (!usingNewEngine || newOutputRunning()) continue
                 outputRecoveryListener?.invoke(OUTPUT_RECOVERY_RECOVERING, failures + 1)
                 val recovered = runCatching { startSelectedNewEngine() }.getOrDefault(false)
-                if (recovered && usingNewEngine && newOutputRunning()) {
+                if (recovered && ((usingNewEngine && newOutputRunning()) || legacyStarted)) {
                     failures = 0
                     backoffMs = 200L
                     outputRecoveryListener?.invoke(OUTPUT_RECOVERY_AVAILABLE, 0)
@@ -449,7 +450,10 @@ class PlaybackAudioRouter(
         else NativeAudio.nativeGetXRunCount()
 
     fun stop() = stopActiveOutput()
-    override fun close() = stop()
+    override fun close() {
+        stop()
+        recoveryScope.cancel()
+    }
 
     companion object {
         const val OUTPUT_RECOVERY_RECOVERING = 0
