@@ -1517,6 +1517,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 isMixing = false
                 mixLabelIndex = -1
                 crossfadeValue = 0f
+                mixCompleted = false
+                manualOverrideForTrack = false
+                mixRetryAfterElapsedMs = 0L
                 audioEngine.setCrossfade(0f, false)
                 audioEngine.setActiveDeck(activeDeck)
                 audioEngine.setDeckGain(activeDeck, 1f)
