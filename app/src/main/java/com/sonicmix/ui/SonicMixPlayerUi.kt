@@ -169,6 +169,7 @@ fun SonicMixPlayerUi(
     }
     val uiScope = rememberCoroutineScope()
     var lyricsReload by remember { mutableIntStateOf(0) }
+    var lyricsRequestGeneration by remember { mutableIntStateOf(0) }
     var lyricsResult by remember { mutableStateOf(LyricsResult(emptyList(), false, "尚未加载")) }
     var lyricsLoading by remember { mutableStateOf(false) }
     var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
@@ -248,19 +249,24 @@ fun SonicMixPlayerUi(
         }
     }
     LaunchedEffect(current?.id, lyricsReload) {
+        // 请求代次用于隔离被取消但仍在执行阻塞网络读取的旧请求，防止旧请求提前关闭新请求的 loading。
+        val requestGeneration = ++lyricsRequestGeneration
+        lyricsLoading = current != null
         // 先清空，避免切歌后（或网络较慢时）还显示上一首的歌词
         lyricsResult = LyricsResult(emptyList(), false, "尚未加载")
         try {
-            if (current != null) {
-                lyricsLoading = true
-                lyricsResult = withContext(Dispatchers.IO) { LyricsRepository.load(context, current) }
+            val track = current
+            if (track != null) {
+                lyricsResult = withContext(Dispatchers.IO) { LyricsRepository.load(context, track) }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            lyricsResult = LyricsResult(emptyList(), false, "获取歌词失败")
+            if (requestGeneration == lyricsRequestGeneration) {
+                lyricsResult = LyricsResult(emptyList(), false, "获取歌词失败")
+            }
         } finally {
-            lyricsLoading = false
+            if (requestGeneration == lyricsRequestGeneration) lyricsLoading = false
         }
     }
     val positionProvider by rememberUpdatedState(positionMs)
