@@ -2151,7 +2151,25 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 deckB.stopAndJoin()
                 audioEngine.clearDeck(0)
                 audioEngine.clearDeck(1)
-                val restarted = withContext(Dispatchers.IO) { audioEngine.restartOutput() }
+                val requestedDeviceId = audioPrefs.getInt("out_device_id", -1)
+                val requestedDeviceAvailable = requestedDeviceId < 0 ||
+                    audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                        ?.any { it.isSink && it.id == requestedDeviceId } == true
+                val restarted = withContext(Dispatchers.IO) {
+                    if (requestedDeviceId >= 0 && !requestedDeviceAvailable) {
+                        AppLog.w("路由", "已选输出设备已断开，回退到系统默认输出")
+                        if (audioEngine.setOutputDeviceId(-1)) {
+                            true
+                        } else {
+                            // The transactional setter restores the old preference on failure.
+                            // Force the safe default before the recovery monitor retries.
+                            audioPrefs.edit().putInt("out_device_id", -1).apply()
+                            audioEngine.restartOutput()
+                        }
+                    } else {
+                        audioEngine.restartOutput()
+                    }
+                }
                 if (!restarted) {
                     AppLog.w("路由", "输出设备切换后重建失败")
                     status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
