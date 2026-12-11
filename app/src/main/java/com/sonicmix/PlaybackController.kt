@@ -204,6 +204,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var mixPreparing = false
     private var mixPreparationGeneration = 0
     private var mixPreparationJob: Job? = null
+    /** Retry a transient incoming-deck preparation failure without disabling AutoMix for the whole track. */
+    private var mixRetryAfterElapsedMs = 0L
     /** AutoMix 过渡过半后，界面/通知改为展示即将接棒的下一首；-1 表示仍展示当前曲目。仅影响“展示”，不影响播放。 */
     private var mixLabelIndex = -1
     private fun shownIndex(): Int =
@@ -306,7 +308,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         if (playbackMode == PlaybackMode.SMART_DJ) buildAutoMixPlan(current, it)
                         else buildStandardTransitionPlan(current)
                     }
-                    if (plan != null && positionMs >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)) {
+                    if (plan != null && now >= mixRetryAfterElapsedMs &&
+                        positionMs >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)
+                    ) {
                         beginMix(false)
                     } else if (remaining <= 0L) {
                         if (nextIndex != null) {
@@ -1124,6 +1128,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             return
         }
         val requestId = ++playRequestId
+        mixRetryAfterElapsedMs = 0L
         pendingPlayRequest = PendingPlayRequest(
             index, source, startPaused, persistTrackChange, startPositionMs, requestId
         )
@@ -1505,10 +1510,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     deck(targetDeck).stop()
                     deck(targetDeck).setTimeStretchRatio(1f)
                     if (preparationGeneration == mixPreparationGeneration && !primed &&
-                        isPlaying && currentIndex in tracks.indices && tracks[currentIndex].id == currentId
+                        isPlaying && currentIndex in tracks.indices && tracks[currentIndex].id == currentId &&
+                        nextTrackIndex() == nextIndex
                     ) {
-                        manualOverrideForTrack = true
-                        status = "AutoMix 缓冲不足 · 本曲结束后正常切歌"
+                        // A transient decoder/ring-buffer delay must not permanently disable
+                        // transitions for this track. Let the tick retry after a short cooldown.
+                        mixRetryAfterElapsedMs = SystemClock.elapsedRealtime() + MIX_PREP_RETRY_DELAY_MS
+                        status = "AutoMix 预载稍慢 · 正在重试"
+                        AppLog.w("AutoMix", "incoming deck not primed; retrying in ${MIX_PREP_RETRY_DELAY_MS}ms")
                     }
                     return@launch
                 }
@@ -1530,6 +1539,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 // transition beyond the outgoing track's end.
                 mixStartPosition = max(plan.startPositionMs, positionMs)
                 mixTargetBaseMs = actualTargetStartMs
+                mixRetryAfterElapsedMs = 0L
                 mixDurationMs = plan.durationMs.coerceAtMost((current.durationMs - mixStartPosition).coerceAtLeast(500L)).coerceAtLeast(500L)
                 Log.i(
                     "SonicMixMix",
@@ -1552,11 +1562,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 throw cancelled
             } catch (error: Exception) {
                 deck(targetDeck).setTimeStretchRatio(1f)
-                if (preparationGeneration == mixPreparationGeneration && currentIndex in tracks.indices &&
-                    tracks[currentIndex].id == currentId
+                if (preparationGeneration == mixPreparationGeneration && isPlaying && currentIndex in tracks.indices &&
+                    tracks[currentIndex].id == currentId && nextTrackIndex() == nextIndex
                 ) {
-                    manualOverrideForTrack = true
-                    status = "AutoMix 准备失败 · 本曲结束后正常切歌"
+                    mixRetryAfterElapsedMs = SystemClock.elapsedRealtime() + MIX_PREP_RETRY_DELAY_MS
+                    status = "AutoMix 准备失败 · 正在重试"
+                    AppLog.w("AutoMix", "incoming deck preparation failed; retrying", error)
                 }
                 Log.w("SonicMixMix", "Unable to prepare incoming Deck", error)
             } finally {
@@ -2027,6 +2038,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private const val SESSION_SAVE_INTERVAL_MS = 10_000L
         // Prepare/seek the incoming Deck before the energy-drop-aligned fade point.
         private const val MIX_PREP_LEAD_MS = 4_000L
+        private const val MIX_PREP_RETRY_DELAY_MS = 1_000L
         /** AutoMix 过渡进行到这个比例时，界面与通知改为展示下一首。 */
         private const val MIX_LABEL_FLIP_FRACTION = 0.4f
         @Volatile private var instance: PlaybackController? = null
