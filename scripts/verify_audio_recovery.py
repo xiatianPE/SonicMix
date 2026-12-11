@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Source-level regression checks for the sole new PCM engine and output recovery."""
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,8 +54,9 @@ legacy_paths = (
 )
 for path in legacy_paths:
     assert not (ROOT / path).exists(), f"Legacy engine file remains: {path}"
-for legacy_symbol in ("AudioEngine.cpp", "AudioBridge.cpp", "NativeAudio"):
-    assert legacy_symbol not in cmake, f"CMake still references {legacy_symbol}"
+assert not re.search(r"(?<!Prototype)AudioEngine\\.cpp", cmake), "CMake still references the legacy AudioEngine.cpp"
+assert "AudioBridge.cpp" not in cmake, "CMake still references the legacy AudioBridge.cpp"
+assert "NativeAudio" not in cmake, "CMake still references the legacy NativeAudio bridge"
 assert "PrototypeAudioEngine.cpp" in cmake and "PrototypeBridge.cpp" in cmake
 assert "OboeAudioOutput.cpp" in cmake and "AAudioOutput.cpp" in cmake
 
