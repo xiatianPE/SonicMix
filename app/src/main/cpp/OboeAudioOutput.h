@@ -17,6 +17,7 @@ public:
               void* context) noexcept override;
     bool start() noexcept override;
     bool isRunning() const noexcept override;
+    bool hasError() const noexcept override;
     void pause() noexcept override;
     void stop() noexcept override;
     void close() noexcept override;
