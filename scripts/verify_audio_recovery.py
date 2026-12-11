@@ -54,7 +54,11 @@ legacy_paths = (
 )
 for path in legacy_paths:
     assert not (ROOT / path).exists(), f"Legacy engine file remains: {path}"
-assert not re.search(r"(?<!Prototype)AudioEngine\\.cpp", cmake), "CMake still references the legacy AudioEngine.cpp"
+for source_path in (ROOT / "app/src/main").rglob("*"):
+    if source_path.suffix in (".kt", ".cpp", ".h"):
+        source = source_path.read_text(encoding="utf-8")
+        assert "NativeAudio" not in source, f"Legacy NativeAudio reference remains: {source_path}"
+assert not re.search(r"(?<!Prototype)AudioEngine\.cpp", cmake), "CMake still references the legacy AudioEngine.cpp"
 assert "AudioBridge.cpp" not in cmake, "CMake still references the legacy AudioBridge.cpp"
 assert "NativeAudio" not in cmake, "CMake still references the legacy NativeAudio bridge"
 assert "PrototypeAudioEngine.cpp" in cmake and "PrototypeBridge.cpp" in cmake
