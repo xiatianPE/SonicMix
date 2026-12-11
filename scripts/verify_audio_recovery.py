@@ -108,6 +108,7 @@ assert 'const val AUDIO_OUTPUT_UNAVAILABLE_STATUS = "音频输出不可用 · �
 deck_source = read("app/src/main/java/com/sonicmix/playback/MediaCodecDeck.kt")
 route_rebuild = function_body(controller, "private fun performOutputRestartAfterRouteChange")
 assert "deckA.stopAndJoin()" in route_rebuild and "deckB.stopAndJoin()" in route_rebuild
+assert "preparationToCancel?.cancelAndJoin()" in route_rebuild
 assert "audioEngine.clearDeck(0)" in route_rebuild and "audioEngine.clearDeck(1)" in route_rebuild
 assert "audioEngine.restartOutput()" in route_rebuild
 assert "deck(activeDeck).start(heldTrack.uri, resumePosition)" in route_rebuild
