@@ -145,7 +145,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var scanJob: Job? = null
     private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
-    private val audioEngine by lazy { PlaybackAudioRouter(audioPrefs) }
+    private val audioEngine by lazy { PlaybackAudioRouter(ctx, audioPrefs) }
     // Automatic loudness normalization (no user-adjustable settings).
     private val loudnessStore by lazy { com.sonicmix.library.LoudnessStore(ctx) }
     private val loudnessById = HashMap<Long, com.sonicmix.library.LoudnessResult>()
@@ -484,6 +484,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      * at the same position so the decoder's resampler matches the new output rate.
      */
     fun outputEngineStatus(): String = audioEngine.outputStatusDescription()
+
+    fun setOutputDeviceId(deviceId: Int): Boolean = audioEngine.setOutputDeviceId(deviceId)
 
     fun isNewEngineActive(): Boolean = audioEngine.isNewEngineActive
 

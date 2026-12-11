@@ -10,7 +10,7 @@ class AAudioOutput final : public AudioOutput {
 public:
     ~AAudioOutput() override;
 
-    bool open(int32_t requestedSampleRate, PullPcmCallback pull,
+    bool open(int32_t requestedSampleRate, int32_t requestedDeviceId, PullPcmCallback pull,
               void* context) noexcept override;
     bool start() noexcept override;
     bool isRunning() const noexcept override;

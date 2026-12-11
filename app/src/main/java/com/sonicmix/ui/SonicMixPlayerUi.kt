@@ -77,7 +77,6 @@ import androidx.palette.graphics.Palette
 import coil.compose.AsyncImage
 import com.sonicmix.AUDIO_OUTPUT_UNAVAILABLE_STATUS
 import com.sonicmix.PlaybackMode
-import com.sonicmix.audio.NativeAudio
 import com.sonicmix.library.Track
 import com.sonicmix.library.LyricLine
 import com.sonicmix.library.LyricsRepository
@@ -159,7 +158,7 @@ fun SonicMixPlayerUi(
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
     var showLyrics by ui::showLyrics
     var showOutputDeviceMenu by remember { mutableStateOf(false) }
-    var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(-1) }
+    var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(audioPreferences.getInt("out_device_id", -1)) }
     var switchingOutputDevice by remember { mutableStateOf(false) }
     val uiScope = rememberCoroutineScope()
     var lyricsReload by remember { mutableIntStateOf(0) }
@@ -202,13 +201,6 @@ fun SonicMixPlayerUi(
     var themeMode by remember { mutableStateOf(ThemeMode.fromName(preferences.getString("theme_mode", null))) }
     val audioPreferences = remember(context) {
         context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
-    }
-    val newEngineRouteMode by produceState(false) {
-        while (true) {
-            value = com.sonicmix.PlaybackController.peek()?.isNewEngineActive() == true ||
-                audioPreferences.getString("playback_engine", "legacy") == "new"
-            kotlinx.coroutines.delay(1000)
-        }
     }
     var decoderMode by remember(context) { mutableStateOf(DecoderCatalog.readMode(context)) }
     val availableAudioDecoders = remember { DecoderCatalog.listAudioDecoders() }
@@ -522,9 +514,9 @@ fun SonicMixPlayerUi(
                                             }
                                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                                 Text("播放输出", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                                Text(if (switchingOutputDevice) "正在切换输出设备…" else if (newEngineRouteMode) "新引擎跟随系统默认输出" else "选择声音播放到的设备", color = Muted, fontSize = 10.sp)
+                                                Text(if (switchingOutputDevice) "正在切换输出设备…" else "选择声音播放到的设备", color = Muted, fontSize = 10.sp)
                                             }
-                                            Text(if (switchingOutputDevice) "…" else if (newEngineRouteMode) "默认" else "${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
+                                            Text(if (switchingOutputDevice) "…" else "${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
                                         }
                                         Spacer(Modifier.height(10.dp))
                                         HorizontalDivider(color = Hairline)
@@ -534,14 +526,14 @@ fun SonicMixPlayerUi(
                                             icon = Icons.Rounded.VolumeUp,
                                             title = "系统默认",
                                             subtitle = "由 Android 自动选择当前输出",
-                                            selected = newEngineRouteMode || selectedOutputDeviceId == -1,
-                                            enabled = !switchingOutputDevice && !newEngineRouteMode,
+                                            selected = selectedOutputDeviceId == -1,
+                                            enabled = !switchingOutputDevice,
                                             onClick = {
-                                                if (!switchingOutputDevice && !newEngineRouteMode) {
+                                                if (!switchingOutputDevice) {
                                                     switchingOutputDevice = true
                                                     uiScope.launch {
                                                         val changed = try {
-                                                            withContext(Dispatchers.IO) { NativeAudio.nativeSetOutputDeviceId(-1) }
+                                                            withContext(Dispatchers.IO) { com.sonicmix.PlaybackController.peek()?.setOutputDeviceId(-1) == true }
                                                         } catch (cancelled: CancellationException) {
                                                             throw cancelled
                                                         } catch (_: Exception) {
@@ -559,13 +551,7 @@ fun SonicMixPlayerUi(
                                         HorizontalDivider(color = Hairline)
                                         Spacer(Modifier.height(7.dp))
                                         Text("可用设备", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 5.dp, bottom = 4.dp))
-                                        if (newEngineRouteMode) {
-                                            Text(
-                                                "新引擎将使用 Android 系统默认输出设备；手动指定设备仅在旧引擎下可用。",
-                                                color = Muted, fontSize = 11.sp, lineHeight = 16.sp,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
-                                            )
-                                        } else if (outputDevices.isEmpty()) {
+                                        if (outputDevices.isEmpty()) {
                                             Row(
                                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -586,7 +572,7 @@ fun SonicMixPlayerUi(
                                                             switchingOutputDevice = true
                                                             uiScope.launch {
                                                                 val changed = try {
-                                                                    withContext(Dispatchers.IO) { NativeAudio.nativeSetOutputDeviceId(device.id) }
+                                                                    withContext(Dispatchers.IO) { com.sonicmix.PlaybackController.peek()?.setOutputDeviceId(device.id) == true }
                                                                 } catch (cancelled: CancellationException) {
                                                                     throw cancelled
                                                                 } catch (_: Exception) {

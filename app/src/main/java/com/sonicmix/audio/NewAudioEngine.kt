@@ -7,8 +7,8 @@ import kotlin.math.ln
 
 object NewAudioEngineNative {
     init { System.loadLibrary("sonicmix") }
-    external fun start(sampleRate: Int): Boolean
-    external fun startAAudio(sampleRate: Int): Boolean
+    external fun start(sampleRate: Int, deviceId: Int): Boolean
+    external fun startAAudio(sampleRate: Int, deviceId: Int): Boolean
     external fun startAudioTrack(sampleRate: Int): Boolean
     external fun stop()
     external fun pull(pcm: ByteBuffer, frames: Int): Boolean
@@ -41,21 +41,21 @@ class NewAudioEngine : PcmDeckOutput {
     override val isPrototypeOutput: Boolean get() = true
     override val sampleRate: Int get() = NewAudioEngineNative.sampleRate()
 
-    fun start(sampleRate: Int = 48_000): Boolean {
-        val ok = NewAudioEngineNative.start(sampleRate)
+    fun start(sampleRate: Int = 48_000, deviceId: Int = -1): Boolean {
+        val ok = NewAudioEngineNative.start(sampleRate, deviceId)
         AppLog.i("NewAudioEngine", "start=$ok backend=Oboe rate=${this.sampleRate}Hz PCM_FLOAT")
         return ok
     }
 
-    fun startAAudio(sampleRate: Int = 48_000): Boolean {
-        val ok = NewAudioEngineNative.startAAudio(sampleRate)
+    fun startAAudio(sampleRate: Int = 48_000, deviceId: Int = -1): Boolean {
+        val ok = NewAudioEngineNative.startAAudio(sampleRate, deviceId)
         AppLog.i("NewAudioEngine", "start=$ok backend=AAudio rate=${this.sampleRate}Hz PCM_FLOAT")
         return ok
     }
 
-    fun startAudioTrack(sampleRate: Int = 48_000): AudioTrackOutput? {
+    fun startAudioTrack(sampleRate: Int = 48_000, context: android.content.Context, deviceId: Int = -1): AudioTrackOutput? {
         val output = try {
-            AudioTrackOutput(sampleRate)
+            AudioTrackOutput(sampleRate, context, deviceId)
         } catch (error: Exception) {
             AppLog.w("NewAudioEngine", "AudioTrack initialization failed: ${error.message}")
             return null

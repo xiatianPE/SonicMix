@@ -1,5 +1,6 @@
 package com.sonicmix.audio
 
+import android.content.Context
 import android.content.SharedPreferences
 import com.sonicmix.AppLog
 import com.sonicmix.playback.PcmDeckOutput
@@ -15,6 +16,7 @@ import kotlinx.coroutines.launch
 
 /** Single output-routing facade used by PlaybackController and both decoder Decks. */
 class PlaybackAudioRouter(
+    private val context: Context,
     private val preferences: SharedPreferences
 ) : PcmDeckOutput, AutoCloseable {
     private val newEngine = NewAudioEngine()
@@ -26,6 +28,8 @@ class PlaybackAudioRouter(
         get() = preferences.getString(KEY_ENGINE, ENGINE_LEGACY) == ENGINE_NEW
     private val requestedBackend: String
         get() = preferences.getString(KEY_BACKEND, BACKEND_OBOE) ?: BACKEND_OBOE
+    private val requestedDeviceId: Int
+        get() = preferences.getInt(KEY_DEVICE_ID, -1)
 
     @Volatile private var usingNewEngine = false
     @Volatile private var mixerCrossfadeActive = false
@@ -152,7 +156,7 @@ class PlaybackAudioRouter(
             else -> requestedRate
         }
         if (backend == BACKEND_AUDIOTRACK) {
-            val output = runCatching { newEngine.startAudioTrack(rate) }.getOrNull()
+            val output = runCatching { newEngine.startAudioTrack(rate, context, requestedDeviceId) }.getOrNull()
             if (output != null) {
                 audioTrackOutput = output
                 usingNewEngine = true
@@ -165,7 +169,7 @@ class PlaybackAudioRouter(
             }
             AppLog.w(TAG, "AudioTrack backend failed; falling back to new-engine Oboe")
         } else if (backend == BACKEND_AAUDIO) {
-            if (runCatching { newEngine.startAAudio(rate) }.getOrDefault(false)) {
+            if (runCatching { newEngine.startAAudio(rate, requestedDeviceId) }.getOrDefault(false)) {
                 if (rateOverride == 0 && !consumeRateMatches(rate)) {
                     newEngine.stop()
                     return startSelectedNewEngine(SAFE_RATE)
@@ -181,7 +185,7 @@ class PlaybackAudioRouter(
             AppLog.w(TAG, "AAudio backend failed; falling back to new-engine Oboe")
         }
 
-        if (runCatching { newEngine.start(rate) }.getOrDefault(false)) {
+        if (runCatching { newEngine.start(rate, requestedDeviceId) }.getOrDefault(false)) {
             if (rateOverride == 0 && !consumeRateMatches(rate)) {
                 newEngine.stop()
                 return startSelectedNewEngine(SAFE_RATE)
@@ -289,6 +293,21 @@ class PlaybackAudioRouter(
             return if (wantNew) startSelectedNewEngine() else startLegacy(restart = false)
         }
         return startLegacy(restart = true)
+    }
+
+    fun setOutputDeviceId(deviceId: Int): Boolean {
+        if (deviceId < -1) return false
+        if (!requestedNewEngine) return NativeAudio.nativeSetOutputDeviceId(deviceId)
+        val previous = requestedDeviceId
+        if (deviceId == previous) return true
+        preferences.edit().putInt(KEY_DEVICE_ID, deviceId).apply()
+        if (!usingNewEngine) return true
+        stopNewEngine()
+        val changed = runCatching { startSelectedNewEngine() }.getOrDefault(false)
+        if (changed && usingNewEngine) return true
+        preferences.edit().putInt(KEY_DEVICE_ID, previous).apply()
+        runCatching { startSelectedNewEngine() }
+        return false
     }
 
     fun setOutputConfig(rate: Int, format: Int, exclusive: Boolean, reopen: Boolean): Boolean {
@@ -468,6 +487,7 @@ class PlaybackAudioRouter(
         const val KEY_RATE = "out_rate"
         const val KEY_FORMAT = "out_format"
         const val KEY_EXCLUSIVE = "out_exclusive"
+        const val KEY_DEVICE_ID = "out_device_id"
         const val ENGINE_LEGACY = "legacy"
         const val ENGINE_NEW = "new"
         const val BACKEND_OBOE = "oboe"

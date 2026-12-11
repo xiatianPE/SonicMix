@@ -3,6 +3,9 @@ package com.sonicmix.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.content.Context
 import android.os.Process
 import com.sonicmix.AppLog
 import java.nio.ByteBuffer
@@ -14,6 +17,8 @@ import java.util.concurrent.atomic.AtomicLong
 /** Pull-driven AudioTrack backend, driven by its own audio-priority worker. */
 class AudioTrackOutput(
     private val sampleRate: Int,
+    context: Context,
+    preferredDeviceId: Int = -1,
     private val framesPerWrite: Int = 512
 ) : AutoCloseable {
     private val running = AtomicBoolean(false)
@@ -58,6 +63,13 @@ class AudioTrackOutput(
     init {
         require(sampleRate > 0)
         check(track.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack initialization failed" }
+        if (preferredDeviceId >= 0) {
+            val manager = context.getSystemService(AudioManager::class.java)
+            val device = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .firstOrNull { it.id == preferredDeviceId && it.isSink }
+                ?: error("Requested output device $preferredDeviceId is unavailable")
+            check(track.setPreferredDevice(device)) { "AudioTrack rejected output device $preferredDeviceId" }
+        }
     }
 
     fun start(): Boolean {
