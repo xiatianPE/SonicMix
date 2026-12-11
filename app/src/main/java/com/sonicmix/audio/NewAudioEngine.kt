@@ -97,7 +97,7 @@ class NewAudioEngine : PcmDeckOutput {
     fun outputDeviceId() = NewAudioEngineNative.outputDeviceId()
     fun setBluetoothOutput(enabled: Boolean) = NewAudioEngineNative.setBluetoothOutput(enabled)
     fun isStarted() = NewAudioEngineNative.isStarted()
-    fun bufferedFrames(deck: Int) = NewAudioEngineNative.bufferedFrames(deck)
+    override fun bufferedFrames(deck: Int) = NewAudioEngineNative.bufferedFrames(deck)
     fun counters() = NewAudioEngineNative.counters()
     fun takeLimiterMinGain() = NewAudioEngineNative.takeLimiterMinGain()
 
