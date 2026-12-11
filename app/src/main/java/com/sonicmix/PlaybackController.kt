@@ -1316,6 +1316,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val pendingPlay = pendingPlayRequest
         if (pendingPlay != null) {
             pendingPlayRequest = null
+            outputDeckRebuildPending = false
             pendingResumePlayback = false
             playIndex(
                 pendingPlay.index,
@@ -1342,6 +1343,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     /** Recovery can negotiate a different sample rate; recreate the decoder/resampler too. */
     private fun rebuildDeckAfterOutputRecovery(resume: Boolean) {
+        if (routeRestartInFlight) {
+            outputDeckRebuildPending = true
+            return
+        }
         val index = currentIndex
         val track = tracks.getOrNull(index)
         val heldPosition = positionMs
@@ -1356,6 +1361,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 deckB.stopAndJoin()
                 audioEngine.clearDeck(0)
                 audioEngine.clearDeck(1)
+                deckTrackIds[0] = null
+                deckTrackIds[1] = null
                 if (requestGeneration != playRequestId || index != currentIndex) return@launch
                 if (track == null) {
                     status = "音频输出已恢复"
@@ -1371,7 +1378,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 updateOutputRouteGain(quiet = true)
                 val target = heldPosition.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
                 assignDeckTrack(activeDeck, track)
-                deck(activeDeck).start(track.uri, target)
+                deck(activeDeck).start(track.uri, target) {
+                    positionMs = 0L
+                    positionBaseMs = 0L
+                    positionAnchorFrames = (audioEngine.outputFrames() -
+                        audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                    playbackViewModel.updateProgress(0L)
+                }
                 val primed = audioEngine.awaitDeckReady(activeDeck, minBufferMs = 180, maxWaitMs = 2_500L)
                 if (!primed) AppLog.w("输出恢复", "Deck $activeDeck 未达到预缓冲目标")
                 positionMs = target
@@ -1392,7 +1405,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             } catch (error: Exception) {
                 AppLog.e("输出恢复", "解码器重建失败: " + (error.message ?: error.javaClass.simpleName))
                 status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
-                if (track != null && audioEngine.isOutputRunning()) {
+                if (track != null && requestGeneration == playRequestId &&
+                    index == currentIndex && audioEngine.isOutputRunning()
+                ) {
                     playIndex(
                         index, "output-recovery", startPaused = !resume,
                         persistTrackChange = false, startPositionMs = heldPosition
