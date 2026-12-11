@@ -82,7 +82,7 @@ internal fun mix(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
 /** 一行歌词唱完的时间点（估算）。有逐字时长时精确，否则按字数估算。 */
 internal fun lyricLineEndMs(line: LyricLine): Long {
-    val last = line.wordTimings.lastOrNull()
+    val last = line.wordTimings.lastOrNull { it.text.isNotBlank() }
     return if (last != null) {
         last.timeMs + if (last.durationMs > 0L) last.durationMs else 1_200L
     } else {
