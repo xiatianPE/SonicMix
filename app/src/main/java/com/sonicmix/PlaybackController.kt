@@ -1352,10 +1352,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     /** Recovery can negotiate a different sample rate; recreate the decoder/resampler too. */
     private fun rebuildDeckAfterOutputRecovery(resume: Boolean) {
-        if (routeRestartInFlight) {
+        if (routeRestartInFlight || outputDeckRebuildInFlight) {
             outputDeckRebuildPending = true
             return
         }
+        outputDeckRebuildInFlight = true
         val index = currentIndex
         val track = tracks.getOrNull(index)
         val heldPosition = positionMs
@@ -1368,11 +1369,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             try {
                 deckA.stopAndJoin()
                 deckB.stopAndJoin()
+                if (requestGeneration != playRequestId || index != currentIndex) return@launch
                 audioEngine.clearDeck(0)
                 audioEngine.clearDeck(1)
                 deckTrackIds[0] = null
                 deckTrackIds[1] = null
-                if (requestGeneration != playRequestId || index != currentIndex) return@launch
                 if (track == null) {
                     status = "音频输出已恢复"
                     return@launch
@@ -1417,10 +1418,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 if (track != null && requestGeneration == playRequestId &&
                     index == currentIndex && audioEngine.isOutputRunning()
                 ) {
-                    playIndex(
-                        index, "output-recovery", startPaused = !resume,
-                        persistTrackChange = false, startPositionMs = heldPosition
+                    pendingPlayRequest = PendingPlayRequest(
+                        index, "output-recovery", !resume, false,
+                        heldPosition.coerceAtMost(track.durationMs), ++playRequestId
                     )
+                }
+            } finally {
+                outputDeckRebuildInFlight = false
+                if (pendingPlayRequest != null && audioEngine.isOutputRunning()) {
+                    handleOutputAvailable()
                 }
             }
         }
