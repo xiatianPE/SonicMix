@@ -98,6 +98,14 @@ assert "UNAVAILABLE_FAILURE_THRESHOLD" in recovery
 assert "startSelectedNewEngine()" in recovery
 assert "OUTPUT_RECOVERY_UNAVAILABLE" in recovery
 assert "fun setOutputRecoveryListener" in router
+for signature in (
+    "@Synchronized\\n    fun ensureStarted()",
+    "@Synchronized\\n    private fun startSelectedNewEngine",
+    "@Synchronized\\n    private fun stopActiveOutput()",
+    "@Synchronized\\n    fun restartOutput()",
+    "@Synchronized\\n    fun setOutputDeviceId",
+):
+    assert signature in router, f"Output lifecycle is not serialized: {signature}"
 assert "fun retryAudioOutput()" in actions
 assert "onRetryAudioOutput = c::retryAudioOutput" in main_activity
 assert "AudioOutputUnavailableBanner(onRetryAudioOutput)" in ui
