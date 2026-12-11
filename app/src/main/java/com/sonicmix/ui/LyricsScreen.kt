@@ -167,11 +167,11 @@ internal fun LyricsScreen(
     val playing = isPlaying.value
 
     // userBrowsing：用户在“浏览”歌词（暂停自动跟随，显示“回到当前”）
-    var userBrowsing by remember(result) { mutableStateOf(false) }
+    var userBrowsing by remember(trackId, result) { mutableStateOf(false) }
     // userScrolling：仅由手指拖动 / 其惯性滚动触发；程序自动滚动时始终为 false，
     // 所以自动跟随期间的模糊、缩放、亮度层次保持不变。
-    var userScrolling by remember(result) { mutableStateOf(false) }
-    var dragToken by remember(result) { mutableIntStateOf(0) }
+    var userScrolling by remember(trackId, result) { mutableStateOf(false) }
+    var dragToken by remember(trackId, result) { mutableIntStateOf(0) }
     // 0 = 聚焦（有模糊/层次），1 = 浏览中（全部清晰）。动画过渡，避免突变闪烁。
     val browse = animateFloatAsState(
         targetValue = if (userScrolling) 1f else 0f,
@@ -180,12 +180,12 @@ internal fun LyricsScreen(
     )
 
     // 整个列表共用一个连续的“当前行下标”，每一行按与它的距离决定样式
-    val focus = remember(result) { Animatable(activeIndex.value.coerceAtLeast(0).toFloat()) }
+    val focus = remember(trackId, result) { Animatable(activeIndex.value.coerceAtLeast(0).toFloat()) }
     // 每一行一个位移补偿弹簧（Apple Music 式“瀑布”弹起的来源）
-    val shifts = remember(result) { List(lines.size) { Animatable(0f) } }
+    val shifts = remember(trackId, result) { List(lines.size) { Animatable(0f) } }
     // 入场：对齐完成后，歌词从下往上依次浮现
-    val reveal = remember(result) { Animatable(0f) }
-    var aligned by remember(result) { mutableStateOf(false) }
+    val reveal = remember(trackId, result) { Animatable(0f) }
+    var aligned by remember(trackId, result) { mutableStateOf(false) }
     // 锚点像素位置（由下方 BoxWithConstraints 在布局时写入；不需要触发重组，所以不是 State）
     val anchorHolder = remember { floatArrayOf(0f) }
 
@@ -193,7 +193,7 @@ internal fun LyricsScreen(
     val smoothPos = rememberSmoothPositionMs(positionMs, playing, enabled = synced && lines.isNotEmpty() && !loading)
 
     // 只监听“手指拖动”开始；程序化滚动不会产生 DragInteraction。
-    LaunchedEffect(listState, result) {
+    LaunchedEffect(listState, trackId, result) {
         listState.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) {
                 userBrowsing = true
@@ -213,14 +213,14 @@ internal fun LyricsScreen(
         userBrowsing = false
     }
     // 焦点动画：当前行一变，焦点弹簧滑向它；距离很远（seek）就直接跳
-    LaunchedEffect(result) {
+    LaunchedEffect(trackId, result) {
         snapshotFlow { activeIndex.value }.collectLatest { index ->
             val target = index.coerceAtLeast(0).toFloat()
             if (abs(target - focus.value) > 2.5f) focus.snapTo(target) else focus.animateTo(target, LyricFocusSpring)
         }
     }
     // 自动跟随：把当前行放到锚点；第一次对齐是瞬间的，之后才有弹簧 + 错峰
-    LaunchedEffect(result, loading) {
+    LaunchedEffect(trackId, result, loading) {
         if (loading || lines.isEmpty()) return@LaunchedEffect
         // 等列表完成第一次测量，否则拿不到行的位置
         withTimeoutOrNull(1_500) {
