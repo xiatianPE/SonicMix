@@ -501,9 +501,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         // Before the engine starts, only persist the preferred device. There are no
         // live decoder clocks or PCM rings to rebuild yet.
         if (!engineStarted) {
-            return@withContext withContext(Dispatchers.IO) {
-                audioEngine.setOutputDeviceId(deviceId)
-            }
+            val saved = withContext(Dispatchers.IO) { audioEngine.setOutputDeviceId(deviceId) }
+            return@withContext saved
         }
 
         routeRestartInFlight = true
@@ -589,7 +588,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             }
 
             outputDeckRebuildPending = false
-            status = if (wasPlaying) "输出设备已切换 · 已继续播放" else "输出设备已切换 · 保持暂停"
+            status = when {
+                !changed -> "目标设备不可用 · 已恢复原输出"
+                wasPlaying -> "输出设备已切换 · 已继续播放"
+                else -> "输出设备已切换 · 保持暂停"
+            }
             syncMedia(forceState = true)
             publishPlayerState()
             AppLog.i("路由", "手动设备切换完成 requested=" + deviceId + " actual=" + audioEngine.outputDeviceId() + " rate=" + audioEngine.outputSampleRate() + "Hz")
