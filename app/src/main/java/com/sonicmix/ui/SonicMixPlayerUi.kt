@@ -940,6 +940,7 @@ fun SonicMixPlayerUi(
                     activeIndex = lyricIndexState,
                     positionMs = positionMs,
                     durationMs = currentDurationMs,
+                    trackId = current!!.id,
                     isPlaying = lyricPlaybackState,
                     status = status,
                     primary = artworkColors.primary,
