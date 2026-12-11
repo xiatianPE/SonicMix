@@ -493,7 +493,132 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      */
     fun outputEngineStatus(): String = audioEngine.outputStatusDescription()
 
-    fun setOutputDeviceId(deviceId: Int): Boolean = audioEngine.setOutputDeviceId(deviceId)
+    suspend fun setOutputDeviceId(deviceId: Int): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (deviceId < -1) return@withContext false
+        if (audioPrefs.getInt("out_device_id", -1) == deviceId) return@withContext true
+        if (routeRestartInFlight || outputDeckRebuildInFlight) return@withContext false
+
+        // Before the engine starts, only persist the preferred device. There are no
+        // live decoder clocks or PCM rings to rebuild yet.
+        if (!engineStarted) {
+            return@withContext withContext(Dispatchers.IO) {
+                audioEngine.setOutputDeviceId(deviceId)
+            }
+        }
+
+        routeRestartInFlight = true
+        val wasPlaying = isPlaying
+        if (wasPlaying) updatePlaybackPosition()
+        if (isMixing) finishMix()
+        val heldIndex = currentIndex
+        val heldTrack = tracks.getOrNull(heldIndex)
+        val heldPosition = positionMs.coerceAtLeast(0L)
+        val preparationToCancel = mixPreparationJob
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            preparationToCancel?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+        }
+
+        isPlaying = false
+        lastClock = 0L
+        audioEngine.setPaused(true)
+        seekRequestId++
+        status = "正在切换输出设备…"
+        publishPlayerState()
+
+        try {
+            preparationToCancel?.cancelAndJoin()
+            deckA.stopAndJoin()
+            deckB.stopAndJoin()
+            audioEngine.clearDeck(0)
+            audioEngine.clearDeck(1)
+            deckTrackIds[0] = null
+            deckTrackIds[1] = null
+
+            // Router performs a transactional device switch: if the requested route
+            // cannot open, it restores the previous device before returning false.
+            val changed = withContext(Dispatchers.IO) {
+                audioEngine.setOutputDeviceId(deviceId)
+            }
+            if (!audioEngine.isNewEngineActive) {
+                status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+                if (heldTrack != null && pendingPlayRequest == null) {
+                    pendingPlayRequest = PendingPlayRequest(
+                        heldIndex, "device-switch-recovery", !wasPlaying, false,
+                        heldPosition.coerceAtMost(heldTrack.durationMs), ++playRequestId
+                    )
+                }
+                return@withContext false
+            }
+
+            audioEngine.setActiveDeck(activeDeck)
+            audioEngine.setCrossfade(0f, false)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(1 - activeDeck, 0f)
+            updateOutputRouteGain(quiet = true)
+
+            if (heldTrack != null && heldIndex in tracks.indices) {
+                val target = heldPosition.coerceIn(0L, heldTrack.durationMs.coerceAtLeast(0L))
+                assignDeckTrack(activeDeck, heldTrack)
+                ensureQuickLoudness(heldTrack)
+                positionMs = target
+                positionBaseMs = target
+                deckBPositionMs = 0L
+                deck(activeDeck).start(heldTrack.uri, target) {
+                    positionMs = 0L
+                    positionBaseMs = 0L
+                    positionAnchorFrames = (audioEngine.outputFrames() -
+                        audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                    playbackViewModel.updateProgress(0L)
+                }
+                val primed = audioEngine.awaitDeckReady(activeDeck, minBufferMs = 180, maxWaitMs = 2_500L)
+                if (!primed) AppLog.w("路由", "手动切换设备后 Deck $activeDeck 未达到预缓冲目标")
+                positionMs = target
+                positionBaseMs = target
+                positionAnchorFrames = (audioEngine.outputFrames() -
+                    audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                isPlaying = wasPlaying
+                lastClock = if (wasPlaying) SystemClock.elapsedRealtime() else 0L
+                audioEngine.setPaused(!wasPlaying)
+                reapplyDeckNormalization()
+                loadUpcoming()
+            } else {
+                audioEngine.setPaused(true)
+            }
+
+            outputDeckRebuildPending = false
+            status = if (wasPlaying) "输出设备已切换 · 已继续播放" else "输出设备已切换 · 保持暂停"
+            syncMedia(forceState = true)
+            publishPlayerState()
+            AppLog.i("路由", "手动设备切换完成 requested=" + deviceId + " actual=" + audioEngine.outputDeviceId() + " rate=" + audioEngine.outputSampleRate() + "Hz")
+            handler.removeCallbacks(routeRestartRunnable)
+            routeRestartPending = false
+            changed
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            AppLog.e("路由", "手动设备切换失败: " + (error.message ?: error.javaClass.simpleName))
+            status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+            if (heldTrack != null && audioEngine.isOutputRunning() && pendingPlayRequest == null) {
+                pendingPlayRequest = PendingPlayRequest(
+                    heldIndex, "device-switch-recovery", !wasPlaying, false,
+                    heldPosition.coerceAtMost(heldTrack.durationMs), ++playRequestId
+                )
+            }
+            false
+        } finally {
+            routeRestartInFlight = false
+            if (pendingPlayRequest != null && audioEngine.isOutputRunning()) {
+                handleOutputAvailable()
+            }
+            if (routeRestartPending) {
+                routeRestartPending = false
+                restartOutputAfterRouteChange()
+            }
+        }
+    }
 
     fun isNewEngineActive(): Boolean = audioEngine.isNewEngineActive
 
