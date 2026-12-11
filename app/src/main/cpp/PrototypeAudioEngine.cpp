@@ -41,7 +41,7 @@ AudioEngine::~AudioEngine(){stop();}
 void AudioEngine::pullThunk(void* context,float* output,int32_t frames) noexcept {
  if(context)static_cast<AudioEngine*>(context)->render(output,frames);
 }
-bool AudioEngine::start(int32_t requestedRate){
+bool AudioEngine::start(int32_t requestedRate,int32_t deviceId){
  std::lock_guard<std::mutex> lock(outputMutex_);
  if(output_ && output_->isRunning())return true;
  if(output_){output_->close();output_.reset();}
@@ -50,7 +50,7 @@ bool AudioEngine::start(int32_t requestedRate){
  paused_.store(true,std::memory_order_release);
  output_.reset(new(std::nothrow) sonicmix::audio::OboeAudioOutput());
  if(!output_)return false;
- if(!output_->open(requestedRate,&AudioEngine::pullThunk,this)||!output_->start()){
+ if(!output_->open(requestedRate,deviceId,&AudioEngine::pullThunk,this)||!output_->start()){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
  output_->setBluetoothOutput(bluetoothOutput_.load(std::memory_order_acquire));
@@ -58,7 +58,7 @@ bool AudioEngine::start(int32_t requestedRate){
  limiter_.setSampleRate(output_->actualFormat().sampleRate);
  return sampleRate()>0;
 }
-bool AudioEngine::startAAudio(int32_t requestedRate){
+bool AudioEngine::startAAudio(int32_t requestedRate,int32_t deviceId){
  std::lock_guard<std::mutex> lock(outputMutex_);
  if(output_ && output_->isRunning())return true;
  if(output_){output_->close();output_.reset();}
@@ -67,7 +67,7 @@ bool AudioEngine::startAAudio(int32_t requestedRate){
  paused_.store(true,std::memory_order_release);
  output_.reset(new(std::nothrow) sonicmix::audio::AAudioOutput());
  if(!output_)return false;
- if(!output_->open(requestedRate,&AudioEngine::pullThunk,this)||!output_->start()){
+ if(!output_->open(requestedRate,deviceId,&AudioEngine::pullThunk,this)||!output_->start()){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
  output_->setBluetoothOutput(bluetoothOutput_.load(std::memory_order_acquire));

@@ -9,7 +9,7 @@ OboeAudioOutput::~OboeAudioOutput() {
     close();
 }
 
-bool OboeAudioOutput::open(int32_t requestedSampleRate,
+bool OboeAudioOutput::open(int32_t requestedSampleRate, int32_t requestedDeviceId,
                            PullPcmCallback pull,
                            void* context) noexcept {
     close();
@@ -27,6 +27,9 @@ bool OboeAudioOutput::open(int32_t requestedSampleRate,
 
     if (requestedSampleRate > 0) {
         builder.setSampleRate(requestedSampleRate);
+    }
+    if (requestedDeviceId >= 0) {
+        builder.setDeviceId(requestedDeviceId);
     }
 
     if (builder.openStream(stream_) != oboe::Result::OK || !stream_) {

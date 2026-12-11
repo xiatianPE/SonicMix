@@ -4,12 +4,12 @@
 static sonicmix::prototype::AudioEngine engine;
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_sonicmix_audio_NewAudioEngineNative_start(JNIEnv*,jobject,jint rate) {
- return engine.start(rate) ? JNI_TRUE : JNI_FALSE;
+Java_com_sonicmix_audio_NewAudioEngineNative_start(JNIEnv*,jobject,jint rate,jint deviceId) {
+ return engine.start(rate,deviceId) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_sonicmix_audio_NewAudioEngineNative_startAAudio(JNIEnv*,jobject,jint rate) {
- return engine.startAAudio(rate) ? JNI_TRUE : JNI_FALSE;
+Java_com_sonicmix_audio_NewAudioEngineNative_startAAudio(JNIEnv*,jobject,jint rate,jint deviceId) {
+ return engine.startAAudio(rate,deviceId) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_startAudioTrack(JNIEnv*,jobject,jint rate) {

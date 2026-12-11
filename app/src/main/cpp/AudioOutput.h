@@ -31,7 +31,7 @@ class AudioOutput {
 public:
     virtual ~AudioOutput() = default;
 
-    virtual bool open(int32_t requestedSampleRate,
+    virtual bool open(int32_t requestedSampleRate, int32_t requestedDeviceId,
                       PullPcmCallback pull,
                       void* context) noexcept = 0;
     virtual bool start() noexcept = 0;

@@ -10,7 +10,7 @@ AAudioOutput::~AAudioOutput() {
     close();
 }
 
-bool AAudioOutput::open(int32_t requestedSampleRate,
+bool AAudioOutput::open(int32_t requestedSampleRate, int32_t requestedDeviceId,
                         PullPcmCallback pull,
                         void* context) noexcept {
     close();
@@ -31,6 +31,9 @@ bool AAudioOutput::open(int32_t requestedSampleRate,
     AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
     if (requestedSampleRate > 0) {
         AAudioStreamBuilder_setSampleRate(builder, requestedSampleRate);
+    }
+    if (requestedDeviceId >= 0) {
+        AAudioStreamBuilder_setDeviceId(builder, requestedDeviceId);
     }
     AAudioStreamBuilder_setDataCallback(builder, &AAudioOutput::onAudioReady, this);
     AAudioStreamBuilder_setErrorCallback(builder, &AAudioOutput::onErrorAfterClose, this);
