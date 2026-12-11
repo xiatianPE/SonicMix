@@ -14,7 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** Single output-routing facade used by PlaybackController and both decoder Decks. */
+/** Single output-routing facade. The new PCM engine is the only playback engine. */
 class PlaybackAudioRouter(
     private val context: Context,
     private val preferences: SharedPreferences
@@ -23,9 +23,8 @@ class PlaybackAudioRouter(
     private val recoveryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var recoveryJob: Job? = null
     @Volatile private var outputRecoveryListener: ((state: Int, consecutiveFailures: Int) -> Unit)? = null
+    @Volatile private var recoveryEnabled = false
 
-    val requestedNewEngine: Boolean
-        get() = preferences.getString(KEY_ENGINE, ENGINE_LEGACY) == ENGINE_NEW
     private val requestedBackend: String
         get() = preferences.getString(KEY_BACKEND, BACKEND_OBOE) ?: BACKEND_OBOE
     private val requestedDeviceId: Int
@@ -33,121 +32,96 @@ class PlaybackAudioRouter(
 
     @Volatile private var usingNewEngine = false
     @Volatile private var mixerCrossfadeActive = false
-    @Volatile private var legacyStarted = false
     @Volatile private var audioTrackOutput: AudioTrackOutput? = null
     @Volatile private var tuningSnapshot: AudioTuning.Values = AudioTuning.values
-    @Volatile private var masterGainValue: Float = 1f
-    // Native start()/startAudioTrack() always leave the engine paused. Remember what the
-    // controller last asked for so a route-change/retry restart does not leave a playing
-    // track silent.
+    @Volatile private var masterGainValue = 1f
     @Volatile private var pausedIntent = true
     @Volatile private var bluetoothOutputIntent = false
-    // High output rate the device was measured to mis-clock; the session uses SAFE_RATE instead.
     @Volatile private var rejectedRate = 0
-    @Volatile private var activeSelectionNewEngine = false
-    @Volatile private var activeSelectionBackend = BACKEND_LEGACY
-    @Volatile var actualBackend: String = BACKEND_LEGACY
+    @Volatile private var activeSelectionBackend = BACKEND_UNAVAILABLE
+    @Volatile private var activeSelectionDeviceId = -1
+    @Volatile var actualBackend: String = BACKEND_UNAVAILABLE
         private set
 
-    val isLegacyOutput: Boolean get() = !usingNewEngine
+    val requestedNewEngine: Boolean get() = true
+    val isLegacyOutput: Boolean get() = false
     val isNewEngineActive: Boolean get() = usingNewEngine
-    override val isPrototypeOutput: Boolean get() = usingNewEngine
-    val actualEngine: String
-        get() = if (usingNewEngine) ENGINE_NEW
-        else if (actualBackend == BACKEND_LEGACY_FALLBACK) "legacy-fallback" else ENGINE_LEGACY
+    override val isPrototypeOutput: Boolean get() = true
+    val actualEngine: String get() = ENGINE_NEW
 
     private fun newOutputRunning(): Boolean =
         !newEngine.hasOutputError() && newEngine.isStarted() &&
             (actualBackend != BACKEND_AUDIOTRACK || audioTrackOutput?.isRunning == true)
 
-    /** Polled off the audio callback thread to detect a stopped output stream. */
-    fun isOutputRunning(): Boolean = if (usingNewEngine) newOutputRunning() else {
-        val state = NativeAudio.nativeGetStreamState()
-        state == NativeAudio.STREAM_STATE_STARTING || state == NativeAudio.STREAM_STATE_STARTED
-    }
+    fun isOutputRunning(): Boolean = usingNewEngine && newOutputRunning()
 
     override val sampleRate: Int
-        get() = if (usingNewEngine) newEngine.sampleRate
-        else NativeAudio.nativeGetOutputSampleRate().takeIf { it > 0 }
+        get() = newEngine.sampleRate.takeIf { it > 0 }
             ?: preferences.getInt(KEY_RATE, 0).takeIf { it > 0 } ?: 48_000
 
     override fun push(deck: Int, pcm: ByteBuffer, frames: Int): Boolean =
-        if (usingNewEngine) newEngine.push(deck, pcm, frames)
-        else NativeAudio.nativePush(deck, pcm, frames)
+        newEngine.push(deck, pcm, frames)
 
-    override fun clearDeck(deck: Int) {
-        if (usingNewEngine) newEngine.clearDeck(deck) else NativeAudio.nativeClearDeck(deck)
-    }
+    override fun clearDeck(deck: Int) = newEngine.clearDeck(deck)
 
-    /** Keeps playback recovery notifications behind the router instead of exposing the legacy JNI bridge. */
     fun setOutputRecoveryListener(listener: ((state: Int, consecutiveFailures: Int) -> Unit)?) {
         outputRecoveryListener = listener
-        NativeAudio.setOutputRecoveryListener(listener)
     }
 
-    /** Recover a failed experimental backend away from its audio thread. */
     private fun ensureNewEngineRecoveryMonitor() {
         if (recoveryJob?.isActive == true) return
         recoveryJob = recoveryScope.launch {
             var failures = 0
-            var backoffMs = 200L
-            while (isActive && usingNewEngine) {
+            var backoffMs = INITIAL_BACKOFF_MS
+            while (isActive && recoveryEnabled) {
                 delay(250L)
-                if (!usingNewEngine || newOutputRunning()) continue
+                if (!recoveryEnabled || (usingNewEngine && newOutputRunning())) continue
                 outputRecoveryListener?.invoke(OUTPUT_RECOVERY_RECOVERING, failures + 1)
                 val recovered = runCatching { startSelectedNewEngine() }.getOrDefault(false)
-                if (recovered && ((usingNewEngine && newOutputRunning()) || legacyStarted)) {
+                if (recovered && usingNewEngine && newOutputRunning()) {
                     failures = 0
-                    backoffMs = 200L
+                    backoffMs = INITIAL_BACKOFF_MS
                     outputRecoveryListener?.invoke(OUTPUT_RECOVERY_AVAILABLE, 0)
                 } else {
                     failures++
-                    if (failures == 5) {
+                    if (failures == UNAVAILABLE_FAILURE_THRESHOLD) {
                         outputRecoveryListener?.invoke(OUTPUT_RECOVERY_UNAVAILABLE, failures)
                     }
                     delay(backoffMs)
-                    backoffMs = (backoffMs * 2L).coerceAtMost(2_000L)
+                    backoffMs = (backoffMs * 2L).coerceAtMost(MAX_BACKOFF_MS)
                 }
             }
         }
     }
 
     fun ensureStarted(): Boolean {
-        val wantNew = requestedNewEngine
-        val backend = if (wantNew) requestedBackend else BACKEND_LEGACY
-        val selectionChanged = wantNew != activeSelectionNewEngine ||
-            (wantNew && backend != activeSelectionBackend)
-
-        if (selectionChanged) {
-            stopActiveOutput()
-            activeSelectionNewEngine = wantNew
-            activeSelectionBackend = backend
-            return if (wantNew) startSelectedNewEngine() else startLegacy(restart = false)
-        }
-
-        if (!wantNew) return startLegacy(restart = false)
-        if (usingNewEngine && newOutputRunning()) return true
-
-        if (!usingNewEngine && legacyStarted &&
-            actualBackend == BACKEND_LEGACY_FALLBACK) {
-            val state = NativeAudio.nativeGetStreamState()
-            if (state == NativeAudio.STREAM_STATE_STARTING ||
-                state == NativeAudio.STREAM_STATE_STARTED) return true
-            return startLegacy(restart = true)
-        }
-
+        if (usingNewEngine && newOutputRunning() && !hasPendingSelection()) return true
+        stopActiveOutput()
         return startSelectedNewEngine()
     }
 
-    private fun startSelectedNewEngine(rateOverride: Int = 0): Boolean {
-        if (legacyStarted || actualBackend == BACKEND_LEGACY_FALLBACK) {
-            NativeAudio.nativeStop()
-            legacyStarted = false
+    private fun startBackend(backend: String, rate: Int, deviceId: Int): Boolean =
+        when (backend) {
+            BACKEND_AUDIOTRACK -> {
+                val output = runCatching {
+                    newEngine.startAudioTrack(rate, context, deviceId)
+                }.getOrNull()
+                if (output == null) false else {
+                    audioTrackOutput = output
+                    true
+                }
+            }
+            BACKEND_AAUDIO -> runCatching {
+                newEngine.startAAudio(rate, deviceId)
+            }.getOrDefault(false)
+            else -> runCatching {
+                newEngine.start(rate, deviceId)
+            }.getOrDefault(false)
         }
+
+    private fun startSelectedNewEngine(rateOverride: Int = 0): Boolean {
         if (usingNewEngine || audioTrackOutput != null) stopNewEngine()
 
-        val backend = requestedBackend
-        newEngine.setBluetoothOutput(bluetoothOutputIntent)
         val requestedRate = preferences.getInt(KEY_RATE, 0).takeIf { it > 0 } ?: 48_000
         if (requestedRate != rejectedRate) rejectedRate = 0
         val rate = when {
@@ -155,110 +129,72 @@ class PlaybackAudioRouter(
             requestedRate == rejectedRate -> SAFE_RATE
             else -> requestedRate
         }
-        if (backend == BACKEND_AUDIOTRACK) {
-            val output = runCatching { newEngine.startAudioTrack(rate, context, requestedDeviceId) }.getOrNull()
-            if (output != null) {
-                audioTrackOutput = output
-                usingNewEngine = true
-                actualBackend = BACKEND_AUDIOTRACK
-                applyNewTuning()
-                newEngine.setPaused(pausedIntent)
-                AppLog.i(TAG, "selected AudioTrack backend started at ${rate}Hz")
-                ensureNewEngineRecoveryMonitor()
-                return true
-            }
-            AppLog.w(TAG, "AudioTrack backend failed; falling back to new-engine Oboe")
-        } else if (backend == BACKEND_AAUDIO) {
-            if (runCatching { newEngine.startAAudio(rate, requestedDeviceId) }.getOrDefault(false)) {
-                if (rateOverride == 0 && !consumeRateMatches(rate)) {
-                    newEngine.stop()
-                    return startSelectedNewEngine(SAFE_RATE)
-                }
-                usingNewEngine = true
-                actualBackend = BACKEND_AAUDIO
-                applyNewTuning()
-                newEngine.setPaused(pausedIntent)
-                AppLog.i(TAG, "selected AAudio backend started at ${newEngine.sampleRate}Hz")
-                ensureNewEngineRecoveryMonitor()
-                return true
-            }
-            AppLog.w(TAG, "AAudio backend failed; falling back to new-engine Oboe")
+        val deviceId = requestedDeviceId
+        val preferred = requestedBackend
+        val candidates = if (preferred == BACKEND_OBOE) {
+            listOf(BACKEND_OBOE)
+        } else {
+            listOf(preferred, BACKEND_OBOE)
         }
 
-        if (runCatching { newEngine.start(rate, requestedDeviceId) }.getOrDefault(false)) {
+        for (candidate in candidates) {
+            newEngine.setBluetoothOutput(bluetoothOutputIntent)
+            if (!startBackend(candidate, rate, deviceId)) {
+                stopNewEngine()
+                continue
+            }
             if (rateOverride == 0 && !consumeRateMatches(rate)) {
-                newEngine.stop()
+                stopNewEngine()
                 return startSelectedNewEngine(SAFE_RATE)
             }
+
             usingNewEngine = true
-            actualBackend = BACKEND_OBOE
+            actualBackend = candidate
+            activeSelectionBackend = preferred
+            activeSelectionDeviceId = deviceId
             applyNewTuning()
             newEngine.setPaused(pausedIntent)
-            AppLog.i(TAG, "new-engine Oboe backend started at ${newEngine.sampleRate}Hz")
+            recoveryEnabled = true
+            AppLog.i(TAG, "new engine started backend=" + candidate +
+                " rate=" + newEngine.sampleRate + "Hz device=" + deviceId)
             ensureNewEngineRecoveryMonitor()
             return true
         }
 
-        AppLog.w(TAG, "new-engine Oboe failed; falling back to legacy Oboe")
-        return startLegacy(restart = false)
+        usingNewEngine = false
+        actualBackend = BACKEND_UNAVAILABLE
+        recoveryEnabled = true
+        AppLog.e(TAG, "all new-engine output backends failed; recovery will retry")
+        ensureNewEngineRecoveryMonitor()
+        return false
     }
 
-    /**
-     * Some devices accept a high output rate (e.g. 192 kHz) yet drain the stream about twice as
-     * fast as the reported rate, which plays audio at double speed. For high rates, measure how
-     * fast the freshly started stream really consumes frames; on a mismatch the caller falls back
-     * to [SAFE_RATE]. Runs on the caller's background thread; normal rates are not checked.
-     */
+    /** Detect device drivers that report a high rate but drain frames at the wrong clock. */
     private fun consumeRateMatches(requested: Int): Boolean {
         if (requested < HIGH_RATE_CHECK_HZ) return true
         return try {
-            Thread.sleep(150) // let the initial buffer pre-fill burst pass
+            Thread.sleep(150)
             val frames0 = newEngine.outputFrames()
             val t0 = System.nanoTime()
             Thread.sleep(500)
             val frames1 = newEngine.outputFrames()
             val t1 = System.nanoTime()
             val nominal = newEngine.sampleRate.coerceAtLeast(1)
-            val ratio = (frames1 - frames0) * 1_000_000_000.0 / (t1 - t0).coerceAtLeast(1L) / nominal
+            val ratio = (frames1 - frames0) * 1_000_000_000.0 /
+                (t1 - t0).coerceAtLeast(1L) / nominal
             val ok = ratio in 0.8..1.25
-            AppLog.i(TAG, "rate check requested=${requested}Hz nominal=${nominal}Hz consumeRatio=${"%.3f".format(ratio)} ok=$ok")
+            AppLog.i(TAG, "rate check requested=" + requested + "Hz nominal=" + nominal +
+                "Hz consumeRatio=" + "%.3f".format(ratio) + " ok=" + ok)
             if (!ok) {
                 rejectedRate = requested
-                AppLog.w(TAG, "${requested}Hz stream drains at ${"%.2f".format(ratio)}x the reported rate; falling back to ${SAFE_RATE}Hz")
+                AppLog.w(TAG, requested.toString() + "Hz output clock mismatch; retrying at " +
+                    SAFE_RATE + "Hz")
             }
             ok
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             true
         }
-    }
-
-    private fun startLegacy(restart: Boolean): Boolean {
-        val ready = runCatching {
-            val state = NativeAudio.nativeGetStreamState()
-            if (!restart && (state == NativeAudio.STREAM_STATE_STARTING ||
-                        state == NativeAudio.STREAM_STATE_STARTED)) {
-                true
-            } else if (legacyStarted || restart) {
-                NativeAudio.nativeRestartOutput()
-            } else {
-                NativeAudio.nativeSetOutputConfig(
-                    preferences.getInt(KEY_RATE, 0),
-                    preferences.getInt(KEY_FORMAT, 0),
-                    preferences.getBoolean(KEY_EXCLUSIVE, false),
-                    false
-                )
-                NativeAudio.nativeStart()
-            }
-        }.getOrDefault(false)
-
-        usingNewEngine = false
-        mixerCrossfadeActive = false
-        legacyStarted = ready
-        actualBackend = if (activeSelectionNewEngine) BACKEND_LEGACY_FALLBACK else BACKEND_LEGACY
-        if (ready) AppLog.i(TAG, "legacy Oboe output active (fallback=${activeSelectionNewEngine})")
-        else AppLog.e(TAG, "legacy Oboe output failed to start")
-        return ready
     }
 
     private fun stopNewEngine() {
@@ -270,56 +206,38 @@ class PlaybackAudioRouter(
     }
 
     private fun stopActiveOutput() {
+        recoveryEnabled = false
         recoveryJob?.cancel()
         recoveryJob = null
-        val wasNew = usingNewEngine || audioTrackOutput != null
-        if (wasNew) stopNewEngine()
-        if (!wasNew && (legacyStarted || actualBackend == BACKEND_LEGACY_FALLBACK ||
-                !requestedNewEngine)) {
-            // The legacy native recovery loop may exist even when nativeStart() returned false.
-            NativeAudio.nativeStop()
-        }
-        legacyStarted = false
+        stopNewEngine()
+        actualBackend = BACKEND_UNAVAILABLE
     }
 
     fun restartOutput(): Boolean {
-        val wantNew = requestedNewEngine
-        val backend = if (wantNew) requestedBackend else BACKEND_LEGACY
-        if (wantNew || wantNew != activeSelectionNewEngine ||
-            (wantNew && backend != activeSelectionBackend)) {
-            stopActiveOutput()
-            activeSelectionNewEngine = wantNew
-            activeSelectionBackend = backend
-            return if (wantNew) startSelectedNewEngine() else startLegacy(restart = false)
-        }
-        return startLegacy(restart = true)
+        stopActiveOutput()
+        return startSelectedNewEngine()
     }
 
     fun setOutputDeviceId(deviceId: Int): Boolean {
         if (deviceId < -1) return false
-        if (!requestedNewEngine) return NativeAudio.nativeSetOutputDeviceId(deviceId)
         val previous = requestedDeviceId
         if (deviceId == previous) return true
         preferences.edit().putInt(KEY_DEVICE_ID, deviceId).apply()
-        if (!usingNewEngine) return true
-        stopNewEngine()
-        val changed = runCatching { startSelectedNewEngine() }.getOrDefault(false)
-        if (changed && usingNewEngine) return true
+        if (!usingNewEngine && !recoveryEnabled) return true
+
+        stopActiveOutput()
+        if (startSelectedNewEngine()) return true
+
         preferences.edit().putInt(KEY_DEVICE_ID, previous).apply()
-        runCatching { startSelectedNewEngine() }
+        stopActiveOutput()
+        startSelectedNewEngine()
         return false
     }
 
     fun setOutputConfig(rate: Int, format: Int, exclusive: Boolean, reopen: Boolean): Boolean {
-        val wantNew = requestedNewEngine
-        val selectedBackend = if (wantNew) requestedBackend else BACKEND_LEGACY
-        val selectionPending = wantNew != activeSelectionNewEngine ||
-            (wantNew && selectedBackend != activeSelectionBackend)
-        if (selectionPending) return true
-        if (!wantNew) {
-            return NativeAudio.nativeSetOutputConfig(rate, format, exclusive, reopen)
-        }
         if (!reopen) return true
+        preferences.edit().putInt(KEY_RATE, rate).putInt(KEY_FORMAT, format)
+            .putBoolean(KEY_EXCLUSIVE, exclusive).apply()
         return restartOutput()
     }
 
@@ -338,32 +256,35 @@ class PlaybackAudioRouter(
 
     fun setPaused(paused: Boolean) {
         pausedIntent = paused
-        if (usingNewEngine) newEngine.setPaused(paused) else NativeAudio.nativeSetPaused(paused)
+        if (usingNewEngine) newEngine.setPaused(paused)
     }
+
     fun setDeckGain(deck: Int, gain: Float) {
-        if (usingNewEngine) {
-            if (!mixerCrossfadeActive) newEngine.setDeckGain(deck, gain)
-        } else NativeAudio.nativeSetGain(deck, gain)
+        if (usingNewEngine && !mixerCrossfadeActive) newEngine.setDeckGain(deck, gain)
     }
+
     fun setNormalizationGain(deck: Int, gain: Float) {
         if (usingNewEngine) newEngine.setNormalizationGain(deck, gain)
-        else NativeAudio.nativeSetNormalizationGain(deck, gain)
     }
+
     fun setMasterGain(gain: Float) {
         masterGainValue = gain
-        if (usingNewEngine) newEngine.setMasterGain(gain) else NativeAudio.nativeSetMasterGain(gain)
+        if (usingNewEngine) newEngine.setMasterGain(gain)
     }
+
     fun setOutputRouteGain(gain: Float) {
-        if (usingNewEngine) newEngine.setRouteGain(gain) else NativeAudio.nativeSetOutputRouteGain(gain)
+        if (usingNewEngine) newEngine.setRouteGain(gain)
     }
+
     fun setBluetoothOutput(enabled: Boolean) {
         bluetoothOutputIntent = enabled
         if (usingNewEngine) newEngine.setBluetoothOutput(enabled)
-        else NativeAudio.nativeSetBluetoothOutput(enabled)
     }
+
     fun setActiveDeck(deck: Int) {
         if (usingNewEngine) newEngine.setActiveDeck(deck)
     }
+
     fun setCrossfade(progress: Float, active: Boolean) {
         if (usingNewEngine) {
             mixerCrossfadeActive = active
@@ -371,12 +292,9 @@ class PlaybackAudioRouter(
         }
     }
 
-    fun hasPendingSelection(): Boolean {
-        val wantNew = requestedNewEngine
-        val backend = if (wantNew) requestedBackend else BACKEND_LEGACY
-        return wantNew != activeSelectionNewEngine ||
-            (wantNew && backend != activeSelectionBackend)
-    }
+    fun hasPendingSelection(): Boolean =
+        !usingNewEngine || activeSelectionBackend != requestedBackend ||
+            activeSelectionDeviceId != requestedDeviceId
 
     fun bufferedFrames(deck: Int): Int =
         if (usingNewEngine) newEngine.bufferedFrames(deck) else 0
@@ -386,8 +304,9 @@ class PlaybackAudioRouter(
         minBufferMs: Int = AudioTuning.values.primeMs.toInt().coerceIn(0, 1_000),
         maxWaitMs: Long = 1_000L,
     ): Boolean {
-        if (!usingNewEngine) return true
+        if (!usingNewEngine) return false
         val required = (sampleRate.coerceAtLeast(1) * minBufferMs / 1_000L).toInt()
+        if (required <= 0) return true
         val attempts = (maxWaitMs / 20L).toInt().coerceAtLeast(1)
         repeat(attempts) {
             if (bufferedFrames(deck) >= required) return true
@@ -398,83 +317,60 @@ class PlaybackAudioRouter(
 
     fun logDiagnostics() {
         if (!usingNewEngine) return
-        AppLog.i(TAG, "diagnostic backend=$actualBackend rate=${sampleRate}Hz")
+        AppLog.i(TAG, "diagnostic backend=" + actualBackend + " rate=" + sampleRate +
+            "Hz device=" + outputDeviceId())
         if (actualBackend == BACKEND_AUDIOTRACK) {
-            AppLog.i(TAG, "AudioTrack buffer=${audioTrackOutput?.bufferSizeInFrames ?: -1}frames underruns=${audioTrackOutput?.underrunCount ?: -1}")
+            AppLog.i(TAG, "AudioTrack buffer=" + (audioTrackOutput?.bufferSizeInFrames ?: -1) +
+                "frames underruns=" + (audioTrackOutput?.underrunCount ?: -1))
         }
         newEngine.logDiagnostics()
     }
 
     fun outputStatusDescription(): String {
-        val selectedBackend = if (requestedNewEngine) requestedBackend else BACKEND_LEGACY
-        val selectionPending = requestedNewEngine != activeSelectionNewEngine ||
-            (requestedNewEngine && selectedBackend != activeSelectionBackend)
-        val pendingNote = if (selectionPending) " · 选择将在暂停后恢复或切歌时应用" else ""
-        val started = if (usingNewEngine) newOutputRunning() else {
-            val state = NativeAudio.nativeGetStreamState()
-            state == NativeAudio.STREAM_STATE_STARTING || state == NativeAudio.STREAM_STATE_STARTED
+        val pendingNote = if (hasPendingSelection()) " · 输出选择将在下一次启动时应用" else ""
+        if (!usingNewEngine || !newOutputRunning()) {
+            return "新引擎输出未启动 · 已选择：" + requestedBackend +
+                " · 设备 " + requestedDeviceId + pendingNote
         }
-        if (!started) {
-            val selectedName = if (requestedNewEngine) "新引擎 / $selectedBackend" else "旧引擎"
-            return "尚未开始播放 · 已选择：$selectedName$pendingNote"
-        }
-
-        if (usingNewEngine) {
-            val metrics = NewAudioEngineNative.metrics()
-            val bufferFrames = audioTrackOutput?.bufferSizeInFrames
-                ?: metrics.getOrElse(4) { 0f }.toInt()
-            val underruns = audioTrackOutput?.underrunCount
-                ?: newEngine.counters().getOrElse(3) { -1L }.toInt()
-            val latency = outputLatencyFrames()
-            val latencyText = if (latency > 0L) "$latency 帧" else "未测量"
-            val rateNote = if (rejectedRate > 0) " · 设备在 ${rejectedRate} Hz 下实际消耗速率异常，已自动回退 48 kHz" else ""
-            return "当前生效：新引擎 · $actualBackend · ${sampleRate} Hz · PCM_FLOAT 32-bit · " +
-                "缓冲 $bufferFrames 帧 · 延迟 $latencyText · 输出欠载 $underruns$rateNote$pendingNote"
-        }
-
-        val formatName = when (NativeAudio.nativeGetOutputFormat()) {
-            1 -> "PCM 16-bit"
-            2 -> "PCM 24-bit"
-            3 -> "PCM 32-bit"
-            else -> "PCM_FLOAT 32-bit"
-        }
-        val engineName = if (actualBackend == BACKEND_LEGACY_FALLBACK) "旧引擎（自动回退）" else "旧引擎"
-        return "当前生效：$engineName · Oboe · ${NativeAudio.nativeGetOutputSampleRate()} Hz · " +
-            "$formatName · ${NativeAudio.nativeGetStreamInfo()}$pendingNote"
+        val metrics = NewAudioEngineNative.metrics()
+        val bufferFrames = audioTrackOutput?.bufferSizeInFrames
+            ?: metrics.getOrElse(4) { 0f }.toInt()
+        val underruns = audioTrackOutput?.underrunCount
+            ?: newEngine.counters().getOrElse(3) { -1L }.toInt()
+        val latency = outputLatencyFrames()
+        val latencyText = if (latency > 0L) latency.toString() + " 帧" else "未测量"
+        val rateNote = if (rejectedRate > 0) {
+            " · 设备在 " + rejectedRate + " Hz 下时钟异常，已自动回退 48 kHz"
+        } else ""
+        return "当前生效：新引擎 · " + actualBackend + " · " + sampleRate +
+            " Hz · PCM_FLOAT 32-bit · 缓冲 " + bufferFrames + " 帧 · 延迟 " +
+            latencyText + " · 输出欠载 " + underruns + rateNote + pendingNote
     }
 
-    fun outputFrames(): Long =
-        if (usingNewEngine) newEngine.outputFrames() else NativeAudio.nativeGetOutputFrames()
+    fun outputFrames(): Long = newEngine.outputFrames()
     fun outputLatencyFrames(): Long =
-        if (usingNewEngine) (audioTrackOutput?.latencyFrames() ?: newEngine.latencyFrames()).toLong()
-        else NativeAudio.nativeGetOutputLatencyFrames()
+        (audioTrackOutput?.latencyFrames() ?: newEngine.latencyFrames()).toLong()
     fun outputSampleRate(): Int = sampleRate
-    fun streamState(): Int =
-        if (usingNewEngine && newOutputRunning()) NativeAudio.STREAM_STATE_STARTED
-        else if (usingNewEngine) 0 else NativeAudio.nativeGetStreamState()
-    fun outputDeviceId(): Int = if (usingNewEngine) {
+    fun streamState(): Int = if (newOutputRunning()) STREAM_STATE_STARTED else STREAM_STATE_STOPPED
+    fun outputDeviceId(): Int =
         audioTrackOutput?.routedDeviceId?.takeIf { it >= 0 } ?: newEngine.outputDeviceId()
-    } else NativeAudio.nativeGetOutputDeviceId()
-    fun outputFormat(): Int = if (usingNewEngine) 0 else NativeAudio.nativeGetOutputFormat()
-    fun outputConfigStatus(): Int = if (usingNewEngine) 0 else NativeAudio.nativeGetOutputConfigStatus()
-    fun streamInfo(): String =
-        if (usingNewEngine) "backend=$actualBackend PCM_FLOAT/32 rate=${sampleRate}Hz"
-        else NativeAudio.nativeGetStreamInfo()
+    fun outputFormat(): Int = 0
+    fun outputConfigStatus(): Int = 0
+    fun streamInfo(): String = "backend=" + actualBackend + " PCM_FLOAT/32 rate=" + sampleRate + "Hz"
     fun underrunFrames(deck: Int): Long =
-        if (usingNewEngine) newEngine.counters().getOrElse(deck) { 0L }
-        else NativeAudio.nativeGetUnderrunFrames(deck)
-    fun deckStats(deck: Int): LongArray =
-        if (usingNewEngine) {
-            val buffered = newEngine.bufferedFrames(deck).toLong()
-            longArrayOf(0L, buffered, buffered)
-        } else NativeAudio.nativeGetDeckStats(deck)
+        newEngine.counters().getOrElse(deck) { 0L }
+    fun deckStats(deck: Int): LongArray {
+        val buffered = newEngine.bufferedFrames(deck).toLong()
+        return longArrayOf(underrunFrames(deck), buffered, buffered)
+    }
     fun outputXRunCount(): Int =
-        if (usingNewEngine) newEngine.counters().getOrElse(3) { -1L }.toInt()
-        else NativeAudio.nativeGetXRunCount()
+        if (actualBackend == BACKEND_AUDIOTRACK) audioTrackOutput?.underrunCount ?: -1
+        else newEngine.counters().getOrElse(3) { -1L }.toInt()
 
     fun stop() = stopActiveOutput()
+
     override fun close() {
-        stop()
+        stopActiveOutput()
         recoveryScope.cancel()
     }
 
@@ -493,10 +389,14 @@ class PlaybackAudioRouter(
         const val BACKEND_OBOE = "oboe"
         const val BACKEND_AAUDIO = "aaudio"
         const val BACKEND_AUDIOTRACK = "audiotrack"
-        const val BACKEND_LEGACY = "legacy"
-        const val BACKEND_LEGACY_FALLBACK = "legacy-fallback"
+        const val BACKEND_UNAVAILABLE = "unavailable"
+        const val STREAM_STATE_STOPPED = 0
+        const val STREAM_STATE_STARTED = 4
         private const val SAFE_RATE = 48_000
         private const val HIGH_RATE_CHECK_HZ = 88_200
+        private const val INITIAL_BACKOFF_MS = 200L
+        private const val MAX_BACKOFF_MS = 2_000L
+        private const val UNAVAILABLE_FAILURE_THRESHOLD = 5
         private const val TAG = "AudioEngineRouter"
     }
 }

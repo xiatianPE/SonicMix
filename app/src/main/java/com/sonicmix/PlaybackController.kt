@@ -18,7 +18,6 @@ import androidx.compose.runtime.*
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.sonicmix.audio.AudioTuning
-import com.sonicmix.audio.NativeAudio
 import com.sonicmix.audio.PlaybackAudioRouter
 import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.Track

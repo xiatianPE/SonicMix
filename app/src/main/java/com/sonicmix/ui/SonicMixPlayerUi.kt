@@ -1286,59 +1286,34 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                        var playbackEngine by remember {
-                            mutableStateOf(audioPreferences.getString("playback_engine", "legacy") ?: "legacy")
-                        }
                         var outputBackend by remember {
                             mutableStateOf(audioPreferences.getString("new_output_backend", "oboe") ?: "oboe")
                         }
-                        val newEngineSelected = playbackEngine == "new"
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Text("播放引擎", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text("默认保留旧引擎。新引擎为实验模式，启动失败会依次回退到 Oboe 和旧引擎。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-                            listOf("legacy" to "旧引擎（默认）", "new" to "新引擎（实验）").forEach { (value, label) ->
+                            Text("新引擎为唯一播放引擎；输出异常时会在后台自动恢复，并按需回退到 Oboe 后端。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                            Text("输出后端", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            listOf(
+                                "oboe" to "Oboe（低延迟回调）",
+                                "aaudio" to "AAudio（原生低延迟回调）",
+                                "audiotrack" to "AudioTrack（独立高优先级线程）"
+                            ).forEach { (value, label) ->
                                 Row(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                         .clickable {
-                                            playbackEngine = value
-                                            audioPreferences.edit().putString("playback_engine", value).apply()
+                                            outputBackend = value
+                                            audioPreferences.edit().putString("new_output_backend", value).apply()
                                         }
                                         .padding(vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    RadioButton(selected = playbackEngine == value, onClick = {
-                                        playbackEngine = value
-                                        audioPreferences.edit().putString("playback_engine", value).apply()
+                                    RadioButton(selected = outputBackend == value, onClick = {
+                                        outputBackend = value
+                                        audioPreferences.edit().putString("new_output_backend", value).apply()
                                     })
                                     Text(label, color = TextMain, fontSize = 13.sp)
                                 }
-                            }
-                            if (newEngineSelected) {
-                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                                Text("新引擎输出后端", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                listOf(
-                                    "oboe" to "Oboe（低延迟回调）",
-                                    "aaudio" to "AAudio（原生低延迟回调）",
-                                    "audiotrack" to "AudioTrack（独立高优先级线程）"
-                                ).forEach { (value, label) ->
-                                    Row(
-                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                outputBackend = value
-                                                audioPreferences.edit().putString("new_output_backend", value).apply()
-                                            }
-                                            .padding(vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        RadioButton(selected = outputBackend == value, onClick = {
-                                            outputBackend = value
-                                            audioPreferences.edit().putString("new_output_backend", value).apply()
-                                        })
-                                        Text(label, color = TextMain, fontSize = 13.sp)
-                                    }
-                                }
-                            } else {
-                                Text("输出后端选择仅对新引擎生效；旧引擎继续使用原有 Oboe 输出。", color = Muted, fontSize = 11.sp)
                             }
                             Spacer(Modifier.height(6.dp))
                             Text("切换在暂停后恢复播放或切歌时生效，不会在播放过程中热切换。", color = DeckB, fontSize = 11.sp)
