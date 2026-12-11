@@ -114,6 +114,11 @@ assert "audioEngine.restartOutput()" in route_rebuild
 assert "deck(activeDeck).start(heldTrack.uri, resumePosition)" in route_rebuild
 assert "awaitDeckReady(activeDeck" in route_rebuild
 assert "outputSampleRate()" in route_rebuild and "positionAnchorFrames" in route_rebuild
+recovery_rebuild = function_body(controller, "private fun rebuildDeckAfterOutputRecovery")
+assert "deckA.stopAndJoin()" in recovery_rebuild and "deckB.stopAndJoin()" in recovery_rebuild
+assert "audioEngine.clearDeck(0)" in recovery_rebuild and "audioEngine.clearDeck(1)" in recovery_rebuild
+assert "awaitDeckReady(activeDeck" in recovery_rebuild
+assert "outputDeckRebuildPending = true" in controller
 assert "suspend fun stopAndJoin()" in deck_source and "active?.cancelAndJoin()" in deck_source
 
 # AudioTrack route teardown must not let a platform write exception escape its worker.
