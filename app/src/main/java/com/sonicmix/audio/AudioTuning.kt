@@ -4,8 +4,8 @@ import android.content.Context
 import kotlin.math.pow
 
 /**
- * Developer-mode audio tuning. One immutable snapshot ([Values]) is published atomically; native
- * parameters are pushed on every change and the controller re-applies normalization via [onChanged].
+ * Developer-mode audio tuning. One immutable snapshot ([Values]) is published atomically;
+ * the active playback router applies engine parameters and refreshes normalization via [onChanged].
  */
 object AudioTuning {
     data class Values(
@@ -87,7 +87,6 @@ object AudioTuning {
             releaseMs = p.getFloat("releaseMs", d.releaseMs),
             primeMs = p.getFloat("primeMs", d.primeMs),
         )
-        applyNative()
     }
 
     /** Publish new values, push the native ones, persist, and notify the controller. */
@@ -114,11 +113,4 @@ object AudioTuning {
         onChanged?.invoke()
     }
 
-    fun applyNative() {
-        val v = values
-        NativeAudio.nativeSetLimiterEnabled(v.limiterEnabled)
-        NativeAudio.nativeSetLimiterParams(v.ceilingDb, v.kneeDb, v.attackMs, v.releaseMs)
-        NativeAudio.nativeSetGlobalGainDb(v.globalGainDb)
-        NativeAudio.nativeSetPrimeMs(v.primeMs)
-    }
 }

@@ -24,7 +24,7 @@ void GainLimiter::process(float* samples,uint32_t count) noexcept {
  const bool enabled=enabled_.load(std::memory_order_relaxed);
  releaseCoef_=1.f-std::exp(-1.f/(releaseMs_.load(std::memory_order_relaxed)*0.001f*static_cast<float>(rate)));
  const uint32_t L=look_,frames=count/2;
- uint64_t hits=0;float maxDb=maxDb_.load(std::memory_order_relaxed);
+ uint64_t hits=0;float maxDb=maxDb_.load(std::memory_order_relaxed);float chunkMinGain=1.f;
  for(uint32_t f=0;f<frames;f++){
   float l=samples[f*2],r=samples[f*2+1];
   if(!std::isfinite(l))l=0.f;
@@ -47,6 +47,7 @@ void GainLimiter::process(float* samples,uint32_t count) noexcept {
   smooth_[sm]=limited;
   float gain=static_cast<float>(sum_/L);
   if(gain>1.f)gain=1.f;
+  chunkMinGain=std::min(chunkMinGain,gain);
   const uint32_t w=sm*2;
   delay_[w]=l;delay_[w+1]=r;
   const uint32_t rd=((sm+1)%L)*2;
@@ -67,5 +68,7 @@ void GainLimiter::process(float* samples,uint32_t count) noexcept {
  }
  if(enabled)triggers_.fetch_add(hits,std::memory_order_relaxed);
  maxDb_.store(maxDb,std::memory_order_relaxed);
+ float previous=minGainUi_.load(std::memory_order_relaxed);
+ while(chunkMinGain<previous&&!minGainUi_.compare_exchange_weak(previous,chunkMinGain,std::memory_order_relaxed)){}
 }
 }

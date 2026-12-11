@@ -33,6 +33,7 @@ object NewAudioEngineNative {
     external fun isStarted(): Boolean
     external fun metrics(): FloatArray
     external fun counters(): LongArray
+    external fun takeLimiterMinGain(): Float
     external fun bufferedFrames(deck: Int): Int
 }
 
@@ -98,6 +99,7 @@ class NewAudioEngine : PcmDeckOutput {
     fun isStarted() = NewAudioEngineNative.isStarted()
     fun bufferedFrames(deck: Int) = NewAudioEngineNative.bufferedFrames(deck)
     fun counters() = NewAudioEngineNative.counters()
+    fun takeLimiterMinGain() = NewAudioEngineNative.takeLimiterMinGain()
 
     private var lastDiagFrames = -1L
     private var lastDiagNs = 0L

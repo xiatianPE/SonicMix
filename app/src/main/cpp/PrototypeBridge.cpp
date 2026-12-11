@@ -84,3 +84,7 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_bufferedFrames(JNIEnv*,jobject,jint deck){
  return static_cast<jint>(engine.bufferedFrames(deck));
 }
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_sonicmix_audio_NewAudioEngineNative_takeLimiterMinGain(JNIEnv*,jobject){
+ return engine.takeLimiterMinGainForUi();
+}
