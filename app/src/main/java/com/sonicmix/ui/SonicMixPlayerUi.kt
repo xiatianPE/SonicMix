@@ -158,7 +158,7 @@ fun SonicMixPlayerUi(
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
     var showLyrics by ui::showLyrics
     var showOutputDeviceMenu by remember { mutableStateOf(false) }
-    var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(audioPreferences.getInt("out_device_id", -1)) }
+    var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE).getInt("out_device_id", -1)) }
     var switchingOutputDevice by remember { mutableStateOf(false) }
     val uiScope = rememberCoroutineScope()
     var lyricsReload by remember { mutableIntStateOf(0) }
