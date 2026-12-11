@@ -96,24 +96,30 @@ class AudioTrackOutput(
 
     private fun writeLoop() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-        while (running.get()) {
-            pcm.clear()
-            if (!NewAudioEngineNative.pull(pcm, framesPerWrite)) {
-                failureCode.compareAndSet(0, -1)
-                running.set(false)
-                break
-            }
-            pcm.position(0)
-            pcm.limit(framesPerWrite * 2 * Float.SIZE_BYTES)
-            while (running.get() && pcm.hasRemaining()) {
-                val written = track.write(pcm, pcm.remaining(), AudioTrack.WRITE_BLOCKING)
-                if (written <= 0) {
-                    failureCode.compareAndSet(0, written)
-                    running.set(false)
+        try {
+            while (running.get()) {
+                pcm.clear()
+                if (!NewAudioEngineNative.pull(pcm, framesPerWrite)) {
+                    failureCode.compareAndSet(0, -1)
                     break
                 }
-                framesWritten.addAndGet((written / (2 * Float.SIZE_BYTES)).toLong())
+                pcm.position(0)
+                pcm.limit(framesPerWrite * 2 * Float.SIZE_BYTES)
+                while (running.get() && pcm.hasRemaining()) {
+                    val written = track.write(pcm, pcm.remaining(), AudioTrack.WRITE_BLOCKING)
+                    if (written <= 0) {
+                        failureCode.compareAndSet(0, written)
+                        break
+                    }
+                    framesWritten.addAndGet((written / (2 * Float.SIZE_BYTES)).toLong())
+                }
             }
+        } catch (_: Throwable) {
+            // Route teardown can race a blocking write. Treat platform exceptions as
+            // a recoverable backend failure instead of letting the worker crash the process.
+            failureCode.compareAndSet(0, -2)
+        } finally {
+            running.set(false)
         }
     }
 
@@ -123,7 +129,14 @@ class AudioTrackOutput(
         // track never drains, so flush to release it instead of waiting out the join timeout.
         runCatching { track.pause(); track.flush() }
         worker?.let { thread ->
-            if (thread !== Thread.currentThread()) runCatching { thread.join(500) }
+            if (thread !== Thread.currentThread()) {
+                runCatching { thread.join(1_000) }
+                if (thread.isAlive) {
+                    thread.interrupt()
+                    runCatching { track.stop() }
+                    runCatching { thread.join(1_000) }
+                }
+            }
         }
     }
 
