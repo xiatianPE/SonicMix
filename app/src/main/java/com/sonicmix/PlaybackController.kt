@@ -1497,12 +1497,20 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val track = tracks.getOrNull(index)
         val heldPosition = positionMs
         val requestGeneration = playRequestId
+        val preparationToCancel = mixPreparationJob
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            preparationToCancel?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+        }
         isPlaying = false
         lastClock = 0L
         audioEngine.setPaused(true)
         status = "正在恢复解码器…"
         activityScope.launch {
             try {
+                preparationToCancel?.cancelAndJoin()
                 deckA.stopAndJoin()
                 deckB.stopAndJoin()
                 if (requestGeneration != playRequestId || index != currentIndex) return@launch
