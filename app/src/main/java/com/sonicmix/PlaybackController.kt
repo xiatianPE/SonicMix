@@ -1887,10 +1887,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         lastClock = 0L
         audioEngine.setPaused(true)
         seekRequestId++
-        deckA.stop()
-        deckB.stop()
-        audioEngine.clearDeck(0)
-        audioEngine.clearDeck(1)
         deckTrackIds[0] = null
         deckTrackIds[1] = null
         isMixing = false
@@ -1910,6 +1906,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
         activityScope.launch {
             try {
+                // Join both producers before clearing their SPSC rings. A plain cancel()
+                // can leave a decoder briefly writing stale-rate PCM into the new route.
+                deckA.stopAndJoin()
+                deckB.stopAndJoin()
+                audioEngine.clearDeck(0)
+                audioEngine.clearDeck(1)
                 val restarted = withContext(Dispatchers.IO) { audioEngine.restartOutput() }
                 if (!restarted) {
                     AppLog.w("路由", "输出设备切换后重建失败")
