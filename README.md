@@ -67,10 +67,10 @@ The workflow checks out the committed wrapper, installs JDK 17, Android SDK Plat
 - Oboe and native AAudio callbacks pull from the same new-engine renderer. Neither callback nor the renderer allocates, locks, logs or calls JNI.
 - JNI receives a reused direct `ByteBuffer`; the previous `FloatArray` pin/copy path is removed.
 - Decoder output supports PCM 16-bit, float and packed 24-bit. Channel conversion folds mono to stereo and downmixes multichannel layouts.
-- A stateful 32-tap windowed-sinc FIR converts decoded PCM to 48 kHz. Its phase and history are retained between MediaCodec output buffers.
+- A stateful 32-tap windowed-sinc FIR converts decoded PCM to the active output sample rate. Its phase and history are retained between MediaCodec output buffers.
 - The output bus has a stereo-linked, preallocated look-ahead limiter with configurable ceiling, knee, attack and release; its processing path is allocation- and lock-free.
 - Ring-buffer underruns are counted in native code and periodically logged from the Kotlin control thread.
-- Audio focus supports pause, duck and resume. Becoming-noisy pauses playback; audio-device changes request an Oboe stream restart.
+- Audio focus supports pause, duck and resume. Becoming-noisy pauses playback; audio-device changes are handled by the active output router and reopen the selected backend when needed.
 - `PlaybackAudioRouter` is the sole output owner and always uses the new PCM engine. The old native engine, JNI bridge and `NativeAudio` Kotlin facade have been removed from the source tree and CMake target.
 - Output recovery is owned by a Kotlin `CoroutineScope` on `Dispatchers.IO`; it retries failed starts and disconnected streams with exponential backoff from 200 ms up to 2 s. After five consecutive failures it reports output unavailable while continuing to retry; a successful open resets the failure counter.
 - The recovery monitor preserves the paused/playing intent and selected backend/device. Oboe remains the default backend; AAudio and AudioTrack can fall back to Oboe when their requested backend cannot start. The AudioTrack backend is pulled by a dedicated audio-priority worker.
