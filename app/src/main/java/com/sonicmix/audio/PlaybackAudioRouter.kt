@@ -4,13 +4,22 @@ import android.content.SharedPreferences
 import com.sonicmix.AppLog
 import com.sonicmix.playback.PcmDeckOutput
 import java.nio.ByteBuffer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 /** Single output-routing facade used by PlaybackController and both decoder Decks. */
 class PlaybackAudioRouter(
     private val preferences: SharedPreferences
 ) : PcmDeckOutput, AutoCloseable {
     private val newEngine = NewAudioEngine()
+    private val recoveryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var recoveryJob: Job? = null
+    @Volatile private var outputRecoveryListener: ((state: Int, consecutiveFailures: Int) -> Unit)? = null
 
     val requestedNewEngine: Boolean
         get() = preferences.getString(KEY_ENGINE, ENGINE_LEGACY) == ENGINE_NEW
@@ -67,7 +76,35 @@ class PlaybackAudioRouter(
 
     /** Keeps playback recovery notifications behind the router instead of exposing the legacy JNI bridge. */
     fun setOutputRecoveryListener(listener: ((state: Int, consecutiveFailures: Int) -> Unit)?) {
+        outputRecoveryListener = listener
         NativeAudio.setOutputRecoveryListener(listener)
+    }
+
+    /** Recover a failed experimental backend away from its audio thread. */
+    private fun ensureNewEngineRecoveryMonitor() {
+        if (recoveryJob?.isActive == true) return
+        recoveryJob = recoveryScope.launch {
+            var failures = 0
+            var backoffMs = 200L
+            while (isActive && usingNewEngine) {
+                delay(250L)
+                if (!usingNewEngine || newOutputRunning()) continue
+                outputRecoveryListener?.invoke(OUTPUT_RECOVERY_RECOVERING, failures + 1)
+                val recovered = runCatching { startSelectedNewEngine() }.getOrDefault(false)
+                if (recovered && usingNewEngine && newOutputRunning()) {
+                    failures = 0
+                    backoffMs = 200L
+                    outputRecoveryListener?.invoke(OUTPUT_RECOVERY_AVAILABLE, 0)
+                } else {
+                    failures++
+                    if (failures == 5) {
+                        outputRecoveryListener?.invoke(OUTPUT_RECOVERY_UNAVAILABLE, failures)
+                    }
+                    delay(backoffMs)
+                    backoffMs = (backoffMs * 2L).coerceAtMost(2_000L)
+                }
+            }
+        }
     }
 
     fun ensureStarted(): Boolean {
@@ -122,6 +159,7 @@ class PlaybackAudioRouter(
                 applyNewTuning()
                 newEngine.setPaused(pausedIntent)
                 AppLog.i(TAG, "selected AudioTrack backend started at ${rate}Hz")
+                ensureNewEngineRecoveryMonitor()
                 return true
             }
             AppLog.w(TAG, "AudioTrack backend failed; falling back to new-engine Oboe")
@@ -136,6 +174,7 @@ class PlaybackAudioRouter(
                 applyNewTuning()
                 newEngine.setPaused(pausedIntent)
                 AppLog.i(TAG, "selected AAudio backend started at ${newEngine.sampleRate}Hz")
+                ensureNewEngineRecoveryMonitor()
                 return true
             }
             AppLog.w(TAG, "AAudio backend failed; falling back to new-engine Oboe")
@@ -151,6 +190,7 @@ class PlaybackAudioRouter(
             applyNewTuning()
             newEngine.setPaused(pausedIntent)
             AppLog.i(TAG, "new-engine Oboe backend started at ${newEngine.sampleRate}Hz")
+            ensureNewEngineRecoveryMonitor()
             return true
         }
 
@@ -225,6 +265,8 @@ class PlaybackAudioRouter(
     }
 
     private fun stopActiveOutput() {
+        recoveryJob?.cancel()
+        recoveryJob = null
         val wasNew = usingNewEngine || audioTrackOutput != null
         if (wasNew) stopNewEngine()
         if (!wasNew && (legacyStarted || actualBackend == BACKEND_LEGACY_FALLBACK ||
