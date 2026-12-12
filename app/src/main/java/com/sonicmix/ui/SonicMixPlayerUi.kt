@@ -281,7 +281,7 @@ fun SonicMixPlayerUi(
     }
     val lyricsResult by lyricsResultState
     val lyricsLoading by lyricsLoadingState
-    LaunchedEffect(current?.id, lyricsReload) {
+    LaunchedEffect(current?.id, lyricsReload, onlineLyricsEnabled) {
         // 请求代次用于隔离被取消但仍在执行阻塞网络读取的旧请求，防止旧请求提前关闭新请求的 loading / 覆盖新结果。
         val requestGeneration = ++lyricsRequestGeneration
         val track = current
