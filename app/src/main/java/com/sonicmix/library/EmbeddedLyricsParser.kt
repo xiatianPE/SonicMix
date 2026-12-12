@@ -1,7 +1,6 @@
 package com.sonicmix.library
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
@@ -13,19 +12,8 @@ import kotlin.math.max
  * The retriever is always created and released on the caller's IO dispatcher.
  */
 internal object EmbeddedLyricsParser {
-    fun read(context: Context, track: Track): LyricsResult? {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(context, track.uri)
-            val raw = retriever.extractMetadata("lyrics")
-                ?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-            parse(raw)
-        } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { retriever.release() }
-        }
-    }
+    /** Android MediaMetadataRetriever exposes no public lyrics metadata key. */
+    fun read(context: Context, track: Track): LyricsResult? = null
 
     fun readSidecar(track: Track): LyricsResult? {
         val path = track.filePath
