@@ -1,6 +1,7 @@
 package com.sonicmix.library
 
 import android.content.Context
+import com.sonicmix.AppLog
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -20,7 +21,9 @@ internal object EmbeddedTagReader {
     /** 返回所有找到的歌词文本（可能是 LRC / TTML / 纯文本），带时间轴的排在前面。 */
     fun read(context: Context, track: Track): List<String> {
         val found = ArrayList<String>()
-        val pfd = runCatching { context.contentResolver.openFileDescriptor(track.uri, "r") }.getOrNull()
+        val pfdResult = runCatching { context.contentResolver.openFileDescriptor(track.uri, "r") }
+        val pfd = pfdResult.getOrNull()
+        if (pfd == null) AppLog.w("歌词", "内嵌：无法通过 URI 打开音频（${pfdResult.exceptionOrNull()}），改用路径 ${track.filePath}")
         if (pfd != null) {
             pfd.use { desc -> FileInputStream(desc.fileDescriptor).use { found += readChannel(it.channel) } }
         } else {
@@ -29,8 +32,10 @@ internal object EmbeddedTagReader {
                 FileInputStream(file).use { found += readChannel(it.channel) }
             }
         }
-        return found.map { it.trim('\uFEFF', '\u0000') }.filter { it.isNotBlank() }
+        val result = found.map { it.trim('\uFEFF', '\u0000') }.filter { it.isNotBlank() }
             .sortedByDescending { looksTimed(it) }
+        AppLog.i("歌词", "内嵌：共找到 ${result.size} 段歌词文本" + result.firstOrNull()?.let { "，首段开头：" + it.take(40).replace("\n", " ") }.orEmpty())
+        return result
     }
 
     private val TIMED = Regex("\\[\\d{1,3}:\\d{2}")
@@ -41,13 +46,15 @@ internal object EmbeddedTagReader {
     private fun readChannel(ch: FileChannel): List<String> {
         val out = ArrayList<String>()
         var audioStart = 0L
-        val head = readAt(ch, 0, 10) ?: return out
+        val head = readAt(ch, 0, 10)
+        if (head == null) { AppLog.w("歌词", "内嵌：文件头读取失败（文件为空或无法读取）"); return out }
         if (head[0] == 'I'.code.toByte() && head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte()) {
             val tagSize = synchsafe(head, 6)
             runCatching { out += readId3(ch, head, tagSize) }
             audioStart = 10L + tagSize + (if ((head[5].toInt() and 0x10) != 0) 10 else 0)
         }
         val sig = readAt(ch, audioStart, 8)
+        AppLog.i("歌词", "内嵌：文件头 = " + (sig?.let { String(it, 0, 4, Charsets.ISO_8859_1).filter { c -> c.code in 32..126 } + "/" + String(it, 4, 4, Charsets.ISO_8859_1).filter { c -> c.code in 32..126 } } ?: "读取失败") + "，ID3 起始偏移 = $audioStart")
         if (sig != null) {
             if (String(sig, 0, 4, Charsets.ISO_8859_1) == "fLaC") {
                 runCatching { out += readFlac(ch, audioStart + 4) }
@@ -96,6 +103,7 @@ internal object EmbeddedTagReader {
             val eq = entry.indexOf('=')
             if (eq <= 0) continue
             val key = entry.substring(0, eq).uppercase().replace(" ", "")
+            AppLog.i("歌词", "内嵌：Vorbis 标签 $key（${entry.length - eq - 1} 字符）")
             if (key.startsWith("LYRIC") || key == "UNSYNCEDLYRICS" || key == "SYNCEDLYRICS" || key == "LYRICSTTML") {
                 out += entry.substring(eq + 1)
             }
@@ -124,6 +132,7 @@ internal object EmbeddedTagReader {
             if (fh[0].toInt() == 0) break
             val id = String(fh, 0, idLen, Charsets.ISO_8859_1)
             if (!id.all { it.isUpperCase() || it.isDigit() }) break
+            if (id == "USLT" || id == "SYLT" || id == "TXXX") AppLog.i("歌词", "内嵌：ID3 帧 $id")
             val size = when (version) {
                 2 -> ((fh[3].toInt() and 0xFF) shl 16) or ((fh[4].toInt() and 0xFF) shl 8) or (fh[5].toInt() and 0xFF)
                 3 -> beInt(fh, 4)
