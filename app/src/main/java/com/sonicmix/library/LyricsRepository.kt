@@ -63,8 +63,8 @@ fun List<LyricLine>.activeIndexAt(positionMs: Long): Int {
 }
 
 /**
- * 歌词来源优先级：本地 LRC（含同名译文文件）> 本地缓存 > 在线（LRCLIB 与网易云并行请求，
- * 网易云带译文时优先，保证双语；否则用 LRCLIB）。
+ * 歌词来源优先级：音频内嵌标签 > 同名 TTML/LRC 文件 > 本地缓存 > 可选在线源。
+ * 在线源由设置开关控制；关闭时不会发起网络请求。
  */
 object LyricsRepository {
     private const val CACHE_DIR = "lyrics-cache-v5" // v5：内嵌歌词与 TTML 逐字时间轴
@@ -98,7 +98,7 @@ object LyricsRepository {
         val key = preloadKey(track)
         if (preloaded.containsKey(key)) return
         val result = loadUncached(context, track, allowOnline)
-        preloaded[key] = result
+        if (!result.isEmpty) preloaded[key] = result
         while (preloaded.size > 4) {
             val oldest = preloaded.keys.firstOrNull() ?: break
             preloaded.remove(oldest)
@@ -107,6 +107,8 @@ object LyricsRepository {
 
     private suspend fun loadUncached(context: Context, track: Track, allowOnline: Boolean): LyricsResult {
         runCatchingCancellable { EmbeddedLyricsParser.read(context, track) }
+            .getOrNull()?.takeUnless { it.isEmpty }?.let { return it }
+        runCatchingCancellable { EmbeddedLyricsParser.readSidecar(track) }
             .getOrNull()?.takeUnless { it.isEmpty }?.let { return it }
         runCatchingCancellable { loadLocalLrc(track) }.getOrNull()?.let { return it }
         runCatchingCancellable { loadCache(context, track) }.getOrNull()?.let { return it }
