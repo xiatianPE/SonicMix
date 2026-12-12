@@ -93,6 +93,8 @@ object LyricsRepository {
         return loadUncached(context, track, allowOnline)
     }
 
+    fun peekPreloaded(track: Track): LyricsResult? = preloaded[preloadKey(track)]
+
     /** 在当前歌曲播放期间准备下一首歌词；结果按曲目身份缓存，切歌时直接交付。 */
     suspend fun preload(context: Context, track: Track, allowOnline: Boolean = true) {
         val key = preloadKey(track)
