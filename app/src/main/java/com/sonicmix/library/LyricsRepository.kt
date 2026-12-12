@@ -16,6 +16,7 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import kotlin.math.abs
+import java.util.concurrent.ConcurrentHashMap
 
 data class LyricWord(
     val timeMs: Long,
@@ -66,12 +67,13 @@ fun List<LyricLine>.activeIndexAt(positionMs: Long): Int {
  * 网易云带译文时优先，保证双语；否则用 LRCLIB）。
  */
 object LyricsRepository {
-    private const val CACHE_DIR = "lyrics-cache-v4" // v4 逐字增加时长/空格信息；旧缓存自然失效
+    private const val CACHE_DIR = "lyrics-cache-v5" // v5：内嵌歌词与 TTML 逐字时间轴
+    private val preloaded = ConcurrentHashMap<String, LyricsResult>()
     private const val BROWSER_UA =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
     private val TIME_TAG = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
-    private val WORD_TAG = Regex("<\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?>") // 逐字 LRC 的 <mm:ss.xx>
+    private val WORD_TAG = Regex("<(?:\\d{1,3}:)?\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?>") // 增强 LRC 逐字标签，支持 mm:ss 与 hh:mm:ss
     private val QUOTED_PAIR = Regex("^「(.+?)」\\s*(?:/|／|｜|\\|)?\\s*「(.+?)」$")
     // 只在「前后有空格的 / |」或全角 ／｜ 处拆分，避免把 AC/DC、1/2 这类误拆
     private val INLINE_SPLIT = Regex("\\s+[/|]\\s+|\\s*[｜／]\\s*")
@@ -83,11 +85,37 @@ object LyricsRepository {
         "_trans.lrc", "_tr.lrc", ".translation.lrc", ".tlrc"
     )
 
-    suspend fun load(context: Context, track: Track): LyricsResult {
+    private fun preloadKey(track: Track): String =
+        "${track.id}|${track.filePath}|${track.modifiedTimeSec}"
+
+    suspend fun load(context: Context, track: Track, allowOnline: Boolean = true): LyricsResult {
+        preloaded.remove(preloadKey(track))?.let { return it }
+        return loadUncached(context, track, allowOnline)
+    }
+
+    /** 在当前歌曲播放期间准备下一首歌词；结果按曲目身份缓存，切歌时直接交付。 */
+    suspend fun preload(context: Context, track: Track, allowOnline: Boolean = true) {
+        val key = preloadKey(track)
+        if (preloaded.containsKey(key)) return
+        val result = loadUncached(context, track, allowOnline)
+        preloaded[key] = result
+        while (preloaded.size > 4) {
+            val oldest = preloaded.keys.firstOrNull() ?: break
+            preloaded.remove(oldest)
+        }
+    }
+
+    private suspend fun loadUncached(context: Context, track: Track, allowOnline: Boolean): LyricsResult {
+        runCatchingCancellable { EmbeddedLyricsParser.read(context, track) }
+            .getOrNull()?.takeUnless { it.isEmpty }?.let { return it }
         runCatchingCancellable { loadLocalLrc(track) }.getOrNull()?.let { return it }
         runCatchingCancellable { loadCache(context, track) }.getOrNull()?.let { return it }
+        if (!allowOnline) return LyricsResult(emptyList(), false, "未找到本地歌词")
         return loadOnline(context, track)
     }
+
+    /** 给内嵌歌词解析器使用：支持标准 LRC 与增强逐字时间标签。 */
+    internal fun parseEmbeddedLrc(raw: String): List<LyricLine> = parseLrc(raw, splitInline = false)
 
     // ───────────────────────── 本地 ─────────────────────────
 
@@ -365,18 +393,24 @@ object LyricsRepository {
     }
 
     private fun parseTagTime(tag: String): Long? {
-        val parts = tag.removePrefix("<").removeSuffix(">").split(':', '.')
-        if (parts.size < 2) return null
-        val minutes = parts[0].toLongOrNull() ?: return null
-        val seconds = parts[1].toLongOrNull() ?: return null
-        val fractionRaw = parts.getOrNull(2).orEmpty()
+        val clock = tag.removePrefix("<").removeSuffix(">")
+        val timeAndFraction = clock.split('.', ':')
+        if (timeAndFraction.size < 2) return null
+        val fractionRaw = if (clock.contains('.')) timeAndFraction.last() else ""
+        val timeParts = if (clock.contains('.')) timeAndFraction.dropLast(1) else timeAndFraction
+        val values = timeParts.map { it.toLongOrNull() ?: return null }
+        val seconds = when (values.size) {
+            2 -> values[0] * 60L + values[1]
+            3 -> values[0] * 3_600L + values[1] * 60L + values[2]
+            else -> return null
+        }
         val fraction = when (fractionRaw.length) {
             0 -> 0L
             1 -> (fractionRaw.toLongOrNull() ?: 0L) * 100L
             2 -> (fractionRaw.toLongOrNull() ?: 0L) * 10L
-            else -> fractionRaw.toLongOrNull() ?: 0L
+            else -> fractionRaw.take(3).toLongOrNull() ?: 0L
         }
-        return (minutes * 60L + seconds) * 1_000L + fraction
+        return seconds * 1_000L + fraction
     }
 
     private fun parseTranslationLrc(raw: String): List<Pair<Long, String>> =
