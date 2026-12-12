@@ -182,13 +182,15 @@ fun SonicMixPlayerUi(
     var lyricsRequestGeneration by remember { mutableIntStateOf(0) }
     // 原始歌词状态 + “这份歌词属于哪一首歌”。真正给界面用的 lyricsResult / lyricsLoading 在下面派生，
     // 保证切歌的第一帧（加载协程还没来得及清空）也绝不会把上一首的歌词显示到新歌上。
-    var lyricsRaw by remember(currentSong?.id) {
+    // 注意：这三个状态不能按曲目 key 重建。下面的 derivedStateOf 只在首次组合时捕获状态对象，
+    // 一旦换歌后重建，它读的就是旧对象，表现为「歌词一直转圈」。换歌时由加载协程负责重置。
+    var lyricsRaw by remember {
         mutableStateOf(currentSong?.let { LyricsRepository.peekPreloaded(it) } ?: NoLyrics)
     }
-    var lyricsRawLoading by remember(currentSong?.id) {
+    var lyricsRawLoading by remember {
         mutableStateOf(currentSong != null && LyricsRepository.peekPreloaded(currentSong) == null)
     }
-    var lyricsOwnerId by remember(currentSong?.id) {
+    var lyricsOwnerId by remember {
         mutableLongStateOf(currentSong?.id ?: Long.MIN_VALUE)
     }
     var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
@@ -329,6 +331,7 @@ fun SonicMixPlayerUi(
                         forceRefresh = forceRefresh
                     )
                 }
+                com.sonicmix.AppLog.i("歌词", "界面收到结果：${loaded.source}，${loaded.lines.size} 行，同步=${loaded.synced}，有效请求=${requestGeneration == lyricsRequestGeneration}")
                 if (requestGeneration == lyricsRequestGeneration) lyricsRaw = loaded
             }
         } catch (cancelled: CancellationException) {
