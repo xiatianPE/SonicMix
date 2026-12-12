@@ -160,9 +160,17 @@ object LyricsRepository {
             return null
         }
 
-        accept(runCatchingCancellable { EmbeddedLyricsParser.read(context, track) }.getOrNull())?.let { return it }
-        accept(runCatchingCancellable { EmbeddedLyricsParser.readSidecar(track) }.getOrNull())?.let { return it }
-        accept(runCatchingCancellable { loadLocalLrc(track) }.getOrNull())?.let { return it }
+        com.sonicmix.AppLog.i(TAG, "开始加载：${track.title} - ${track.artist}，路径=${track.filePath}，模式=${mode.key}，联网=$allowOnline，强制刷新=$forceRefresh")
+        val embedded = runCatchingCancellable { EmbeddedLyricsParser.read(context, track) }
+        embedded.exceptionOrNull()?.let { com.sonicmix.AppLog.e(TAG, "内嵌歌词读取异常：$it") }
+        accept(embedded.getOrNull())?.let { return it }
+        val sidecarTtml = runCatchingCancellable { EmbeddedLyricsParser.readSidecar(track) }
+        sidecarTtml.exceptionOrNull()?.let { com.sonicmix.AppLog.e(TAG, "同名 TTML 读取异常：$it") }
+        accept(sidecarTtml.getOrNull())?.let { return it }
+        val localLrc = runCatchingCancellable { loadLocalLrc(track) }
+        localLrc.exceptionOrNull()?.let { com.sonicmix.AppLog.e(TAG, "本地 LRC 读取异常：$it") }
+        if (localLrc.getOrNull() == null) com.sonicmix.AppLog.i(TAG, "本地 LRC：未找到或无权限读取")
+        accept(localLrc.getOrNull())?.let { return it }
         if (!forceRefresh) {
             accept(runCatchingCancellable { loadCache(context, track, mode) }.getOrNull())?.let { return it }
         }
@@ -440,7 +448,12 @@ object LyricsRepository {
             "https://music.163.com/api/search/get/web?csrf_token=&type=1&offset=0&total=true&limit=15&s=${encode(keyword)}",
             NETEASE_HEADERS
         ) ?: return null
-        val songs = search.optJSONObject("result")?.optJSONArray("songs") ?: return null
+        val songs = search.optJSONObject("result")?.optJSONArray("songs")
+        if (songs == null) {
+            com.sonicmix.AppLog.w(TAG, "网易云搜索无结果，响应开头：" + search.toString().take(160))
+            return null
+        }
+        com.sonicmix.AppLog.i(TAG, "网易云搜索「$keyword」返回 ${songs.length()} 首")
 
         val titleN = norm(title)
         val artistN = norm(track.artist)
@@ -506,9 +519,16 @@ object LyricsRepository {
                 headers.forEach { (key, value) -> setRequestProperty(key, value) }
             }
             try {
-                return if (connection.responseCode !in 200..299) null
-                else connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val code = connection.responseCode
+                if (code !in 200..299) {
+                    com.sonicmix.AppLog.w(TAG, "HTTP $code ← ${url.substringBefore('?').take(90)}")
+                    return null
+                }
+                val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                com.sonicmix.AppLog.i(TAG, "HTTP $code（${text.length} 字符）← ${url.substringBefore('?').take(90)}")
+                return text
             } catch (e: java.io.IOException) {
+                com.sonicmix.AppLog.w(TAG, "网络错误 ${e.javaClass.simpleName}: ${e.message} ← ${url.substringBefore('?').take(90)}")
                 lastError = e
             } finally {
                 connection.disconnect()
