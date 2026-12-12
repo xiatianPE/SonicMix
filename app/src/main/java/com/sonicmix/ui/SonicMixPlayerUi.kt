@@ -255,9 +255,22 @@ fun SonicMixPlayerUi(
         }
     }
     // 派生：歌词只在“属于当前曲目”时才可见；否则一律视为空 + 加载中
-    val lyricsFresh = current != null && lyricsOwnerId == current.id
-    val lyricsResult = if (lyricsFresh) lyricsRaw else NoLyrics
-    val lyricsLoading = current != null && (!lyricsFresh || lyricsRawLoading)
+    // 必须是“读 State 的派生值”而不是在这里算好的普通值：歌词页在子组合里，
+    // 捕获普通值会停在旧值（表现为一直转圈 / 歌词出不来）；委托属性捕获的是 State，读取始终是最新的。
+    val lyricsResultState = remember {
+        derivedStateOf {
+            val id = currentState.value?.id
+            if (id != null && lyricsOwnerId == id) lyricsRaw else NoLyrics
+        }
+    }
+    val lyricsLoadingState = remember {
+        derivedStateOf {
+            val id = currentState.value?.id
+            id != null && (lyricsOwnerId != id || lyricsRawLoading)
+        }
+    }
+    val lyricsResult by lyricsResultState
+    val lyricsLoading by lyricsLoadingState
     LaunchedEffect(current?.id, lyricsReload) {
         // 请求代次用于隔离被取消但仍在执行阻塞网络读取的旧请求，防止旧请求提前关闭新请求的 loading / 覆盖新结果。
         val requestGeneration = ++lyricsRequestGeneration
