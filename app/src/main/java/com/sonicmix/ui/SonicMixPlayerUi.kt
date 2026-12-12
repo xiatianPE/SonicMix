@@ -98,6 +98,12 @@ import kotlinx.coroutines.withContext
 
 private const val LYRIC_LOOKAHEAD_MS = 120L
 
+/** 播放页迷你歌词：字号 14sp、粗体，和歌词页同一套逐字渲染。 */
+private val MiniLyricTextStyle = androidx.compose.ui.text.TextStyle(
+    fontSize = 14.sp,
+    fontWeight = FontWeight.SemiBold,
+)
+
 /** 空歌词的单例：保持引用稳定，避免依赖 lyricsResult 的 remember 反复重建。 */
 private val NoLyrics = LyricsResult(emptyList(), false, "尚未加载")
 
@@ -355,6 +361,13 @@ fun SonicMixPlayerUi(
         }
     }
     val currentLyricLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
+    // 播放页预览的逐字高亮：只有预览可见、且这一行带逐字时间时才逐帧外推进度
+    val previewWordSynced = lyricsResult.synced && currentLyricLine?.wordTimings?.any { it.text.isNotBlank() } == true
+    val previewSmoothPos = rememberSmoothPositionMs(
+        positionMs = { positionProvider() },
+        isPlaying = lyricPlaybackState.value,
+        enabled = previewWordSynced && !showLyrics,
+    )
     val miniSubtitleText = when (miniSubtitleMode) {
         "lyrics" -> currentLyricLine?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词"
         "translation" -> currentLyricLine?.translatedText?.takeIf { it.isNotBlank() }
@@ -770,7 +783,7 @@ fun SonicMixPlayerUi(
                             }
                         }
                         bpmById[current!!.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
-                        val previewLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
+                        val previewIndex = lyricIndexState.value
                         Column(
                             Modifier.fillMaxWidth().padding(top = 10.dp)
                                 .clip(RoundedCornerShape(12.dp))
@@ -781,16 +794,49 @@ fun SonicMixPlayerUi(
                                 .padding(vertical = 8.dp, horizontal = 4.dp),
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Text(
-                                previewLine?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词",
-                                color = TextMain.copy(alpha = if (previewLine == null) .58f else 1f),
-                                fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            if (showTranslation && !previewLine?.translatedText.isNullOrBlank()) {
-                                Text(previewLine!!.translatedText, color = TextMain.copy(alpha = .72f),
-                                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.fillMaxWidth())
+                            // 换句：旧句向上淡出、新句从下方淡入（和歌词页的节奏一致，不改变占位高度）
+                            AnimatedContent(
+                                targetState = previewIndex,
+                                transitionSpec = {
+                                    (androidx.compose.animation.fadeIn(tween(260, delayMillis = 60)) +
+                                        androidx.compose.animation.slideInVertically(
+                                            animationSpec = tween(320, easing = FastOutSlowInEasing)
+                                        ) { it / 2 }) togetherWith
+                                        (androidx.compose.animation.fadeOut(tween(150)) +
+                                            androidx.compose.animation.slideOutVertically(
+                                                animationSpec = tween(260, easing = FastOutSlowInEasing)
+                                            ) { -it / 2 }) using
+                                        androidx.compose.animation.SizeTransform(clip = false) { _, _ ->
+                                            androidx.compose.animation.core.snap()
+                                        }
+                                },
+                                label = "mini-lyric-line",
+                            ) { index ->
+                                val line = lyricsResult.lines.getOrNull(index)
+                                Column(Modifier.fillMaxWidth()) {
+                                    val wordSynced = lyricsResult.synced && line?.wordTimings?.any { it.text.isNotBlank() } == true
+                                    if (line != null && wordSynced) {
+                                        WordSyncedPreview(
+                                            line = line,
+                                            nextLineStartMs = lyricsResult.lines.getOrNull(index + 1)?.timeMs?.takeIf { it >= 0L },
+                                            style = MiniLyricTextStyle,
+                                            bright = TextMain,
+                                            smoothPos = previewSmoothPos,
+                                        )
+                                    } else {
+                                        Text(
+                                            line?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词",
+                                            color = TextMain.copy(alpha = if (line == null) .58f else 1f),
+                                            fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    if (showTranslation && !line?.translatedText.isNullOrBlank()) {
+                                        Text(line!!.translatedText, color = TextMain.copy(alpha = .72f),
+                                            fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
                             }
                         }
                         Spacer(Modifier.height(10.dp))

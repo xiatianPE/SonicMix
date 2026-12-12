@@ -15,6 +15,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -33,6 +37,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.sonicmix.library.LyricLine
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.sin
 
@@ -41,6 +46,9 @@ import kotlin.math.sin
 /** 一个字（或音节）：文字、起止时间、后面有没有空格。 */
 private class WordSpec(val text: String, val startMs: Long, val endMs: Long, val spaceAfter: Boolean)
 
+/** 长音字拆成单个字符，各自独立做“波浪式”上浮 + 光晕（Apple Music 的长音强调）。 */
+private class CharRun(val layout: TextLayoutResult, val x: Float, val index: Int)
+
 private class WordRun(
     val layout: TextLayoutResult,
     val x: Float,
@@ -48,6 +56,7 @@ private class WordRun(
     val width: Float,
     val startMs: Long,
     val endMs: Long,
+    val chars: List<CharRun>? = null,
 )
 
 private fun isLatinWordChar(c: Char): Boolean =
@@ -80,24 +89,55 @@ private fun canBreakAfter(specs: List<WordSpec>, i: Int): Boolean {
     return a.spaceAfter || !(isLatinWordChar(a.text.last()) && isLatinWordChar(b.text.first()))
 }
 
+private fun easeOutCubic(x: Float): Float {
+    val t = 1f - x.coerceIn(0f, 1f)
+    return 1f - t * t * t
+}
+
+/** 长音判定：唱 ≥ 1 秒、字数不多（太长的单词逐字母拆开反而难看）。 */
+private fun isEmphasized(spec: WordSpec): Boolean {
+    val n = spec.text.length
+    return spec.endMs - spec.startMs >= LYRIC_EMPHASIS_MIN_MS && n in 1..LYRIC_EMPHASIS_MAX_CHARS
+}
+
 /**
  * 逐字行的排版与绘制。
  *
- * 为什么不用 FlowRow + 每字两个 Text：那样每行要几十个 Composable 和离屏图层，切行时很卡；
- * 这里每个字只测量一次，整行画在一个 Canvas 上，每帧只做 drawText。
- * 每个字单独绘制，所以“上浮 / 缩放 / 光晕”都能逐字做，不需要裁剪。
+ * 每个字只测量一次，整行画在一个 Canvas 上，每帧只做 drawText，不产生额外的 Composable / 离屏图层。
+ *
+ * 动画（对标 Apple Music）：
+ *  - 扫光：每个字内部从左到右柔和渐变，边缘宽度跟字号相关而不是跟字宽相关，短字也不会“一闪而过”；
+ *  - 上浮：按时间（而不是字长）做 ease-out，字一开唱就缓缓抬起，并保持到整行失焦后一起落回；
+ *  - 长音：拆成单个字符，光晕和放大像波浪一样依次扫过，唱完后慢慢收回；
+ *  - 对唱：第二位歌手整行靠右；
+ *  - 单行模式（播放页预览）：不换行，跟着正在唱的字横向滚动。
  */
-private class WordBlock(private val specs: List<WordSpec>, private val style: TextStyle) {
+private class WordBlock(
+    private val specs: List<WordSpec>,
+    private val style: TextStyle,
+    private val alignEnd: Boolean,
+    private val singleRow: Boolean,
+) {
     private var layouts: List<TextLayoutResult>? = null
     private var lastWidth = -1
     var runs: List<WordRun> = emptyList()
         private set
     var height: Int = 0
         private set
+    /** 单行模式下整行内容的总宽度（用于横向滚动）。 */
+    var contentWidth: Float = 0f
+        private set
+    private var viewportWidth: Float = 0f
+    private var scrollX: Float = 0f
+
+    /** 单行模式：内容是否比可视宽度长（需要滚动并做边缘渐隐）。 */
+    val overflows: Boolean get() = singleRow && contentWidth > viewportWidth + 1f
+    val scrollOffset: Float get() = scrollX
 
     fun measure(measurer: TextMeasurer, maxWidth: Int): Int {
         if (maxWidth == lastWidth) return height
         lastWidth = maxWidth
+        viewportWidth = maxWidth.toFloat()
         if (specs.isEmpty()) {
             runs = emptyList()
             height = 0
@@ -119,25 +159,61 @@ private class WordBlock(private val specs: List<WordSpec>, private val style: Te
             }
         }
         val out = ArrayList<WordRun>(specs.size)
+        val rowStart = ArrayList<Int>()   // 每一行第一个 run 在 out 里的下标
+        val rowWidth = ArrayList<Float>() // 每一行实际内容宽度（不含行尾空格）
         var x = 0f
         var row = 0
+        var lastRight = 0f
         val limit = maxWidth.toFloat()
+        rowStart += 0
         for (group in groups) {
             val groupWidth = group.sumOf { ls[it].size.width }.toFloat()
-            if (x > 0f && x + groupWidth > limit) {
+            if (!singleRow && x > 0f && x + groupWidth > limit) {
+                rowWidth += lastRight
                 row++
+                rowStart += out.size
                 x = 0f
             }
             for (i in group) {
                 val w = ls[i].size.width.toFloat()
-                out += WordRun(ls[i], x, row * lineHeight, w, specs[i].startMs, specs[i].endMs)
+                val chars = if (isEmphasized(specs[i])) buildChars(measurer, specs[i].text, ls[i]) else null
+                out += WordRun(ls[i], x, row * lineHeight, w, specs[i].startMs, specs[i].endMs, chars)
                 x += w
+                lastRight = x
             }
             if (specs[group.last].spaceAfter) x += spaceWidth
+        }
+        rowWidth += lastRight
+        contentWidth = rowWidth.maxOrNull() ?: 0f
+
+        // 对唱：右对齐。每一行单独算偏移
+        if (alignEnd && !singleRow) {
+            for (r in rowStart.indices) {
+                val from = rowStart[r]
+                val to = if (r + 1 < rowStart.size) rowStart[r + 1] else out.size
+                val shift = (limit - rowWidth[r]).coerceAtLeast(0f)
+                for (k in from until to) {
+                    val o = out[k]
+                    out[k] = WordRun(o.layout, o.x + shift, o.y, o.width, o.startMs, o.endMs, o.chars)
+                }
+            }
         }
         runs = out
         height = ceil((row + 1) * lineHeight).toInt()
         return height
+    }
+
+    private fun buildChars(measurer: TextMeasurer, text: String, whole: TextLayoutResult): List<CharRun> {
+        val result = ArrayList<CharRun>(text.length)
+        for (i in text.indices) {
+            val c = text[i]
+            if (c.isWhitespace()) continue
+            // 用整词布局里的位置，保留字距调整；单字再各自测量用来绘制
+            val cx = whole.getHorizontalPosition(i, usePrimaryDirection = true)
+            val layout = measurer.measure(text = c.toString(), style = style, softWrap = false, maxLines = 1)
+            result += CharRun(layout, cx, i)
+        }
+        return result
     }
 
     /**
@@ -152,55 +228,136 @@ private class WordBlock(private val specs: List<WordSpec>, private val style: Te
         positionMs: () -> Long,
     ) = with(scope) {
         val dim = bright.copy(alpha = bright.alpha * dimAlpha)
+        if (singleRow && overflows && activeness <= 0.002f) scrollX = 0f
         if (activeness <= 0.002f) {
             runs.forEach { drawText(it.layout, color = dim, topLeft = Offset(it.x, it.y)) }
             return@with
         }
         val sung = lerp(dim, bright, activeness)
         val now = positionMs() + LYRIC_WORD_LEAD_MS
-        val liftMax = 2.6.dp.toPx()
-        val glowRadius = 15.dp.toPx()
+        val liftMax = LYRIC_WORD_LIFT_DP.dp.toPx()
+        val glowRadius = 16.dp.toPx()
+
+        if (singleRow && overflows) updateScroll(now)
+        val scrolled = singleRow && overflows && scrollX != 0f
+        if (scrolled) {
+            withTransform({ translate(-scrollX, 0f) }) { drawRuns(now, bright, dim, sung, activeness, liftMax, glowRadius) }
+        } else {
+            drawRuns(now, bright, dim, sung, activeness, liftMax, glowRadius)
+        }
+    }
+
+    /** 单行模式：让正在唱的字停在可视区域约 55% 处，缓动跟随。 */
+    private fun updateScroll(now: Long) {
+        var target = 0f
+        for (run in runs) {
+            if (now < run.startMs) break
+            val p = ((now - run.startMs).toFloat() / (run.endMs - run.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+            target = run.x + run.width * p
+        }
+        val maxScroll = (contentWidth - viewportWidth).coerceAtLeast(0f)
+        val desired = (target - viewportWidth * 0.55f).coerceIn(0f, maxScroll)
+        scrollX += (desired - scrollX) * 0.14f
+        if (abs(desired - scrollX) < 0.3f) scrollX = desired
+    }
+
+    private fun DrawScope.drawRuns(
+        now: Long,
+        bright: Color,
+        dim: Color,
+        sung: Color,
+        activeness: Float,
+        liftMax: Float,
+        glowRadius: Float,
+    ) {
         runs.forEach { run ->
             val duration = (run.endMs - run.startMs).coerceAtLeast(1L)
             val p = ((now - run.startMs).toFloat() / duration).coerceIn(0f, 1f)
-            // 唱到的字轻轻上浮；整行失去焦点时一起落回
-            val lift = -liftMax * smooth01(p) * activeness
-            // 长音（≥1 秒）：唱的时候光晕渐强，唱完约 0.7 秒内淡出，同时微微放大
-            var glow = 0f
-            if (duration >= 1_000L && now >= run.startMs) {
-                glow = if (now < run.endMs) smooth01(p) else (1f - (now - run.endMs) / 700f).coerceIn(0f, 1f)
-                glow *= activeness
+            // 上浮按“时间”走：字一开唱就抬起（至少 320ms，最多 700ms），不会因为字短而突然跳一下
+            val liftDur = (duration * 0.9f).coerceIn(320f, 700f)
+            val liftT = if (now <= run.startMs) 0f else easeOutCubic((now - run.startMs) / liftDur)
+            val lift = -liftMax * liftT * activeness
+            val edge = (run.layout.size.height * 0.5f).coerceAtLeast(10.dp.toPx())
+
+            val chars = run.chars
+            if (chars != null && now >= run.startMs - 40L) {
+                drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, edge, lift, liftMax, glowRadius)
+                return@forEach
             }
-            val grow = 1f + 0.05f * glow
-            val shadow = if (glow > 0.02f) {
-                Shadow(color = bright.copy(alpha = 0.55f * glow), offset = Offset.Zero, blurRadius = glowRadius * glow)
-            } else null
+
             val topLeft = Offset(run.x, run.y)
-            val pivot = Offset(run.x + run.width / 2f, run.y + run.layout.size.height / 2f)
-            val transformed = lift != 0f || grow != 1f
-            val drawWord: DrawScope.() -> Unit = {
-                when {
-                    p <= 0f -> drawText(run.layout, color = dim, topLeft = topLeft, shadow = shadow)
-                    p >= 1f -> drawText(run.layout, color = sung, topLeft = topLeft, shadow = shadow)
-                    else -> {
-                        // 柔和的扫光边缘：左边已唱（亮），右边未唱（暗），中间渐变
-                        val edge = (run.width * 0.55f).coerceAtLeast(10.dp.toPx())
-                        val head = (run.width + edge) * p
-                        val brush = Brush.horizontalGradient(
-                            0f to sung, 1f to dim,
-                            startX = head - edge, endX = head,
-                        )
-                        drawText(run.layout, brush = brush, topLeft = topLeft, shadow = shadow)
-                    }
+            when {
+                p <= 0f -> drawText(run.layout, color = dim, topLeft = topLeft + Offset(0f, lift))
+                p >= 1f -> drawText(run.layout, color = sung, topLeft = topLeft + Offset(0f, lift))
+                else -> {
+                    // 柔和的扫光边缘：左边已唱（亮），右边未唱（暗），中间渐变
+                    val head = (run.width + edge) * p
+                    val brush = Brush.horizontalGradient(
+                        0f to sung, 1f to dim,
+                        startX = head - edge, endX = head,
+                    )
+                    drawText(run.layout, brush = brush, topLeft = topLeft + Offset(0f, lift))
                 }
             }
-            if (transformed) {
-                withTransform({
-                    translate(0f, lift)
-                    if (grow != 1f) scale(grow, grow, pivot)
-                }) { drawWord() }
-            } else {
-                drawWord()
+        }
+    }
+
+    /**
+     * 长音：整词共用一条扫光，但每个字符各自有一个“波峰”——
+     * 波峰扫到时该字符上浮、放大、发光，扫过后约 0.8 秒内慢慢收回。
+     */
+    private fun DrawScope.drawEmphasizedWord(
+        run: WordRun,
+        chars: List<CharRun>,
+        now: Long,
+        bright: Color,
+        dim: Color,
+        sung: Color,
+        activeness: Float,
+        p: Float,
+        edge: Float,
+        wordLift: Float,
+        liftMax: Float,
+        glowRadius: Float,
+    ) {
+        val duration = (run.endMs - run.startMs).coerceAtLeast(1L).toFloat()
+        val n = chars.size.coerceAtLeast(1)
+        val waveSpan = duration * 0.55f                     // 波峰从第一个字符走到最后一个字符用的时间
+        val perChar = (duration - waveSpan).coerceAtLeast(420f)  // 单个字符“升到顶”要多久
+        val head = (run.width + edge) * p
+        chars.forEachIndexed { k, ch ->
+            val cs = run.startMs + waveSpan * (k.toFloat() / n)
+            val t = (now - cs) / perChar
+            var glow = 0f
+            if (t > 0f) {
+                glow = if (t < 1f) smooth01(t) else (1f - (now - (cs + perChar)) / LYRIC_EMPHASIS_FADE_MS).coerceIn(0f, 1f)
+                glow *= activeness
+            }
+            val extraLift = -liftMax * 1.4f * glow
+            val grow = 1f + 0.07f * glow
+            val shadow = if (glow > 0.02f) {
+                Shadow(color = bright.copy(alpha = 0.6f * glow), offset = Offset.Zero, blurRadius = glowRadius * glow)
+            } else null
+            val topLeft = Offset(run.x + ch.x, run.y)
+            val pivot = Offset(topLeft.x + ch.layout.size.width / 2f, topLeft.y + ch.layout.size.height / 2f)
+            // 渐变在“字符局部坐标”里，要减去字符在整词里的偏移，保证整词的扫光是连续的
+            val brush = when {
+                p <= 0f -> null
+                p >= 1f -> null
+                else -> Brush.horizontalGradient(
+                    0f to sung, 1f to dim,
+                    startX = head - edge - ch.x, endX = head - ch.x,
+                )
+            }
+            withTransform({
+                translate(0f, wordLift + extraLift)
+                if (grow != 1f) scale(grow, grow, pivot)
+            }) {
+                when {
+                    brush != null -> drawText(ch.layout, brush = brush, topLeft = topLeft, shadow = shadow)
+                    p >= 1f -> drawText(ch.layout, color = sung, topLeft = topLeft, shadow = shadow)
+                    else -> drawText(ch.layout, color = dim, topLeft = topLeft, shadow = shadow)
+                }
             }
         }
     }
@@ -220,10 +377,11 @@ internal fun WordSyncedText(
     dimAlpha: () -> Float,
     smoothPos: () -> Long,
     modifier: Modifier = Modifier,
+    alignEnd: Boolean = false,
 ) {
     val measurer = rememberTextMeasurer()
     val specs = remember(line, nextLineStartMs) { buildWordSpecs(line, nextLineStartMs) }
-    val block = remember(specs, style, measurer) { WordBlock(specs, style) }
+    val block = remember(specs, style, measurer, alignEnd) { WordBlock(specs, style, alignEnd, singleRow = false) }
     Spacer(
         modifier
             .fillMaxWidth()
@@ -234,6 +392,60 @@ internal fun WordSyncedText(
                 layout(width, height) { placeable.place(0, 0) }
             }
             .drawBehind { block.draw(this, bright, activeness(), dimAlpha(), smoothPos) }
+    )
+}
+
+/**
+ * 播放页（迷你歌词）里的逐字单行：不换行，一句太长时跟着正在唱的字横向滚动，两端渐隐。
+ * 始终处于“活跃”状态；换句时由外层的 AnimatedContent 负责淡入淡出。
+ */
+@Composable
+internal fun WordSyncedPreview(
+    line: LyricLine,
+    nextLineStartMs: Long?,
+    style: TextStyle,
+    bright: Color,
+    smoothPos: () -> Long,
+    modifier: Modifier = Modifier,
+    dimAlpha: Float = 0.38f,
+) {
+    val measurer = rememberTextMeasurer()
+    val specs = remember(line, nextLineStartMs) { buildWordSpecs(line, nextLineStartMs) }
+    val block = remember(specs, style, measurer) { WordBlock(specs, style, alignEnd = false, singleRow = true) }
+    Spacer(
+        modifier
+            .fillMaxWidth()
+            .layout { measurable, constraints ->
+                val width = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.minWidth
+                val height = block.measure(measurer, width)
+                val placeable = measurable.measure(Constraints.fixed(width, height))
+                layout(width, height) { placeable.place(0, 0) }
+            }
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                if (block.overflows) {
+                    // 两端渐隐：左边只有已经滚动过才淡，右边在还有内容没显示完时淡
+                    val fade = 18.dp.toPx().coerceAtMost(size.width / 4f)
+                    val left = (block.scrollOffset / fade).coerceIn(0f, 1f)
+                    val rightRemain = block.contentWidth - block.scrollOffset - size.width
+                    val right = (rightRemain / fade).coerceIn(0f, 1f)
+                    val f = fade / size.width
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Black.copy(alpha = 1f - left),
+                            f to Color.Black,
+                            (1f - f) to Color.Black,
+                            1f to Color.Black.copy(alpha = 1f - right),
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+            }
+            .drawBehind {
+                // 每帧重绘：读取平滑进度即可订阅帧更新
+                block.draw(this, bright, 1f, dimAlpha, smoothPos)
+            }
     )
 }
 

@@ -495,7 +495,7 @@ private fun LyricsLineItem(
                 scaleX = scale * press
                 scaleY = scale * press
                 renderEffect = effect
-                transformOrigin = TransformOrigin(0f, .5f)
+                transformOrigin = TransformOrigin(if (line.alignEnd) 1f else 0f, .5f)
             }
             // 按下时的圆角高亮
             .drawBehind {
@@ -514,9 +514,14 @@ private fun LyricsLineItem(
                 activeness = activeness,
                 dimAlpha = dimAlpha,
                 smoothPos = smoothPos,
+                alignEnd = line.alignEnd,
             )
         } else {
-            Text(line.originalText, style = LyricTextStyle, color = bright)
+            Text(
+                line.originalText, style = LyricTextStyle, color = bright,
+                modifier = if (line.alignEnd) Modifier.fillMaxWidth() else Modifier,
+                textAlign = if (line.alignEnd) TextAlign.End else null,
+            )
         }
         if (showTranslation && line.translatedText.isNotBlank()) {
             Text(
@@ -525,7 +530,10 @@ private fun LyricsLineItem(
                 fontSize = 18.sp,
                 lineHeight = 25.sp,
                 fontWeight = FontWeight.Medium,
+                textAlign = if (line.alignEnd) TextAlign.End else null,
                 modifier = Modifier.padding(top = 4.dp).then(
+                    if (line.alignEnd) Modifier.fillMaxWidth() else Modifier
+                ).then(
                     // 逐字行整体不随行变暗，译文要自己跟着明暗走
                     if (wordSynced) Modifier.graphicsLayer { alpha = mix(dimAlpha(), 1f, activeness()) } else Modifier
                 )
