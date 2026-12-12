@@ -291,12 +291,14 @@ private class WordBlock(
             val p = ((now - run.startMs).toFloat() / duration).coerceIn(0f, 1f)
             // 普通字不再逐字上浮：每个字各自抬高会让一行的基线参差不齐（“断层”）。
             // 只有长音字符才会浮起；LYRIC_WORD_LIFT_DP 想恢复整字上浮可以调大。
-            val liftDur = (duration * 0.9f).coerceIn(320f, 700f)
-            val liftT = if (now <= run.startMs) 0f else easeOutCubic((now - run.startMs) / liftDur)
+            // 逐字悬浮跟随当前字自己的演唱进度：缓慢抬起，不再等整行焦点动画；
+            // 高度保持克制，避免普通字的基线出现明显参差。长音的额外波浪仍由下方专属逻辑负责。
+            val liftT = smooth01(p)
             val lift = -liftMax * liftT * activeness
-            // 扫光边缘宽度跟字宽成比例（短字边缘窄），否则单个汉字大半都落在渐变带里，要扫到最后才变白
-            val edgeMax = maxOf(run.layout.size.height * 0.3f, 6.dp.toPx())
-            val edge = (run.width * 0.3f).coerceIn(5.dp.toPx(), edgeMax)
+            // 扫光边缘宽度跟字宽成比例，并使用更柔和的过渡区，避免灰白交界像逐字切换一样生硬。
+            val edgeMax = maxOf(run.layout.size.height * 0.34f, 7.dp.toPx())
+            val edge = (run.width * 0.38f).coerceIn(6.dp.toPx(), edgeMax)
+            val colorProgress = smooth01(p)
 
             val chars = run.chars
             if (chars != null && now >= run.startMs - 40L) {
@@ -310,7 +312,7 @@ private class WordBlock(
                 p >= 1f -> drawText(run.layout, color = sung, topLeft = topLeft + Offset(0f, lift))
                 else -> {
                     // 柔和的扫光边缘：左边已唱（亮），右边未唱（暗），中间渐变
-                    val head = (run.width + edge) * p
+                    val head = (run.width + edge) * colorProgress
                     val brush = Brush.horizontalGradient(
                         0f to sung, 1f to dim,
                         startX = head - edge, endX = head,
