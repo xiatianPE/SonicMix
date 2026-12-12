@@ -14,6 +14,8 @@ import java.io.StringReader
  * - span 之间只有空格（不含换行）才表示英文单词间的空格。
  */
 internal object TtmlLyricsParser {
+    private val TIME_ATTRS = arrayOf("begin", "end", "dur")
+
     private class Node(val name: String, val attrs: Map<String, String>) {
         /** 子节点：Node 或 String（文本）。 */
         val children = ArrayList<Any>()
@@ -26,7 +28,15 @@ internal object TtmlLyricsParser {
         var translation = ""
     }
 
-    fun parse(raw: String, source: String): LyricsResult? = runCatching {
+    fun parse(raw: String, source: String): LyricsResult? =
+        parseInternal(raw, source) ?: parseInternal(sanitizeXml(raw), source)
+
+    /** 修复常见的“不合法 XML”：裸 `&`、BOM、XML 声明前的空白。 */
+    private fun sanitizeXml(raw: String): String =
+        raw.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+            .replace(Regex("&(?!(?:amp|lt|gt|quot|apos|#\\d+|#x[0-9a-fA-F]+);)"), "&amp;")
+
+    private fun parseInternal(raw: String, source: String): LyricsResult? = runCatching {
         val root = buildTree(raw) ?: return@runCatching null
 
         // iTunes 风格：译文放在 metadata 里，用 p 的 itunes:key 对应 text 的 for
@@ -45,11 +55,22 @@ internal object TtmlLyricsParser {
         findAll(root, "p", paragraphs)
 
         val lines = ArrayList<LyricLine>()
+        var firstAgent: String? = null
         for (p in paragraphs) {
             val collector = Collector()
             walk(p, collector, inBg = false)
 
             val paragraphBegin = parseTime(p.attrs["begin"])
+            val paragraphEnd = parseTime(p.attrs["end"])
+                ?: parseTime(p.attrs["dur"])?.let { (paragraphBegin ?: 0L) + it }
+            // 标准 TTML 的 span 时间相对 p；Apple/AMLL 用绝对时间。全部早于 p 起点时按相对时间处理
+            shiftIfRelative(collector.main, paragraphBegin)
+            shiftIfRelative(collector.bg, paragraphBegin)
+
+            val agent = p.attrs["agent"]?.trim()?.takeIf { it.isNotEmpty() }
+            if (firstAgent == null && agent != null && !agent.startsWith("v1000")) firstAgent = agent
+            val alignEnd = agent != null && firstAgent != null && agent != firstAgent && !agent.startsWith("v1000")
+
             val words = ArrayList<LyricWord>(collector.main)
             if (collector.bg.isNotEmpty()) {
                 val bg = ArrayList(collector.bg)
@@ -62,6 +83,11 @@ internal object TtmlLyricsParser {
                 words += bg
             }
             words.sortBy { it.timeMs }
+            // 最后一个字没给结束时间：用整行的结束时间补上，扫光才能唱满
+            val tail = words.lastOrNull()
+            if (tail != null && tail.durationMs <= 0L && paragraphEnd != null && paragraphEnd > tail.timeMs) {
+                words[words.lastIndex] = tail.copy(durationMs = paragraphEnd - tail.timeMs)
+            }
 
             val text = if (words.isNotEmpty()) buildText(words)
             else collector.untimed.toString().replace(Regex("\\s+"), " ").trim()
@@ -71,7 +97,7 @@ internal object TtmlLyricsParser {
                 p.attrs["key"]?.let { itunesTranslations[it] }.orEmpty()
             }
             val time = paragraphBegin ?: words.firstOrNull()?.timeMs ?: -1L
-            lines += LyricLine(time, text, translation, words)
+            lines += LyricLine(time, text, translation, words, alignEnd)
         }
         if (lines.isEmpty()) return@runCatching null
 
@@ -81,6 +107,13 @@ internal object TtmlLyricsParser {
         val hasWords = finalLines.any { it.wordTimings.isNotEmpty() }
         LyricsResult(finalLines, synced, if (hasWords) "$source · 逐字" else source)
     }.getOrNull()
+
+    private fun shiftIfRelative(words: MutableList<LyricWord>, paragraphBegin: Long?) {
+        if (words.isEmpty() || paragraphBegin == null || paragraphBegin < 1_000L) return
+        if (words.all { it.timeMs < paragraphBegin - 50L }) {
+            for (i in words.indices) words[i] = words[i].copy(timeMs = words[i].timeMs + paragraphBegin)
+        }
+    }
 
     private fun buildText(words: List<LyricWord>): String {
         val sb = StringBuilder()
@@ -97,6 +130,7 @@ internal object TtmlLyricsParser {
         parser.setInput(StringReader(raw))
         val stack = ArrayList<Node>()
         var root: Node? = null
+        var tickRate = 1.0
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
@@ -104,6 +138,14 @@ internal object TtmlLyricsParser {
                     val attrs = HashMap<String, String>()
                     for (i in 0 until parser.attributeCount) {
                         attrs[parser.getAttributeName(i)] = parser.getAttributeValue(i)
+                    }
+                    if (root == null) tickRate = attrs["tickRate"]?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
+                    // 把 “12345t”（tick）统一换成毫秒写法，后面只需处理一种
+                    for (key in TIME_ATTRS) {
+                        val v = attrs[key]?.trim() ?: continue
+                        if (v.endsWith("t")) {
+                            v.dropLast(1).toDoubleOrNull()?.let { attrs[key] = "${(it / tickRate * 1000.0).toLong()}ms" }
+                        }
                     }
                     val node = Node(parser.name, attrs)
                     stack.lastOrNull()?.children?.add(node)

@@ -29,7 +29,9 @@ data class LyricLine(
     val timeMs: Long,
     val originalText: String,
     val translatedText: String = "",
-    val wordTimings: List<LyricWord> = emptyList()
+    val wordTimings: List<LyricWord> = emptyList(),
+    /** 对唱：第二位歌手的行靠右显示（TTML 的 ttm:agent）。 */
+    val alignEnd: Boolean = false
 ) {
     val text: String get() = originalText
 }
@@ -80,7 +82,7 @@ enum class LyricsSourceMode(val key: String, val label: String, val hint: String
  * 只有「纯文本、没有时间轴」的结果会被当作最后的兜底：先继续找带时间轴的来源。
  */
 object LyricsRepository {
-    private const val CACHE_DIR = "lyrics-cache-v6" // v6：按来源偏好分开缓存，AMLL 逐字 TTML
+    private const val CACHE_DIR = "lyrics-cache-v7" // v7：TTML 解析改进（对唱/相对时间/容错）
     private const val TAG = "歌词"
     private val preloaded = ConcurrentHashMap<String, LyricsResult>()
     private const val BROWSER_UA =
@@ -144,7 +146,16 @@ object LyricsRepository {
         }
     }
 
+    /** 所有来源（内嵌 / 本地 / 缓存 / 在线）统一在出口处去掉作词作曲等制作信息行。 */
     private suspend fun loadUncached(
+        context: Context,
+        track: Track,
+        allowOnline: Boolean,
+        mode: LyricsSourceMode,
+        forceRefresh: Boolean
+    ): LyricsResult = LyricsCreditFilter.strip(loadUncachedRaw(context, track, allowOnline, mode, forceRefresh))
+
+    private suspend fun loadUncachedRaw(
         context: Context,
         track: Track,
         allowOnline: Boolean,
@@ -782,7 +793,7 @@ object LyricsRepository {
                     )
                 }
             }.orEmpty()
-            LyricLine(item.optLong("timeMs", -1L), item.optString("original"), item.optString("translated"), words)
+            LyricLine(item.optLong("timeMs", -1L), item.optString("original"), item.optString("translated"), words, item.optBoolean("align", false))
         }
         parsed.takeIf { it.isNotEmpty() }?.let {
             val source = json.optString("source").ifBlank { "歌词" }
@@ -804,7 +815,7 @@ object LyricsRepository {
                 }
                 lines.put(JSONObject().put("timeMs", line.timeMs)
                     .put("original", line.originalText).put("translated", line.translatedText)
-                    .put("words", words))
+                    .put("words", words).put("align", line.alignEnd))
             }
             val json = JSONObject().put("synced", result.synced).put("source", result.source).put("lines", lines)
             cacheFile(context, track, mode).writeText(json.toString(), Charsets.UTF_8)
