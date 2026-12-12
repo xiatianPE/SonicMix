@@ -43,6 +43,7 @@ data class LyricsResult(
 ) {
     val isEmpty: Boolean get() = lines.isEmpty()
     val hasTranslation: Boolean get() = lines.any { it.translatedText.isNotBlank() }
+    val hasWordTimings: Boolean get() = lines.any { it.wordTimings.isNotEmpty() }
 }
 
 /** 二分查找：返回最后一个 timeMs <= positionMs 的行；还没唱到第一句时返回 -1。仅对已同步歌词使用。 */
@@ -174,14 +175,20 @@ object LyricsRepository {
         com.sonicmix.AppLog.i(TAG, "开始加载：${track.title} - ${track.artist}，路径=${track.filePath}，模式=${mode.key}，联网=$allowOnline，强制刷新=$forceRefresh")
         val embedded = runCatchingCancellable { EmbeddedLyricsParser.read(context, track) }
         embedded.exceptionOrNull()?.let { com.sonicmix.AppLog.e(TAG, "内嵌歌词读取异常：$it") }
-        accept(embedded.getOrNull())?.let { return it }
         val sidecarTtml = runCatchingCancellable { EmbeddedLyricsParser.readSidecar(track) }
         sidecarTtml.exceptionOrNull()?.let { com.sonicmix.AppLog.e(TAG, "同名 TTML 读取异常：$it") }
-        accept(sidecarTtml.getOrNull())?.let { return it }
         val localLrc = runCatchingCancellable { loadLocalLrc(track) }
         localLrc.exceptionOrNull()?.let { com.sonicmix.AppLog.e(TAG, "本地 LRC 读取异常：$it") }
         if (localLrc.getOrNull() == null) com.sonicmix.AppLog.i(TAG, "本地 LRC：未找到或无权限读取")
-        accept(localLrc.getOrNull())?.let { return it }
+        // 本地几个来源一起比较：带逐字时间的优先（同名 TTML 放在最前，用户专门放的文件优先级最高），
+        // 否则内嵌歌词里的逐行 LRC 会盖住旁边的逐字 TTML
+        val locals = listOf(sidecarTtml.getOrNull(), embedded.getOrNull(), localLrc.getOrNull())
+        locals.forEachIndexed { i, r ->
+            val name = arrayOf("同名TTML", "内嵌", "本地LRC")[i]
+            com.sonicmix.AppLog.i(TAG, "候选[$name]：" + (r?.let { "${it.lines.size} 行，同步=${it.synced}，逐字=${it.hasWordTimings}，来源=${it.source}" } ?: "无"))
+        }
+        locals.filterNotNull().filter { !it.isEmpty && it.synced && it.hasWordTimings }.firstOrNull()?.let { return it }
+        for (r in locals) accept(r)?.let { return it }
         if (!forceRefresh) {
             accept(runCatchingCancellable { loadCache(context, track, mode) }.getOrNull())?.let { return it }
         }

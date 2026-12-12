@@ -10,12 +10,16 @@ internal object EmbeddedLyricsParser {
     /** 内嵌歌词：优先返回带时间轴的；只有纯文本时返回纯文本，由上层决定是否继续找更好的来源。 */
     fun read(context: Context, track: Track): LyricsResult? {
         var plain: LyricsResult? = null
+        var synced: LyricsResult? = null
+        // 内嵌里可能同时有普通 LRC 和 TTML：逐字的优先，不能被排在前面的逐行歌词抢先
         for (raw in EmbeddedTagReader.read(context, track)) {
             val result = parse(raw, "内嵌歌词") ?: continue
-            if (result.synced) return result
-            if (plain == null) plain = result
+            if (result.synced) {
+                if (result.hasWordTimings) return result
+                if (synced == null) synced = result
+            } else if (plain == null) plain = result
         }
-        return plain
+        return synced ?: plain
     }
 
     fun readSidecar(track: Track): LyricsResult? {

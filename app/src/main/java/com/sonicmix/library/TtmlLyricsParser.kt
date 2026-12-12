@@ -105,8 +105,9 @@ internal object TtmlLyricsParser {
         val finalLines = if (synced) lines.sortedBy { it.timeMs }
         else lines.map { it.copy(timeMs = -1L, wordTimings = emptyList()) }
         val hasWords = finalLines.any { it.wordTimings.isNotEmpty() }
+        com.sonicmix.AppLog.i("歌词", "TTML 解析：${finalLines.size} 行，逐字行 ${finalLines.count { it.wordTimings.isNotEmpty() }} 行，同步=$synced")
         LyricsResult(finalLines, synced, if (hasWords) "$source · 逐字" else source)
-    }.getOrNull()
+    }.onFailure { com.sonicmix.AppLog.e("歌词", "TTML 解析失败：$it") }.getOrNull()
 
     private fun shiftIfRelative(words: MutableList<LyricWord>, paragraphBegin: Long?) {
         if (words.isEmpty() || paragraphBegin == null || paragraphBegin < 1_000L) return
