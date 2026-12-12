@@ -27,6 +27,17 @@ internal object EmbeddedLyricsParser {
         }
     }
 
+    fun readSidecar(track: Track): LyricsResult? {
+        val path = track.filePath
+        if (path.startsWith("content://") || path.startsWith("file://")) return null
+        val audio = java.io.File(path)
+        val base = audio.nameWithoutExtension
+        val sidecar = listOf(java.io.File(audio.parentFile, "$base.ttml"), java.io.File(audio.parentFile, "$base.TTML"),
+            java.io.File(audio.parentFile, "$base.xml"))
+            .firstOrNull { it.isFile && it.canRead() && it.length() in 1..5_000_000L } ?: return null
+        return runCatching { parse(sidecar.readText(Charsets.UTF_8)) }.getOrNull()
+    }
+
     private fun parse(raw: String): LyricsResult? {
         val trimmed = raw.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
         if (trimmed.startsWith("<") &&
