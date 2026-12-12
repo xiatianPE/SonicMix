@@ -1297,7 +1297,6 @@ fun SonicMixPlayerUi(
                                     }
                                 }
                             }
-                        }
                             HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
                             SettingsSwitchRow(
                                 icon = Icons.Rounded.CloudDownload,
