@@ -175,9 +175,15 @@ fun SonicMixPlayerUi(
     var lyricsRequestGeneration by remember { mutableIntStateOf(0) }
     // 原始歌词状态 + “这份歌词属于哪一首歌”。真正给界面用的 lyricsResult / lyricsLoading 在下面派生，
     // 保证切歌的第一帧（加载协程还没来得及清空）也绝不会把上一首的歌词显示到新歌上。
-    var lyricsRaw by remember { mutableStateOf(NoLyrics) }
-    var lyricsRawLoading by remember { mutableStateOf(false) }
-    var lyricsOwnerId by remember { mutableLongStateOf(Long.MIN_VALUE) }
+    var lyricsRaw by remember(currentSong?.id) {
+        mutableStateOf(currentSong?.let { LyricsRepository.peekPreloaded(it) } ?: NoLyrics)
+    }
+    var lyricsRawLoading by remember(currentSong?.id) {
+        mutableStateOf(currentSong != null && LyricsRepository.peekPreloaded(currentSong) == null)
+    }
+    var lyricsOwnerId by remember(currentSong?.id) {
+        mutableLongStateOf(currentSong?.id ?: Long.MIN_VALUE)
+    }
     var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
     val artworkColorCache = remember(context) { mutableMapOf<String, ArtworkColors>() }
     val animatedPrimary = androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
@@ -285,10 +291,11 @@ fun SonicMixPlayerUi(
         // 请求代次用于隔离被取消但仍在执行阻塞网络读取的旧请求，防止旧请求提前关闭新请求的 loading / 覆盖新结果。
         val requestGeneration = ++lyricsRequestGeneration
         val track = current
-        // 先登记归属并清空，避免切歌后（或网络较慢时）还显示上一首的歌词
+        // 有预载结果时直接沿用，切歌首帧即可显示新歌歌词，不闪空白也不串歌。
+        val prefetched = track?.let { LyricsRepository.peekPreloaded(it) }
         lyricsOwnerId = track?.id ?: Long.MIN_VALUE
-        lyricsRawLoading = track != null
-        lyricsRaw = NoLyrics
+        lyricsRaw = prefetched ?: NoLyrics
+        lyricsRawLoading = track != null && prefetched == null
         try {
             if (track != null) {
                 val loaded = withContext(Dispatchers.IO) {
