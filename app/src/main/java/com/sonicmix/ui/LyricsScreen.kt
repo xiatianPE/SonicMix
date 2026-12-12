@@ -446,6 +446,17 @@ private fun LyricsLineItem(
     val bright = TextMain
     val wordSynced = synced && line.wordTimings.any { it.text.isNotBlank() }
     val lineEnd = remember(line) { lyricLineEndMs(line) }
+    // 译文开启时，从左到右把灰字实时扫成白字；关闭时交给 AnimatedVisibility 收起。
+    val translationSweep = remember(line) { Animatable(0f) }
+    LaunchedEffect(showTranslation, line) {
+        if (showTranslation && line.translatedText.isNotBlank()) {
+            translationSweep.snapTo(0f)
+            translationSweep.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(720, easing = LinearOutSlowInEasing),
+            )
+        }
+    }
     // 这一行唱完到下一行开始之间有长空档 → 在这一行下面显示间奏圆点
     val gapStart = if (synced && nextLineStartMs != null && nextLineStartMs - lineEnd >= LYRIC_INTERLUDE_MIN_GAP_MS) lineEnd else -1L
     // 第一行：前奏期间保持暗淡，开唱时才点亮
@@ -556,12 +567,31 @@ private fun LyricsLineItem(
                 ),
             label = "lyric-translation-transition",
         ) {
+            val sweep = translationSweep.value.coerceIn(0f, 1f)
+            val translationBright = bright.copy(alpha = .78f)
+            val translationDim = bright.copy(alpha = .38f)
+            val sweepEdge = .075f
+            val translationBrush = when {
+                sweep <= 0f -> Brush.horizontalGradient(listOf(translationDim, translationDim))
+                sweep >= 1f -> Brush.horizontalGradient(listOf(translationBright, translationBright))
+                else -> Brush.horizontalGradient(
+                    colorStops = arrayOf(
+                        0f to translationBright,
+                        (sweep - sweepEdge).coerceAtLeast(0f) to translationBright,
+                        (sweep + sweepEdge).coerceAtMost(1f) to translationDim,
+                        1f to translationDim,
+                    )
+                )
+            }
             Text(
                 text = line.translatedText,
-                color = bright.copy(alpha = .78f),
-                fontSize = 18.sp,
-                lineHeight = 25.sp,
-                fontWeight = FontWeight.Medium,
+                color = Color.Unspecified,
+                style = TextStyle(
+                    brush = translationBrush,
+                    fontSize = 18.sp,
+                    lineHeight = 25.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
                 textAlign = if (line.alignEnd) TextAlign.End else null,
                 modifier = Modifier.padding(top = 4.dp).then(
                     if (line.alignEnd) Modifier.fillMaxWidth() else Modifier
