@@ -207,6 +207,7 @@ fun SonicMixPlayerUi(
     }
     var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
     var showTranslation by remember { mutableStateOf(preferences.getBoolean("lyrics_translation", true)) }
+    var onlineLyricsEnabled by remember { mutableStateOf(preferences.getBoolean("lyrics_online_enabled", true)) }
     var miniSubtitleMode by remember {
         mutableStateOf(preferences.getString("mini_subtitle_mode", "artist") ?: "artist")
     }
@@ -232,6 +233,15 @@ fun SonicMixPlayerUi(
     val nextIndex = if (queuePosition >= 0 && queuePosition + 1 < displayOrder.size) displayOrder[queuePosition + 1] else -1
     val next = tracks.getOrNull(nextIndex)
     val upcomingQueue = if (queuePosition >= 0) displayOrder.drop(queuePosition + 1) else displayOrder
+    // 当前曲目播放时预载下一首歌词；结果按曲目身份绑定，队列变化不会串歌。
+    LaunchedEffect(next?.id, next?.filePath, onlineLyricsEnabled) {
+        val upcoming = next
+        if (upcoming != null) {
+            withContext(Dispatchers.IO) {
+                LyricsRepository.preload(context, upcoming, allowOnline = onlineLyricsEnabled)
+            }
+        }
+    }
     // 播放页位于 BoxWithConstraints（子组合）里，闭包捕获的普通参数可能停留在旧值：
     // 日志显示外层已收到新曲目，播放页内部却仍是上一首。改为在子组合里通过 State 读取，保证随时最新。
     val currentState = rememberUpdatedState(currentSong)
@@ -281,7 +291,9 @@ fun SonicMixPlayerUi(
         lyricsRaw = NoLyrics
         try {
             if (track != null) {
-                val loaded = withContext(Dispatchers.IO) { LyricsRepository.load(context, track) }
+                val loaded = withContext(Dispatchers.IO) {
+                    LyricsRepository.load(context, track, allowOnline = onlineLyricsEnabled)
+                }
                 if (requestGeneration == lyricsRequestGeneration) lyricsRaw = loaded
             }
         } catch (cancelled: CancellationException) {
@@ -1285,6 +1297,18 @@ fun SonicMixPlayerUi(
                                     }
                                 }
                             }
+                        }
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.CloudDownload,
+                                title = "网络歌词源",
+                                description = "开启后在内嵌歌词、本地 LRC 和缓存均未命中时，从 LRCLIB / 网易云获取；关闭后不发起网络请求",
+                                checked = onlineLyricsEnabled,
+                                onCheckedChange = {
+                                    onlineLyricsEnabled = it
+                                    preferences.edit().putBoolean("lyrics_online_enabled", it).apply()
+                                }
+                            )
                         }
                         Spacer(Modifier.height(24.dp))
                         Text("播放动效", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
