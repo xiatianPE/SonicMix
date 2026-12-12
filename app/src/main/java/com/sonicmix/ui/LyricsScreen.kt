@@ -36,7 +36,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
@@ -158,7 +159,9 @@ internal fun LyricsScreen(
     onSeek: (Long) -> Unit,
     onTogglePlayback: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
+    // 列表状态必须跟着“曲目 + 歌词”走：否则切歌后滚动位置 / 上一次的布局信息会留在上一首，
+    // 自动对齐拿到过期的行位置，表现为歌词页还停在上一首的状态。
+    val listState = remember(trackId, result) { LazyListState() }
     // 歌词页自己的 Haze：流光背景 + 歌词列表都是模糊源，操作台就能折射它们
     val hazeState = remember { HazeState() }
     val lines = result.lines
@@ -243,7 +246,7 @@ internal fun LyricsScreen(
         reveal.animateTo(1f, tween(900, easing = LinearOutSlowInEasing))
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().blockTouchesBehind()) {
         Box(Modifier.fillMaxSize().hazeSource(state = hazeState)) {
             LyricsFlowBackground(primary, secondary, tertiary, flowMotion, extras)
             Box(
@@ -638,6 +641,16 @@ private fun LyricsFlowBackground(primary: Color, secondary: Color, tertiary: Col
     val b = rememberUpdatedState(secondary)
     val c = rememberUpdatedState(tertiary)
     Box(Modifier.fillMaxSize().ambientBackground(a, b, c, animate = animate, strength = 1.25f, extras = extras))
+}
+
+/**
+ * 歌词页是全屏覆盖层。Compose 里没有任何指针处理器的区域（顶栏空白、标题、状态栏、歌词之间的空隙）
+ * 会把触摸“漏”给下层的兄弟节点，点到后面首页的列表 / 顶栏按钮 / 底部胶囊。
+ * 这里挂一个只“占位”不消费的指针处理器：整页都算命中，下层不再收到事件，
+ * 而子控件（按钮、歌词行、滑块、列表滚动）照常先处理自己的手势。
+ */
+private fun Modifier.blockTouchesBehind(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent() }
 }
 
 private fun lyricTime(ms: Long): String {

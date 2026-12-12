@@ -97,6 +97,9 @@ import kotlinx.coroutines.withContext
 
 private const val LYRIC_LOOKAHEAD_MS = 120L
 
+/** 空歌词的单例：保持引用稳定，避免依赖 lyricsResult 的 remember 反复重建。 */
+private val NoLyrics = LyricsResult(emptyList(), false, "尚未加载")
+
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun SonicMixPlayerUi(
@@ -170,8 +173,11 @@ fun SonicMixPlayerUi(
     val uiScope = rememberCoroutineScope()
     var lyricsReload by remember { mutableIntStateOf(0) }
     var lyricsRequestGeneration by remember { mutableIntStateOf(0) }
-    var lyricsResult by remember { mutableStateOf(LyricsResult(emptyList(), false, "尚未加载")) }
-    var lyricsLoading by remember { mutableStateOf(false) }
+    // 原始歌词状态 + “这份歌词属于哪一首歌”。真正给界面用的 lyricsResult / lyricsLoading 在下面派生，
+    // 保证切歌的第一帧（加载协程还没来得及清空）也绝不会把上一首的歌词显示到新歌上。
+    var lyricsRaw by remember { mutableStateOf(NoLyrics) }
+    var lyricsRawLoading by remember { mutableStateOf(false) }
+    var lyricsOwnerId by remember { mutableLongStateOf(Long.MIN_VALUE) }
     var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
     val artworkColorCache = remember(context) { mutableMapOf<String, ArtworkColors>() }
     val animatedPrimary = androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
@@ -248,25 +254,31 @@ fun SonicMixPlayerUi(
             it.title.contains(query, true) || it.artist.contains(query, true)
         }
     }
+    // 派生：歌词只在“属于当前曲目”时才可见；否则一律视为空 + 加载中
+    val lyricsFresh = current != null && lyricsOwnerId == current.id
+    val lyricsResult = if (lyricsFresh) lyricsRaw else NoLyrics
+    val lyricsLoading = current != null && (!lyricsFresh || lyricsRawLoading)
     LaunchedEffect(current?.id, lyricsReload) {
-        // 请求代次用于隔离被取消但仍在执行阻塞网络读取的旧请求，防止旧请求提前关闭新请求的 loading。
+        // 请求代次用于隔离被取消但仍在执行阻塞网络读取的旧请求，防止旧请求提前关闭新请求的 loading / 覆盖新结果。
         val requestGeneration = ++lyricsRequestGeneration
-        lyricsLoading = current != null
-        // 先清空，避免切歌后（或网络较慢时）还显示上一首的歌词
-        lyricsResult = LyricsResult(emptyList(), false, "尚未加载")
+        val track = current
+        // 先登记归属并清空，避免切歌后（或网络较慢时）还显示上一首的歌词
+        lyricsOwnerId = track?.id ?: Long.MIN_VALUE
+        lyricsRawLoading = track != null
+        lyricsRaw = NoLyrics
         try {
-            val track = current
             if (track != null) {
-                lyricsResult = withContext(Dispatchers.IO) { LyricsRepository.load(context, track) }
+                val loaded = withContext(Dispatchers.IO) { LyricsRepository.load(context, track) }
+                if (requestGeneration == lyricsRequestGeneration) lyricsRaw = loaded
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             if (requestGeneration == lyricsRequestGeneration) {
-                lyricsResult = LyricsResult(emptyList(), false, "获取歌词失败")
+                lyricsRaw = LyricsResult(emptyList(), false, "获取歌词失败")
             }
         } finally {
-            if (requestGeneration == lyricsRequestGeneration) lyricsLoading = false
+            if (requestGeneration == lyricsRequestGeneration) lyricsRawLoading = false
         }
     }
     val positionProvider by rememberUpdatedState(positionMs)
@@ -938,17 +950,21 @@ fun SonicMixPlayerUi(
                 exit = androidx.compose.animation.fadeOut(tween(200)) +
                     androidx.compose.animation.slideOutVertically(tween(220)) { it / 12 },
             ) {
+                // 通过 State 读取最新曲目（此处位于子组合，直接捕获 current 可能停留在上一首）
+                val lyricsTrack = currentState.value
                 LyricsScreen(
-                    title = current?.title.orEmpty(),
-                    artist = current?.artist.orEmpty(),
+                    title = lyricsTrack?.title.orEmpty(),
+                    artist = lyricsTrack?.artist.orEmpty(),
                     result = lyricsResult,
                     loading = lyricsLoading,
                     activeIndex = lyricIndexState,
                     positionMs = positionMs,
-                    durationMs = currentDurationMs,
-                    trackId = current!!.id,
+                    // 时长 / 状态同样走 State：这里是子组合，直接用外层参数会停在上一首的值，
+                    // 进度 = 位置 / 旧时长，进度条就会和歌曲对不上
+                    durationMs = durationState.value,
+                    trackId = lyricsTrack?.id ?: -1L,
                     isPlaying = lyricPlaybackState,
-                    status = status,
+                    status = statusState.value,
                     primary = artworkColors.primary,
                     secondary = artworkColors.secondary,
                     tertiary = artworkColors.tertiary,
