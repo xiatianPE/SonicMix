@@ -226,15 +226,31 @@ private class WordBlock(
         activeness: Float,
         dimAlpha: Float,
         positionMs: () -> Long,
+        timeBoost: Boolean = false,
     ) = with(scope) {
         val dim = bright.copy(alpha = bright.alpha * dimAlpha)
-        if (singleRow && overflows && activeness <= 0.002f) scrollX = 0f
-        if (activeness <= 0.002f) {
+        // 远离焦点的行（activeness≈0 且不是当前行）完全不读取播放进度：它们静止不动，不需要每帧重绘
+        if (activeness <= 0.002f && !timeBoost && !singleRow) {
             runs.forEach { drawText(it.layout, color = dim, topLeft = Offset(it.x, it.y)) }
             return@with
         }
-        val sung = lerp(dim, bright, activeness)
         val now = positionMs() + LYRIC_WORD_LEAD_MS
+        // 焦点动画（弹簧）比歌词时间慢半拍：新一行刚开唱时 activeness 还在 0 附近，第一个字会“唱了却不亮”。
+        // 所以再按这一行自己的时间算一个“正在唱”的强度，取两者较大值：开唱前 80ms 起快速点亮，唱完后 300ms 内退回。
+        var act = activeness
+        if (runs.isNotEmpty() && !singleRow && timeBoost) {
+            val lineStart = runs.first().startMs
+            val lineEnd = runs.last().endMs
+            val boost = smooth01((now - (lineStart - 80L)) / 160f) * (1f - smooth01((now - lineEnd) / 300f))
+            if (boost > act) act = boost
+        }
+        if (singleRow && overflows && act <= 0.002f) scrollX = 0f
+        if (act <= 0.002f) {
+            runs.forEach { drawText(it.layout, color = dim, topLeft = Offset(it.x, it.y)) }
+            return@with
+        }
+        val activeness = act
+        val sung = lerp(dim, bright, activeness)
         val liftMax = LYRIC_WORD_LIFT_DP.dp.toPx()
         val glowRadius = 16.dp.toPx()
 
@@ -378,6 +394,8 @@ internal fun WordSyncedText(
     smoothPos: () -> Long,
     modifier: Modifier = Modifier,
     alignEnd: Boolean = false,
+    /** 这一行是不是“当前行”：是的话按自己的时间提前点亮（不等焦点弹簧）。 */
+    isCurrent: () -> Boolean = { false },
 ) {
     val measurer = rememberTextMeasurer()
     val specs = remember(line, nextLineStartMs) { buildWordSpecs(line, nextLineStartMs) }
@@ -391,7 +409,7 @@ internal fun WordSyncedText(
                 val placeable = measurable.measure(Constraints.fixed(width, height))
                 layout(width, height) { placeable.place(0, 0) }
             }
-            .drawBehind { block.draw(this, bright, activeness(), dimAlpha(), smoothPos) }
+            .drawBehind { block.draw(this, bright, activeness(), dimAlpha(), smoothPos, isCurrent()) }
     )
 }
 

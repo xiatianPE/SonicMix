@@ -351,23 +351,28 @@ fun SonicMixPlayerUi(
         }
     }
     val positionProvider by rememberUpdatedState(positionMs)
-    // derivedStateOf：进度每 200ms 变化，但只有“当前行”真的换了，读取它的地方才会更新
-    val lyricIndexState = remember(lyricsResult) {
+    // 歌词页 / 播放页预览共用一个平滑时钟：当前行的切换和逐字扫光读同一个时间，
+    // 否则行切换（原始进度 200ms 一跳）会比扫光晚，新一行的第一个字会在“还没点亮”的状态下被唱掉
+    val lyricClockEnabled = lyricsResult.synced && lyricsResult.lines.isNotEmpty() && (showLyrics || showNowPlaying)
+    val lyricSmoothPos = rememberSmoothPositionMs(
+        positionMs = { positionProvider() },
+        isPlaying = lyricPlaybackState.value,
+        enabled = lyricClockEnabled,
+    )
+    // derivedStateOf：时钟每帧变化，但只有“当前行”真的换了，读取它的地方才会更新
+    val lyricIndexState = remember(lyricsResult, lyricClockEnabled) {
         derivedStateOf {
             if (lyricsResult.synced) {
-                // 进度 200ms 刷新一次，提前 120ms 取行，抵消平均延迟，让高亮更跟手
-                lyricsResult.lines.activeIndexAt(positionProvider() + LYRIC_LOOKAHEAD_MS).coerceAtLeast(0)
+                val pos = if (lyricClockEnabled) lyricSmoothPos() + LYRIC_WORD_LEAD_MS
+                else positionProvider() + LYRIC_LOOKAHEAD_MS
+                lyricsResult.lines.activeIndexAt(pos).coerceAtLeast(0)
             } else -1
         }
     }
     val currentLyricLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
     // 播放页预览的逐字高亮：只有预览可见、且这一行带逐字时间时才逐帧外推进度
     val previewWordSynced = lyricsResult.synced && currentLyricLine?.wordTimings?.any { it.text.isNotBlank() } == true
-    val previewSmoothPos = rememberSmoothPositionMs(
-        positionMs = { positionProvider() },
-        isPlaying = lyricPlaybackState.value,
-        enabled = previewWordSynced && !showLyrics,
-    )
+    val previewSmoothPos = lyricSmoothPos
     val miniSubtitleText = when (miniSubtitleMode) {
         "lyrics" -> currentLyricLine?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词"
         "translation" -> currentLyricLine?.translatedText?.takeIf { it.isNotBlank() }
@@ -1073,6 +1078,7 @@ fun SonicMixPlayerUi(
                     durationMs = durationState.value,
                     trackId = lyricsTrack?.id ?: -1L,
                     isPlaying = lyricPlaybackState,
+                    sharedSmoothPos = lyricSmoothPos,
                     status = statusState.value,
                     primary = artworkColors.primary,
                     secondary = artworkColors.secondary,

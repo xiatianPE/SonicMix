@@ -146,6 +146,8 @@ internal fun LyricsScreen(
     durationMs: Long,
     trackId: Long,
     isPlaying: State<Boolean>,
+    /** 外部共享的平滑进度（行切换与逐字扫光用同一个时钟）；不传则自己建一个。 */
+    sharedSmoothPos: (() -> Long)? = null,
     status: String = "",
     primary: Color,
     secondary: Color,
@@ -193,7 +195,11 @@ internal fun LyricsScreen(
     val anchorHolder = remember { floatArrayOf(0f) }
 
     val blurEffects = rememberLyricBlurEffects()
-    val smoothPos = rememberSmoothPositionMs(positionMs, playing, enabled = synced && lines.isNotEmpty() && !loading)
+    val ownSmoothPos = rememberSmoothPositionMs(
+        positionMs, playing,
+        enabled = sharedSmoothPos == null && synced && lines.isNotEmpty() && !loading,
+    )
+    val smoothPos = sharedSmoothPos ?: ownSmoothPos
 
     // 只监听“手指拖动”开始；程序化滚动不会产生 DragInteraction。
     LaunchedEffect(listState, trackId, result) {
@@ -515,6 +521,7 @@ private fun LyricsLineItem(
                 dimAlpha = dimAlpha,
                 smoothPos = smoothPos,
                 alignEnd = line.alignEnd,
+                isCurrent = { activeIndex.value == index },
             )
         } else {
             Text(

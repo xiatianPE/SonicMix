@@ -122,8 +122,13 @@ internal fun blurStepFor(blurDp: Float): Int =
     (blurDp / LYRIC_BLUR_STEP_DP + 0.5f).toInt().coerceIn(0, LYRIC_BLUR_STEPS)
 
 /**
- * 平滑播放进度：播放时每帧外推（原始进度约 200ms 才更新一次，逐字动画会一顿一顿），
- * 暂停或拖动时直接跟随真实进度。只在绘制阶段读取，不会触发歌词列表重组。
+ * 平滑播放进度（软件时钟）。
+ *
+ * 原始进度约 200ms 才更新一次，而且间隔有抖动。这里每帧自己往前走，收到新的原始进度后，
+ * 只是把误差“按比例慢慢吃掉”（约 150ms 的时间常数），而不是直接跳到新值，
+ * 所以逐字扫光始终匀速、不会在每次更新时顿一下或回退。
+ * 误差过大（拖动进度、切歌）才直接对齐。暂停时直接跟随真实进度。
+ * 只在绘制阶段读取，不会触发歌词列表重组。
  */
 @Composable
 internal fun rememberSmoothPositionMs(positionMs: () -> Long, isPlaying: Boolean, enabled: Boolean): () -> Long {
@@ -136,6 +141,8 @@ internal fun rememberSmoothPositionMs(positionMs: () -> Long, isPlaying: Boolean
         }
         var anchorPos = positionMs()
         var anchorNanos = -1L
+        var lastNanos = -1L
+        var clock = anchorPos.toDouble()
         smooth.longValue = anchorPos
         while (true) {
             withFrameNanos { now ->
@@ -144,8 +151,19 @@ internal fun rememberSmoothPositionMs(positionMs: () -> Long, isPlaying: Boolean
                     anchorPos = raw
                     anchorNanos = now
                 }
-                val elapsedMs = ((now - anchorNanos) / 1_000_000L).coerceIn(0L, 400L)
-                smooth.longValue = anchorPos + elapsedMs
+                // 按原始进度外推出“此刻应该在哪”（最多外推 400ms，防止原始进度停更时跑飞）
+                val target = anchorPos + ((now - anchorNanos) / 1_000_000.0).coerceIn(0.0, 400.0)
+                if (lastNanos < 0L) {
+                    clock = target
+                } else {
+                    val dtMs = ((now - lastNanos) / 1_000_000.0).coerceIn(0.0, 100.0)
+                    clock += dtMs                       // 自己匀速前进
+                    val err = target - clock
+                    clock = if (abs(err) > 350.0) target // 拖动 / 切歌：直接对齐
+                    else clock + err * (1.0 - Math.exp(-dtMs / 150.0)) // 否则慢慢收敛
+                }
+                lastNanos = now
+                smooth.longValue = clock.toLong()
             }
         }
     }
