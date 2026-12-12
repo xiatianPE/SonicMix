@@ -310,8 +310,8 @@ object LyricsRepository {
     private fun request(url: String, headers: Map<String, String> = emptyMap()): String? {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 6_000
-            readTimeout = 6_000
+            connectTimeout = 2_500
+            readTimeout = 2_500
             setRequestProperty("User-Agent", "SonicMix/0.2 (Android music player)")
             setRequestProperty("Accept", "application/json")
             headers.forEach { (key, value) -> setRequestProperty(key, value) }
