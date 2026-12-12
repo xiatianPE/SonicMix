@@ -8,7 +8,7 @@ interface PlaybackActions {
     fun scanMusic()
     fun selectTrack(index: Int)
     fun playPlaylist(indices: List<Int>)
-    fun setSmartDJ(enabled: Boolean)
+    fun setPlaybackMode(mode: PlaybackMode)
     fun previousAction()
     fun seekToPosition(targetMs: Long)
     fun setManualCrossfade(value: Float)

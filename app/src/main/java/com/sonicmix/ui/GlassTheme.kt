@@ -1,19 +1,21 @@
 package com.sonicmix.ui
 
 import android.os.Build
+import android.graphics.Paint as AndroidPaint
+import android.graphics.BitmapShader
+import android.graphics.RuntimeShader
+import android.graphics.Shader
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,25 +32,45 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
@@ -150,6 +172,9 @@ private val DarkPalette = SonicPalette(
 
 internal val LocalSonicPalette = staticCompositionLocalOf { DarkPalette }
 
+/** 当前歌曲的模糊封面底图；为 null 时回退到色块流光。 */
+internal val LocalArtworkBackdrop = staticCompositionLocalOf<ImageBitmap?> { null }
+
 // 为了让页面代码保持简洁，沿用原来的颜色名；它们现在会随主题自动切换。
 internal val Ink: Color @Composable get() = LocalSonicPalette.current.background
 internal val SurfaceCard: Color @Composable get() = LocalSonicPalette.current.glassSolid
@@ -218,8 +243,12 @@ private fun SonicPalette.withSystemColors(system: ColorScheme): SonicPalette = c
 )
 
 @Composable
-internal fun SonicTheme(mode: ThemeMode, content: @Composable () -> Unit) {
-    val dark = when (mode) {
+/**
+ * @param forceLight 没有音乐状态（还没有选中任何歌曲）时为 true：整套界面（文字、状态栏图标、玻璃材质）
+ *                   统一切到浅色，配合 [ambientBackground] 的 idle 模式呈现「高级白」。
+ */
+internal fun SonicTheme(mode: ThemeMode, forceLight: Boolean = false, backdrop: ImageBitmap? = null, content: @Composable () -> Unit) {
+    val dark = if (forceLight) false else when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
@@ -249,14 +278,14 @@ internal fun SonicTheme(mode: ThemeMode, content: @Composable () -> Unit) {
     }
     CompositionLocalProvider(LocalSonicPalette provides palette) {
         MaterialTheme(colorScheme = palette.toColorScheme()) {
-            CompositionLocalProvider(LocalContentColor provides palette.textMain) {
+            CompositionLocalProvider(LocalContentColor provides palette.textMain, LocalArtworkBackdrop provides backdrop) {
                 content()
             }
         }
     }
 }
 
-/** 流光里的一团光：围绕 (cx, cy) 沿李萨如曲线漂移，频率取整数，循环时首尾无缝衔接。 */
+/** 流光里的一团色块：围绕 (cx, cy) 沿李萨如曲线缓慢漂移，频率取整数，循环首尾无缝衔接。 */
 private class FlowOrb(
     val cx: Float, val cy: Float,
     val ax: Float, val ay: Float,
@@ -265,19 +294,105 @@ private class FlowOrb(
     val radius: Float, val alpha: Float,
 )
 
+// 色块数量少、半径大、边缘极柔：靠大面积的相互渗透产生“晕染”感，而不是一颗颗发光的球。
 private val FlowOrbs = listOf(
-    FlowOrb(.20f, .16f, .22f, .14f, 1, 1, .00f, .25f, .85f, .46f),
-    FlowOrb(.84f, .30f, .16f, .20f, 1, 2, .30f, .00f, .80f, .40f),
-    FlowOrb(.26f, .74f, .24f, .14f, 2, 1, .55f, .10f, .88f, .38f),
-    FlowOrb(.82f, .88f, .18f, .16f, 1, 1, .80f, .60f, .72f, .34f),
+    FlowOrb(.20f, .18f, .30f, .20f, 1, 1, .00f, .25f, 1.10f, .85f),
+    FlowOrb(.82f, .28f, .26f, .24f, 1, 2, .30f, .00f, 1.05f, .80f),
+    FlowOrb(.28f, .74f, .32f, .22f, 2, 1, .55f, .10f, 1.15f, .78f),
+    FlowOrb(.80f, .84f, .26f, .22f, 1, 1, .80f, .60f, 1.00f, .72f),
+    FlowOrb(.52f, .50f, .28f, .26f, 1, 1, .15f, .65f, .95f, .62f),
 )
 
+
 /**
- * 苹果式流光底景：几团大面积、柔边的彩色光在背景里缓慢漂移、呼吸、交融。
+ * Android 13+ AGSL flow field. Unlike independent radial blobs, this evaluates a
+ * continuously warped color field so neighboring hues melt into each other.
+ * Older Android versions keep the Compose blob renderer below as a fallback.
+ */
+private const val FLOW_FIELD_SHADER = """
+uniform float2 uResolution;
+uniform float uTime;
+uniform float4 uColorA;
+uniform float4 uColorB;
+uniform float4 uColorC;
+uniform float4 uColorD;
+uniform float4 uColorE;
+uniform float uDark;
+
+float blob(float2 p, float2 center, float radius) {
+    float d = length(p - center);
+    return exp(-d * d / (radius * radius));
+}
+
+half4 main(float2 fragCoord) {
+    float2 uv = fragCoord / uResolution;
+    float aspect = uResolution.x / max(uResolution.y, 1.0);
+    float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.5);
+    float t = uTime;
+
+    // Two low-frequency warp layers create slow, organic edge movement.
+    float2 warp = float2(
+        sin(p.y * 6.2 + t * 0.72) + 0.58 * sin(p.x * 3.8 - t * 0.43),
+        cos(p.x * 5.0 - t * 0.58) + 0.52 * sin(p.y * 4.4 + t * 0.51)
+    );
+    p += warp * 0.095;
+
+    float2 c0 = float2(-0.30 + 0.18 * sin(t * 0.42), -0.20 + 0.18 * cos(t * 0.31));
+    float2 c1 = float2( 0.31 + 0.19 * cos(t * 0.34 + 1.1), -0.15 + 0.20 * sin(t * 0.29));
+    float2 c2 = float2(-0.24 + 0.22 * cos(t * 0.27 + 2.0),  0.27 + 0.16 * sin(t * 0.38));
+    float2 c3 = float2( 0.30 + 0.16 * sin(t * 0.31 + 2.4),  0.28 + 0.18 * cos(t * 0.25));
+    float2 c4 = float2( 0.00 + 0.13 * sin(t * 0.22 + 0.7),  0.02 + 0.14 * cos(t * 0.33));
+
+    // 更集中的色域权重，避免五种专辑色过度混合成一片灰/单色。
+    float w0 = pow(blob(p, c0, 0.43), 1.65);
+    float w1 = pow(blob(p, c1, 0.45), 1.65);
+    float w2 = pow(blob(p, c2, 0.46), 1.65);
+    float w3 = pow(blob(p, c3, 0.44), 1.65);
+    float w4 = pow(blob(p, c4, 0.48), 1.65);
+    float total = max(w0 + w1 + w2 + w3 + w4, 0.0001);
+    float4 color = (uColorA * w0 + uColorB * w1 + uColorC * w2 +
+                    uColorD * w3 + uColorE * w4) / total;
+
+    float haze = smoothstep(0.025, 0.90, total);
+    float3 base = mix(float3(0.965, 0.966, 0.978), float3(0.012, 0.012, 0.018), uDark);
+    float intensity = mix(0.78, 0.88, uDark);
+    float3 rgb = mix(base, color.rgb, haze * intensity);
+    return half4(half3(rgb), 1.0);
+}
+"""
+
+private fun setShaderColor(shader: RuntimeShader, name: String, color: Color) {
+    shader.setFloatUniform(
+        name,
+        color.red,
+        color.green,
+        color.blue,
+        color.alpha,
+    )
+}
+
+private const val FLOW_PERIOD_MS = 16_000L
+
+/** 所有流光背景共用同一个时钟：页面切换时光团位置一致，不会断层。 */
+private fun flowClockPhase(): Float =
+    (android.os.SystemClock.uptimeMillis() % FLOW_PERIOD_MS).toFloat() / FLOW_PERIOD_MS
+
+@Composable
+private fun rememberFlowPhase(animate: Boolean): State<Float>? {
+    if (!animate) return null
+    val phase = remember { mutableFloatStateOf(flowClockPhase()) }
+    LaunchedEffect(Unit) {
+        while (true) withFrameNanos { phase.floatValue = flowClockPhase() }
+    }
+    return phase
+}
+
+/**
+ * 苹果式流光底景：大面积柔和色块缓慢漂移、相互晕染。
  *
- * - [tintA]/[tintB]/[tintC] 为空时使用当前主题的系统主题色（主页）；传入封面取色则光随歌曲变色。
- * - [animate] 为 false 时停在当前位置，且不再触发重绘（被其它页面盖住或用户关闭动效时省电）。
- * - 相位与颜色都在绘制阶段读取：流动期间只重绘、不重组。
+ * - [tintA]/[tintB]/[tintC] 为空时使用当前主题色；传入封面取色则随歌曲变色。
+ * - [idle] 为 true（没有音乐状态）时呈现「高级白」：近乎纯白，只有极淡的雾色缓慢变化。
+ * - [animate] 为 false 时停在当前位置，不再重绘，省电。
  */
 @Composable
 internal fun Modifier.ambientBackground(
@@ -286,56 +401,291 @@ internal fun Modifier.ambientBackground(
     tintC: State<Color>? = null,
     animate: Boolean = true,
     strength: Float = 1f,
+    extras: State<List<Color>>? = null,
+    idle: Boolean = false,
 ): Modifier {
     val p = LocalSonicPalette.current
-    val phase: State<Float>? = if (animate) {
-        rememberInfiniteTransition(label = "flowing-light").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(28_000, easing = LinearEasing)),
-            label = "flowing-light-phase",
-        )
-    } else null
-    val frozen = remember { floatArrayOf(0f) }
+    val phase = rememberFlowPhase(animate)
+    val frozen = remember { floatArrayOf(flowClockPhase()) }
+    // RuntimeShader is available from API 33. The existing DrawScope renderer remains
+    // the API 29–32 fallback and is also used when a device cannot create the shader.
+    val flowShader = remember {
+        if (Build.VERSION.SDK_INT >= 33) runCatching { RuntimeShader(FLOW_FIELD_SHADER) }.getOrNull()
+        else null
+    }
+    val shaderPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG) }
+    // 封面流光（苹果式）：直接拿封面小图做多层旋转/扭曲采样。API 33+ 走 AGSL，其余走 Canvas 叠层。
+    val artShader = remember {
+        if (Build.VERSION.SDK_INT >= 33) runCatching { RuntimeShader(FLOW_ART_SHADER) }.getOrNull()
+        else null
+    }
+    val artPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG) }
+    val slotA = remember { ArtShaderSlot() }
+    val slotB = remember { ArtShaderSlot() }
+    val frozenSec = remember { floatArrayOf(flowClockSeconds()) }
     return drawBehind {
-        drawRect(p.background)
         val t = if (phase != null) phase.value.also { frozen[0] = it } else frozen[0]
+        val ts = if (phase != null) flowClockSeconds().also { frozenSec[0] = it } else frozenSec[0]
+        if (idle) {
+            drawIdleWhite(t)
+            return@drawBehind
+        }
+        val artTo = FlowArt.to
+        if (artTo != null) {
+            val artFrom = FlowArt.from ?: artTo
+            val mixV = FlowArt.mix.value
+            if (artShader != null) {
+                artShader.setInputShader("uArtA", slotA.shaderFor(artFrom))
+                artShader.setInputShader("uArtB", slotB.shaderFor(artTo))
+                artShader.setFloatUniform("uResolution", size.width, size.height)
+                artShader.setFloatUniform("uArtSize", artTo.width.toFloat(), artTo.height.toFloat())
+                artShader.setFloatUniform("uTime", ts)
+                artShader.setFloatUniform("uMix", mixV)
+                artShader.setFloatUniform("uDark", if (p.dark) 1f else 0f)
+                artPaint.shader = artShader
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, artPaint)
+                }
+            } else {
+                drawArtFallback(artFrom, artTo, mixV, ts, p.dark)
+            }
+            return@drawBehind
+        }
         val w = size.width
         val h = size.height
         val r = maxOf(w, h)
-        val a = softTint(tintA?.value ?: p.orbA, p.dark)
-        val b = softTint(tintB?.value ?: p.orbB, p.dark)
-        val c = softTint(tintC?.value ?: p.orbC, p.dark)
         val tau = (2.0 * PI).toFloat()
-        val gain = if (p.dark) .85f else 1f
-        FlowOrbs.forEachIndexed { i, o ->
-            val color = when (i) {
-                0 -> a
-                1 -> b
-                2 -> c
-                else -> lerp(a, b, .5f)
+        val a = vividTint(tintA?.value ?: p.orbA, p.dark)
+        val b = vividTint(tintB?.value ?: p.orbB, p.dark)
+        val c = vividTint(tintC?.value ?: p.orbC, p.dark)
+        val ex = extras?.value?.takeIf { it.size >= 3 }?.map { vividTint(it, p.dark) }
+        if (flowShader != null) {
+            val colors = if (ex != null) listOf(a, ex[0], b, ex[1], c)
+                         else listOf(a, b, c, lerp(a, b, .5f), lerp(b, c, .5f))
+            flowShader.setFloatUniform("uResolution", w, h)
+            flowShader.setFloatUniform("uTime", t * (2f * PI.toFloat()))
+            setShaderColor(flowShader, "uColorA", colors[0])
+            setShaderColor(flowShader, "uColorB", colors[1])
+            setShaderColor(flowShader, "uColorC", colors[2])
+            setShaderColor(flowShader, "uColorD", colors[3])
+            setShaderColor(flowShader, "uColorE", colors[4])
+            flowShader.setFloatUniform("uDark", if (p.dark) 1f else 0f)
+            shaderPaint.shader = flowShader
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(0f, 0f, w, h, shaderPaint)
             }
+            return@drawBehind
+        }
+        val cols = if (ex != null) listOf(a, ex[0], b, ex[1], c)
+                   else listOf(a, b, c, lerp(a, b, .5f), lerp(b, c, .5f))
+        // 底色：深色模式用近黑，浅色模式用极浅的雾白，色块在上面晕染
+        drawRect(if (p.dark) Color(0xFF060609) else Color(0xFFF7F7FA))
+        val blend = if (p.dark) BlendMode.Screen else BlendMode.SrcOver
+        val gain = (if (p.dark) .75f else .60f) * strength.coerceAtMost(1.3f)
+        FlowOrbs.forEachIndexed { i, o ->
             val x = w * (o.cx + o.ax * sin(tau * (o.kx * t + o.px)))
             val y = h * (o.cy + o.ay * sin(tau * (o.ky * t + o.py)))
-            val breathe = 1f + .08f * sin(tau * (2f * t + o.px))
-            drawOrb(color, Offset(x, y), r * o.radius * breathe, (o.alpha * strength * gain).coerceAtMost(.85f))
+            val breathe = 1f + .06f * sin(tau * (2f * t + o.px))
+            softBlob(cols[i % cols.size], Offset(x, y), r * o.radius * breathe, (o.alpha * gain).coerceAtMost(.9f), blend)
         }
     }
 }
 
-private fun softTint(color: Color, dark: Boolean): Color =
-    lerp(color, Color.White, if (dark) .10f else .45f)
 
-private fun DrawScope.drawOrb(color: Color, center: Offset, radius: Float, alpha: Float) {
+/** 缓存封面小图对应的 BitmapShader（镜像平铺 + 线性过滤），避免每帧重建。 */
+private class ArtShaderSlot {
+    private var bmp: android.graphics.Bitmap? = null
+    private var shader: BitmapShader? = null
+    fun shaderFor(b: android.graphics.Bitmap): BitmapShader {
+        val cached = shader
+        if (cached != null && bmp === b) return cached
+        return BitmapShader(b, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR).also {
+            if (Build.VERSION.SDK_INT >= 33) it.filterMode = BitmapShader.FILTER_MODE_LINEAR
+            bmp = b
+            shader = it
+        }
+    }
+}
+
+/** 流光时钟（秒）：周期取 2 小时，缓慢的运动不会出现 16 秒一次的循环跳变。 */
+private fun flowClockSeconds(): Float =
+    (android.os.SystemClock.uptimeMillis() % 7_200_000L) / 1000f
+
+/**
+ * 苹果式封面流光：三层不同缩放/旋转速度的封面小图，叠加缓慢的域扭曲，
+ * 再提升饱和度；深色主题压暗、浅色主题提亮，保证文字可读。
+ * 两张封面（uArtA → uArtB）用 uMix 交叉过渡，切歌时颜色是“流”过去的而不是突变。
+ */
+private const val FLOW_ART_SHADER = """
+uniform shader uArtA;
+uniform shader uArtB;
+uniform float2 uResolution;
+uniform float2 uArtSize;
+uniform float uTime;
+uniform float uMix;
+uniform float uDark;
+
+float2 rot(float2 p, float a) {
+    float s = sin(a);
+    float c = cos(a);
+    return float2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+float2 warpField(float2 p, float t) {
+    return float2(
+        sin(p.y * 2.3 + t * 0.31) + 0.5 * sin(p.y * 4.1 - t * 0.23 + p.x * 1.7),
+        sin(p.x * 2.1 - t * 0.27) + 0.5 * sin(p.x * 3.7 + t * 0.19 + p.y * 1.3)
+    );
+}
+
+float3 art(float2 uv) {
+    float2 c = uv * uArtSize;
+    float3 a = float3(uArtA.eval(c).rgb);
+    float3 b = float3(uArtB.eval(c).rgb);
+    return mix(a, b, uMix);
+}
+
+float hash12(float2 p) {
+    float3 p3 = fract(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+half4 main(float2 fragCoord) {
+    float2 uv = fragCoord / uResolution;
+    float aspect = uResolution.x / max(uResolution.y, 1.0);
+    float2 p = (uv - 0.5) * float2(aspect, 1.0);
+    float t = uTime;
+
+    float2 w1 = warpField(p, t);
+    float2 w2 = warpField(p * 1.3 + 4.0, t * 0.8);
+    float2 w3 = warpField(p * 0.8 + 9.0, t * 1.2);
+
+    float2 q1 = rot(p, t * 0.045) * 0.90 + 0.5 + w1 * 0.13;
+    float2 q2 = rot(p, -t * 0.062 + 1.3) * 1.40
+        + float2(0.5 + 0.12 * sin(t * 0.09), 0.5 + 0.10 * cos(t * 0.07)) + w2 * 0.17;
+    float2 q3 = rot(p, t * 0.033 + 2.4) * 0.65
+        + float2(0.5, 0.5 + 0.12 * sin(t * 0.05)) + w3 * 0.11;
+
+    float3 col = art(q1) * 0.46 + art(q2) * 0.32 + art(q3) * 0.22;
+
+    float luma = dot(col, float3(0.299, 0.587, 0.114));
+    col = clamp(mix(float3(luma), col, 1.55), 0.0, 1.0);
+
+    float vignette = smoothstep(0.30, 0.95, length(p));
+    float3 darkRgb = col * (0.80 - 0.18 * vignette) + 0.025;
+    float3 lightRgb = mix(col, float3(1.0), 0.40 + 0.10 * vignette);
+    float3 rgb = mix(lightRgb, darkRgb, uDark);
+    rgb += (hash12(fragCoord) - 0.5) / 255.0;
+    return half4(half3(clamp(rgb, 0.0, 1.0)), 1.0);
+}
+"""
+
+/** API 29–32 的封面流光：三层旋转缩放的封面小图叠加（双线性放大本身就是柔和的）。 */
+private fun DrawScope.drawArtFallback(
+    from: android.graphics.Bitmap,
+    to: android.graphics.Bitmap,
+    mixV: Float,
+    ts: Float,
+    dark: Boolean,
+) {
+    drawRect(if (dark) Color(0xFF060609) else Color(0xFFF7F7FA))
+    val w = size.width
+    val h = size.height
+    val d = maxOf(w, h)
+    val sat = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.5f) })
+    fun layer(bmp: android.graphics.Bitmap, alpha: Float, scale: Float, speed: Float, phase: Float, ox: Float, oy: Float) {
+        if (alpha <= 0.01f) return
+        val side = (d * scale).toInt()
+        val cx = w * (.5f + ox * sin(ts * .07f + phase))
+        val cy = h * (.5f + oy * cos(ts * .05f + phase))
+        rotate(degrees = ts * speed + phase * 57f, pivot = Offset(cx, cy)) {
+            drawImage(
+                bmp.asImageBitmap(),
+                dstOffset = IntOffset((cx - side / 2f).toInt(), (cy - side / 2f).toInt()),
+                dstSize = IntSize(side, side),
+                alpha = alpha,
+                colorFilter = sat,
+                filterQuality = FilterQuality.Medium,
+            )
+        }
+    }
+    for ((bmp, k) in listOf(from to (1f - mixV), to to mixV)) {
+        layer(bmp, k, 1.9f, 2.4f, 0f, .12f, .10f)
+        layer(bmp, k * .75f, 1.4f, -3.1f, 2f, .15f, .12f)
+        layer(bmp, k * .55f, 1.1f, 1.8f, 4f, .10f, .15f)
+    }
+    drawRect(if (dark) Color.Black.copy(alpha = .22f) else Color.White.copy(alpha = .38f))
+}
+
+/** 把封面取色统一调成鲜明但不刺眼：保证饱和度，亮度落在合适区间；近乎灰色的颜色保持中性。 */
+private fun vividTint(color: Color, dark: Boolean): Color {
+    val hsl = FloatArray(3)
+    androidx.core.graphics.ColorUtils.colorToHSL(color.toArgb(), hsl)
+    if (hsl[1] > .08f) hsl[1] = hsl[1].coerceIn(.55f, .95f)
+    hsl[2] = hsl[2].coerceIn(if (dark) .50f else .58f, if (dark) .66f else .72f)
+    return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
+}
+
+/**
+ * 柔和色块：多级缓动衰减（而不是两三个停止点的线性渐变），边缘没有可见的圆形轮廓，
+ * 这是“苹果式”晕染和普通径向渐变球最大的区别。
+ */
+private fun DrawScope.softBlob(color: Color, center: Offset, radius: Float, alpha: Float, blend: BlendMode) {
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * .40f), Color.Transparent),
+            colorStops = arrayOf(
+                0f to color.copy(alpha = alpha),
+                .35f to color.copy(alpha = alpha * .72f),
+                .60f to color.copy(alpha = alpha * .34f),
+                .82f to color.copy(alpha = alpha * .09f),
+                1f to color.copy(alpha = 0f),
+            ),
             center = center,
             radius = radius,
         ),
         radius = radius,
         center = center,
+        blendMode = blend,
     )
+}
+
+/** 「高级白」：近乎纯白，只有两团极淡的冷雾与暖雾缓慢呼吸，几乎察觉不到颜色，干净而有层次。 */
+private fun DrawScope.drawIdleWhite(t: Float) {
+    val w = size.width
+    val h = size.height
+    val r = maxOf(w, h)
+    val tau = (2.0 * PI).toFloat()
+    drawRect(Color.White)
+    softBlob(Color(0xFFE6ECF8), Offset(w * (.85f + .04f * sin(tau * t)), h * (.12f + .03f * sin(tau * (t + .3f)))), r * .85f, .45f, BlendMode.SrcOver)
+    softBlob(Color(0xFFF6EAF2), Offset(w * (.12f + .04f * sin(tau * (t + .6f))), h * (.86f + .03f * sin(tau * t))), r * .90f, .40f, BlendMode.SrcOver)
+}
+
+/**
+ * 让滚动内容在状态栏区域内渐隐，而不是在状态栏下沿被“一刀切”裁断。
+ * 内容可以一直滚到屏幕顶端（真正的沉浸式），进入状态栏时逐渐透明，状态栏与页面背景浑然一体。
+ * 必须放在 verticalScroll / LazyColumn 之前（外层），这样遮罩作用在视口而不是随内容滚动。
+ */
+@Composable
+internal fun Modifier.statusBarFade(extra: Dp = 14.dp): Modifier {
+    val topPx = with(LocalDensity.current) { WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() }
+    val extraPx = with(LocalDensity.current) { extra.toPx() }
+    if (topPx <= 0f) return this
+    return this
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val end = topPx + extraPx
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, Color.Black),
+                    startY = topPx * .45f,
+                    endY = end,
+                ),
+                size = Size(size.width, end),
+                blendMode = BlendMode.DstIn,
+            )
+        }
 }
 
 /**

@@ -76,11 +76,12 @@ import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
 import coil.compose.AsyncImage
 import com.sonicmix.AUDIO_OUTPUT_UNAVAILABLE_STATUS
-import com.sonicmix.audio.NativeAudio
+import com.sonicmix.PlaybackMode
 import com.sonicmix.library.Track
 import com.sonicmix.library.LyricLine
 import com.sonicmix.library.LyricsRepository
 import com.sonicmix.library.LyricsResult
+import com.sonicmix.library.LyricsSourceMode
 import com.sonicmix.library.activeIndexAt
 import com.sonicmix.library.PlaylistStore
 import com.sonicmix.library.UserPlaylist
@@ -95,11 +96,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val PanelShape = RoundedCornerShape(24.dp)
 private const val LYRIC_LOOKAHEAD_MS = 120L
 
-private data class ArtworkColors(val primary: Color, val secondary: Color, val tertiary: Color)
-private val DefaultArtworkColors = ArtworkColors(Color(0xFF245A70), Color(0xFF4B315F), Color(0xFF142C3A))
+/** 空歌词的单例：保持引用稳定，避免依赖 lyricsResult 的 remember 反复重建。 */
+private val NoLyrics = LyricsResult(emptyList(), false, "尚未加载")
+
+/** Android 11+ 需要「所有文件访问权限」才能读取歌曲旁边的 .lrc / .ttml；更低版本靠存储权限即可。 */
+private fun hasAllFilesAccess(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.R || android.os.Environment.isExternalStorageManager()
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -111,6 +115,7 @@ fun SonicMixPlayerUi(
     loudnessDone: Int = 0,
     loudnessTotal: Int = 0,
     isPlaying: Boolean,
+    lyricPlaybackState: State<Boolean>,
     isMixing: Boolean,
     /** 以 lambda 传入：只有真正显示进度的小组件去读取，避免整个界面随播放进度每 200ms 重组。 */
     positionMs: () -> Long,
@@ -121,11 +126,11 @@ fun SonicMixPlayerUi(
     status: String,
     bpmById: Map<Long, Int>,
     bpmAnalyzing: Map<Long, Boolean>,
-    smartDjEnabled: Boolean,
+    playbackMode: PlaybackMode,
     autoMixEnabled: Boolean,
     activeDeck: Int,
     displayOrder: List<Int>,
-    onToggleSmartDJ: (Boolean) -> Unit,
+    onPlaybackModeChange: (PlaybackMode) -> Unit,
     onSelect: (Int) -> Unit,
     onPlayPlaylist: (List<Int>) -> Unit,
     onPrevious: () -> Unit,
@@ -138,17 +143,19 @@ fun SonicMixPlayerUi(
     onRetryAudioOutput: () -> Unit,
     onRefresh: () -> Unit,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var showSearch by rememberSaveable { mutableStateOf(false) }
-    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
-    var showSettings by rememberSaveable { mutableStateOf(false) }
-    var showDeveloper by rememberSaveable { mutableStateOf(false) }
-    var showPlaylists by rememberSaveable { mutableStateOf(false) }
-    var selectedPlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
-    var showCreatePlaylist by rememberSaveable { mutableStateOf(false) }
-    var showAddTracks by rememberSaveable { mutableStateOf(false) }
-    var renamingPlaylistId by rememberSaveable { mutableStateOf<String?>(null) }
-    var playlistName by rememberSaveable { mutableStateOf("") }
+    // 页面 / 覆盖层状态集中在 OverlayState；下面用属性委托保留原来的局部变量名，读写点无需改动。
+    val ui = rememberOverlayState()
+    var query by ui::query
+    var showSearch by ui::showSearch
+    var showNowPlaying by ui::showNowPlaying
+    var showSettings by ui::showSettings
+    var showDeveloper by ui::showDeveloper
+    var showPlaylists by ui::showPlaylists
+    var selectedPlaylistId by ui::selectedPlaylistId
+    var showCreatePlaylist by ui::showCreatePlaylist
+    var showAddTracks by ui::showAddTracks
+    var renamingPlaylistId by ui::renamingPlaylistId
+    var playlistName by ui::playlistName
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
     var trackChangeDirection by remember { mutableIntStateOf(1) }
@@ -157,30 +164,77 @@ fun SonicMixPlayerUi(
     val libraryListState = rememberLazyListState() // 提到 key 外面，重建列表时滚动位置不丢
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
-    var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var showLyrics by ui::showLyrics
     var showOutputDeviceMenu by remember { mutableStateOf(false) }
-    var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(-1) }
+    var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE).getInt("out_device_id", -1)) }
     var switchingOutputDevice by remember { mutableStateOf(false) }
+    LaunchedEffect(showOutputDeviceMenu) {
+        if (showOutputDeviceMenu) {
+            selectedOutputDeviceId = context.getSharedPreferences(
+                "sonicmix_audio_preferences", Context.MODE_PRIVATE
+            ).getInt("out_device_id", -1)
+        }
+    }
     val uiScope = rememberCoroutineScope()
     var lyricsReload by remember { mutableIntStateOf(0) }
-    var lyricsResult by remember { mutableStateOf(LyricsResult(emptyList(), false, "尚未加载")) }
-    var lyricsLoading by remember { mutableStateOf(false) }
+    // 点「刷新歌词」时置 true：跳过预载与本地缓存，重新走一遍所有来源
+    var lyricsForceRefresh by remember { mutableStateOf(false) }
+    var lyricsRequestGeneration by remember { mutableIntStateOf(0) }
+    // 原始歌词状态 + “这份歌词属于哪一首歌”。真正给界面用的 lyricsResult / lyricsLoading 在下面派生，
+    // 保证切歌的第一帧（加载协程还没来得及清空）也绝不会把上一首的歌词显示到新歌上。
+    var lyricsRaw by remember(currentSong?.id) {
+        mutableStateOf(currentSong?.let { LyricsRepository.peekPreloaded(it) } ?: NoLyrics)
+    }
+    var lyricsRawLoading by remember(currentSong?.id) {
+        mutableStateOf(currentSong != null && LyricsRepository.peekPreloaded(currentSong) == null)
+    }
+    var lyricsOwnerId by remember(currentSong?.id) {
+        mutableLongStateOf(currentSong?.id ?: Long.MIN_VALUE)
+    }
     var artworkColors by remember { mutableStateOf(DefaultArtworkColors) }
     val artworkColorCache = remember(context) { mutableMapOf<String, ArtworkColors>() }
     val animatedPrimary = androidx.compose.animation.animateColorAsState(artworkColors.primary, tween(1100), label = "artwork-primary")
     val animatedSecondary = androidx.compose.animation.animateColorAsState(artworkColors.secondary, tween(1300), label = "artwork-secondary")
     val animatedTertiary = androidx.compose.animation.animateColorAsState(artworkColors.tertiary, tween(1500), label = "artwork-tertiary")
+    val animatedExtra1 = androidx.compose.animation.animateColorAsState(artworkColors.extras.getOrElse(0) { artworkColors.primary }, tween(1200), label = "artwork-extra1")
+    val animatedExtra2 = androidx.compose.animation.animateColorAsState(artworkColors.extras.getOrElse(1) { artworkColors.secondary }, tween(1400), label = "artwork-extra2")
+    val animatedExtra3 = androidx.compose.animation.animateColorAsState(artworkColors.extras.getOrElse(2) { artworkColors.tertiary }, tween(1600), label = "artwork-extra3")
+    val animatedExtras = remember { derivedStateOf { listOf(animatedExtra1.value, animatedExtra2.value, animatedExtra3.value) } }
     LaunchedEffect(currentSong?.id, currentSong?.albumArtUri) {
         val key = currentSong?.albumArtUri?.toString().orEmpty()
         artworkColors = artworkColorCache[key] ?: withContext(Dispatchers.IO) {
             extractArtworkColors(context, currentSong?.albumArtUri)
         }.also { artworkColorCache[key] = it }
     }
+    // 封面流光底图：随歌曲切换，新旧封面交叉过渡；没有封面时清空，背景回退到调色板流光。
+    val flowArtCache = remember(context) { mutableMapOf<String, android.graphics.Bitmap?>() }
+    LaunchedEffect(currentSong?.id, currentSong?.albumArtUri) {
+        val uri = currentSong?.albumArtUri
+        val key = uri?.toString().orEmpty()
+        val bmp = if (uri == null) null else if (flowArtCache.containsKey(key)) flowArtCache[key]
+        else withContext(Dispatchers.IO) { loadFlowArtwork(context, uri) }.also { flowArtCache[key] = it }
+        FlowArt.transitionTo(bmp)
+    }
     val preferences = remember(context) {
         context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
     }
     var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
     var showTranslation by remember { mutableStateOf(preferences.getBoolean("lyrics_translation", true)) }
+    var onlineLyricsEnabled by remember { mutableStateOf(preferences.getBoolean("lyrics_online_enabled", true)) }
+    var lyricsSourceMode by remember {
+        mutableStateOf(LyricsSourceMode.fromKey(preferences.getString("lyrics_source_mode", null)))
+    }
+    // 「所有文件访问权限」：Android 11+ 不授予就读不到同目录的 .lrc / .ttml 文件
+    var allFilesAccess by remember { mutableStateOf(hasAllFilesAccess()) }
+    DisposableEffect(context) {
+        val owner = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<androidx.lifecycle.LifecycleOwner>().firstOrNull()
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) allFilesAccess = hasAllFilesAccess()
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
     var miniSubtitleMode by remember {
         mutableStateOf(preferences.getString("mini_subtitle_mode", "artist") ?: "artist")
     }
@@ -190,18 +244,12 @@ fun SonicMixPlayerUi(
     val audioPreferences = remember(context) {
         context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
     }
-    val newEngineRouteMode by produceState(false) {
-        while (true) {
-            value = com.sonicmix.PlaybackController.peek()?.isNewEngineActive() == true ||
-                audioPreferences.getString("playback_engine", "legacy") == "new"
-            kotlinx.coroutines.delay(1000)
-        }
-    }
     var decoderMode by remember(context) { mutableStateOf(DecoderCatalog.readMode(context)) }
     val availableAudioDecoders = remember { DecoderCatalog.listAudioDecoders() }
     var showDecoderList by rememberSaveable { mutableStateOf(false) }
     var transitionSecondsUi by remember(transitionSeconds) { mutableFloatStateOf(transitionSeconds.toFloat()) }
     val current = currentSong
+    LaunchedEffect(current?.id) { com.sonicmix.AppLog.i("界面", "收到的当前曲目 = ${current?.title}") }
     var audioInfo by remember(current?.id) { mutableStateOf("正在读取音频信息…") }
     LaunchedEffect(current?.id, current?.uri) {
         audioInfo = if (current == null) "暂无音频信息" else withContext(Dispatchers.IO) {
@@ -209,10 +257,32 @@ fun SonicMixPlayerUi(
         }
     }
     val queuePosition = displayOrder.indexOf(currentIndex)
-    val nextIndex = if (displayOrder.size > 1 && queuePosition >= 0) {
-        displayOrder[(queuePosition + 1) % displayOrder.size]
-    } else tracks.indices.firstOrNull { it != currentIndex } ?: -1
+    val nextIndex = if (queuePosition >= 0 && queuePosition + 1 < displayOrder.size) displayOrder[queuePosition + 1] else -1
     val next = tracks.getOrNull(nextIndex)
+    val upcomingQueue = if (queuePosition >= 0) displayOrder.drop(queuePosition + 1) else displayOrder
+    // 当前曲目播放时预载下一首歌词；结果按曲目身份绑定，队列变化不会串歌。
+    LaunchedEffect(next?.id, next?.filePath, onlineLyricsEnabled, lyricsSourceMode, allFilesAccess) {
+        val upcoming = next
+        if (upcoming != null) {
+            withContext(Dispatchers.IO) {
+                LyricsRepository.preload(context, upcoming, allowOnline = onlineLyricsEnabled, mode = lyricsSourceMode)
+            }
+        }
+    }
+    // 播放页位于 BoxWithConstraints（子组合）里，闭包捕获的普通参数可能停留在旧值：
+    // 日志显示外层已收到新曲目，播放页内部却仍是上一首。改为在子组合里通过 State 读取，保证随时最新。
+    val currentState = rememberUpdatedState(currentSong)
+    val nextState = rememberUpdatedState(next)
+    val tracksState = rememberUpdatedState(tracks)
+    val isPlayingState = rememberUpdatedState(isPlaying)
+    val isMixingState = rememberUpdatedState(isMixing)
+    val statusState = rememberUpdatedState(status)
+    val activeDeckState = rememberUpdatedState(activeDeck)
+    val hasDeckBState = rememberUpdatedState(hasDeckB)
+    val crossfadeState = rememberUpdatedState(crossfadeValue)
+    val autoMixState = rememberUpdatedState(autoMixEnabled)
+    val durationState = rememberUpdatedState(currentDurationMs)
+    val bpmState = rememberUpdatedState(bpmById)
     val indexById = remember(tracks) {
         HashMap<Long, Int>(tracks.size * 2).also { map -> tracks.forEachIndexed { index, track -> map[track.id] = index } }
     }
@@ -221,15 +291,54 @@ fun SonicMixPlayerUi(
             it.title.contains(query, true) || it.artist.contains(query, true)
         }
     }
-    LaunchedEffect(current?.id, lyricsReload) {
-        // 先清空，避免切歌后（或网络较慢时）还显示上一首的歌词
-        lyricsResult = LyricsResult(emptyList(), false, "尚未加载")
-        if (current != null) {
-            lyricsLoading = true
-            lyricsResult = withContext(Dispatchers.IO) { LyricsRepository.load(context, current) }
-            lyricsLoading = false
-        } else {
-            lyricsLoading = false
+    // 派生：歌词只在“属于当前曲目”时才可见；否则一律视为空 + 加载中
+    // 必须是“读 State 的派生值”而不是在这里算好的普通值：歌词页在子组合里，
+    // 捕获普通值会停在旧值（表现为一直转圈 / 歌词出不来）；委托属性捕获的是 State，读取始终是最新的。
+    val lyricsResultState = remember {
+        derivedStateOf {
+            val id = currentState.value?.id
+            if (id != null && lyricsOwnerId == id) lyricsRaw else NoLyrics
+        }
+    }
+    val lyricsLoadingState = remember {
+        derivedStateOf {
+            val id = currentState.value?.id
+            id != null && (lyricsOwnerId != id || lyricsRawLoading)
+        }
+    }
+    val lyricsResult by lyricsResultState
+    val lyricsLoading by lyricsLoadingState
+    LaunchedEffect(current?.id, lyricsReload, onlineLyricsEnabled, lyricsSourceMode, allFilesAccess) {
+        // 请求代次用于隔离被取消但仍在执行阻塞网络读取的旧请求，防止旧请求提前关闭新请求的 loading / 覆盖新结果。
+        val requestGeneration = ++lyricsRequestGeneration
+        val track = current
+        // 有预载结果时直接沿用，切歌首帧即可显示新歌歌词，不闪空白也不串歌。
+        val forceRefresh = lyricsForceRefresh
+        lyricsForceRefresh = false
+        val prefetched = if (forceRefresh) null else track?.let { LyricsRepository.peekPreloaded(it) }
+        lyricsOwnerId = track?.id ?: Long.MIN_VALUE
+        lyricsRaw = prefetched ?: NoLyrics
+        lyricsRawLoading = track != null && prefetched == null
+        try {
+            if (track != null) {
+                val loaded = withContext(Dispatchers.IO) {
+                    LyricsRepository.load(
+                        context, track,
+                        allowOnline = onlineLyricsEnabled,
+                        mode = lyricsSourceMode,
+                        forceRefresh = forceRefresh
+                    )
+                }
+                if (requestGeneration == lyricsRequestGeneration) lyricsRaw = loaded
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (requestGeneration == lyricsRequestGeneration) {
+                lyricsRaw = LyricsResult(emptyList(), false, "获取歌词失败")
+            }
+        } finally {
+            if (requestGeneration == lyricsRequestGeneration) lyricsRawLoading = false
         }
     }
     val positionProvider by rememberUpdatedState(positionMs)
@@ -254,22 +363,7 @@ fun SonicMixPlayerUi(
         ).joinToString("\n").ifBlank { if (lyricsLoading) "正在获取歌词…" else "暂无双语歌词" }
         else -> current?.artist.orEmpty()
     }
-    fun closeSearch() {
-        showSearch = false
-        query = ""
-    }
-
-    BackHandler(enabled = showSearch || showLyrics || showDeveloper || showSettings || showPlaylists || showNowPlaying) {
-        when {
-            showDeveloper -> showDeveloper = false
-            showSearch -> closeSearch()
-            showLyrics -> showLyrics = false
-            showSettings -> showSettings = false
-            showPlaylists && selectedPlaylistId != null -> selectedPlaylistId = null
-            showPlaylists -> showPlaylists = false
-            else -> showNowPlaying = false
-        }
-    }
+    BackHandler(enabled = ui.hasOverlay) { ui.back() }
 
     fun skipNextWithFeedback() {
         trackChangeDirection = 1
@@ -287,7 +381,9 @@ fun SonicMixPlayerUi(
         preferences.edit().putBoolean(key, value).apply()
     }
 
-    SonicTheme(themeMode) {
+    // 没有音乐状态（还没有选中任何歌曲）时整套界面呈现「高级白」；用户在设置里显式选了深色则尊重选择。
+    val idleWhite = current == null && themeMode != ThemeMode.DARK
+    SonicTheme(themeMode, forceLight = idleWhite, backdrop = null) {
         SharedTransitionLayout {
         // 纯净 Haze：不叠加白色/黑色/专辑色 Tint，让胶囊中心只显示实时模糊背景。
         val capsuleHazeStyle = HazeStyle(
@@ -307,7 +403,9 @@ fun SonicMixPlayerUi(
         )
         Box(Modifier.fillMaxSize()) {
             // 流光底景同时作为 Haze 源：胶囊后面始终有不透明的彩色内容可供高斯模糊与折射。
-            key(Unit) {
+            // Haze 源与底部栏的玻璃效果节点必须同批重建（搜索开合 / 首次播放时），
+            // 否则新建的效果节点取不到源图层，表现为模糊整体失效、背后的文字清晰可见。
+            key(showSearch, current != null) {
             Box(
                 Modifier.fillMaxSize()
                     .hazeSource(state = hazeState)
@@ -316,20 +414,26 @@ fun SonicMixPlayerUi(
                         tintA = if (current != null) animatedPrimary else null,
                         tintB = if (current != null) animatedSecondary else null,
                         tintC = if (current != null) animatedTertiary else null,
-                        animate = flowMotion && !(showNowPlaying || showSettings || showPlaylists || showLyrics),
+                        extras = if (current != null) animatedExtras else null,
+                        animate = flowMotion,
                         strength = 1.3f,
+                        idle = current == null,
                     )
             )
             }
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                key(Unit) {
+            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            // 不再给外层 Box 加 statusBarsPadding：那会让列表在状态栏下沿被硬裁断（产生一条“隔断线”）。
+            // 改为让列表一直铺到屏幕顶端，顶部留出状态栏高度作为内边距，滚动内容在状态栏区域内渐隐。
+            Box(Modifier.fillMaxSize()) {
+                key(showSearch, current != null) {
                 LazyColumn(
                     state = libraryListState,
-                    modifier = Modifier.fillMaxSize().hazeSource(state = hazeState),
-                    // 底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
+                    modifier = Modifier.fillMaxSize().statusBarFade().hazeSource(state = hazeState),
+                    // 顶部让出状态栏；底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
                     contentPadding = PaddingValues(
                         start = 12.dp, end = 12.dp,
+                        top = statusTop,
                         bottom = navBottom + 92.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -382,271 +486,31 @@ fun SonicMixPlayerUi(
                 }
                 }
                 // 三段式对称悬浮栏：左右圆形控制键 + 中央弹性胶囊。
-            Box(
-                Modifier.align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 0.dp)
-                    .padding(bottom = navBottom + 8.dp)
-            ) {
-                val dockContentProgress by animateFloatAsState(
-                    targetValue = if (showSearch) 0f else 1f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-                    label = "dock-content-collapse",
-                )
-                // 底部悬浮栏的玻璃节点在搜索期间被淡出到 alpha=0，返回后其 Haze/AGSL 图层可能失效；
-                // 搜索开合时重建底部玻璃节点，确保 alpha 恢复后 Haze/AGSL 效果重新附着。
-                // 搜索期间开始播放时 current 由 null 变为非空，胶囊的玻璃节点是在 alpha≈0 的图层里首次创建的，
-                // 返回后 Haze 不会重新取景；因此把 current 是否存在也加入 key，并且 alpha 不再降到 0
-                // （alpha==0 时整层被跳过绘制，Haze/AGSL 的缓存图层得不到刷新）。
-                key(showSearch, current != null) {
-                Row(
-                    Modifier.fillMaxWidth().graphicsLayer {
-                        alpha = dockContentProgress.coerceAtLeast(0.01f)
-                        scaleX = 0.96f + 0.04f * dockContentProgress
-                        scaleY = 0.96f + 0.04f * dockContentProgress
-                        translationY = (1f - dockContentProgress) * 5.dp.toPx()
-                    },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    LiquidGlassIconButton(
-                        hazeState = hazeState,
-                        hazeStyle = capsuleHazeStyle,
-                        icon = Icons.Rounded.Tune,
-                        contentDescription = "设置",
-                        onClick = { showSettings = true },
-                        size = 52.dp,
-                    )
-                    if (current != null) {
-                        val capsuleShape = RoundedCornerShape(50)
-                        val miniOffset = remember(current.id) { Animatable(0f) }
-                        AnimatedVisibility(
-                            visible = !showNowPlaying,
-                            modifier = Modifier.weight(1f),
-                            enter = androidx.compose.animation.EnterTransition.None,
-                            exit = androidx.compose.animation.ExitTransition.None,
-                        ) {
-                            val visibilityScope = this
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(56.dp)
-                                    .sharedBounds(
-                                        sharedContentState = rememberSharedContentState(key = "player_container"),
-                                        animatedVisibilityScope = visibilityScope,
-                                        boundsTransform = { _, _ -> spring(dampingRatio = 0.92f, stiffness = 320f) },
-                                    )
-                                    .liquidGlassFrame(capsuleShape)
-                                    .clipToBounds()
-                                    .pointerInput(current.id) {
-                                        var dragDistance = 0f
-                                        var thresholdReached = false
-                                        val threshold = 60.dp.toPx()
-                                        detectHorizontalDragGestures(
-                                            onDragStart = {
-                                                dragDistance = 0f
-                                                thresholdReached = false
-                                            },
-                                            onHorizontalDrag = { change, dragAmount ->
-                                                change.consume()
-                                                dragDistance += dragAmount
-                                                uiScope.launch { miniOffset.snapTo(miniOffset.value + dragAmount * 0.72f) }
-                                                if (!thresholdReached && kotlin.math.abs(dragDistance) >= threshold) {
-                                                    thresholdReached = true
-                                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                }
-                                            },
-                                            onDragEnd = {
-                                                val direction = when {
-                                                    dragDistance <= -threshold -> -1
-                                                    dragDistance >= threshold -> 1
-                                                    else -> 0
-                                                }
-                                                uiScope.launch {
-                                                    if (direction == 0) {
-                                                        miniOffset.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow))
-                                                    } else {
-                                                        miniOffset.animateTo(
-                                                            direction * size.width * 0.42f,
-                                                            tween(110, easing = FastOutSlowInEasing)
-                                                        )
-                                                        if (direction < 0) skipNextWithFeedback() else skipPreviousWithFeedback()
-                                                        miniOffset.snapTo(-direction * size.width * 0.18f)
-                                                        miniOffset.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
-                                                    }
-                                                }
-                                                dragDistance = 0f
-                                                thresholdReached = false
-                                            },
-                                            onDragCancel = {
-                                                uiScope.launch { miniOffset.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)) }
-                                                dragDistance = 0f
-                                            },
-                                        )
-                                    },
-                                    contentAlignment = Alignment.CenterStart,
-                            ) {
-                                LiquidGlassBackdrop(hazeState, capsuleHazeStyle)
-                                Row(
-                                    Modifier.fillMaxSize()
-                                        .graphicsLayer {
-                                            translationX = miniOffset.value
-                                            alpha = (1f - kotlin.math.abs(miniOffset.value) / (size.width.toFloat() * 1.8f)).coerceIn(0.55f, 1f)
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    AnimatedContent(
-                                        modifier = Modifier.weight(1f),
-                                        targetState = current.id,
-                                        transitionSpec = {
-                                            if (trackChangeDirection >= 0) {
-                                                androidx.compose.animation.slideInHorizontally(
-                                                    spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
-                                                ) { it } togetherWith
-                                                    androidx.compose.animation.slideOutHorizontally(tween(170)) { -it }
-                                            } else {
-                                                androidx.compose.animation.slideInHorizontally(
-                                                    spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
-                                                ) { -it } togetherWith
-                                                    androidx.compose.animation.slideOutHorizontally(tween(170)) { it }
-                                            }
-                                        },
-                                        label = "mini-track-swipe",
-                                    ) { trackId ->
-                                        val displayTrack = tracks.firstOrNull { it.id == trackId } ?: current
-                                        Row(
-                                            Modifier.fillMaxWidth()
-                                                .clickable { showNowPlaying = true },
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Cover(
-                                                displayTrack, 40.dp,
-                                                Modifier.sharedElement(
-                                                    state = rememberSharedContentState(key = "album_art_${displayTrack.id}"),
-                                                    animatedVisibilityScope = visibilityScope,
-                                                    boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
-                                                ),
-                                                corner = 12.dp,
-                                            )
-                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                                                Text(displayTrack.title, color = TextMain, maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                                val subtitle = if (displayTrack.id == current?.id) miniSubtitleText else displayTrack.artist
-                                                Text(subtitle, color = Muted, maxLines = if (miniSubtitleMode == "bilingual" && displayTrack.id == current?.id) 2 else 1,
-                                                    overflow = TextOverflow.Ellipsis, fontSize = 10.sp, lineHeight = 11.sp)
-                                            }
-                                        }
-                                    }
-                                    Box(
-                                        Modifier.size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Transparent)
-                                            .clickable {
-                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                onTogglePlayback()
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            if (isPlaying) "暂停" else "播放",
-                                            tint = TextMain,
-                                            modifier = Modifier.size(23.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        val emptyShape = RoundedCornerShape(50)
-                        Box(Modifier.weight(1f).height(56.dp).liquidGlassFrame(emptyShape)) {
-                        LiquidGlassBackdrop(hazeState, capsuleHazeStyle)
-                        Row(
-                            Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(SurfaceHigh),
-                                contentAlignment = Alignment.Center,
-                            ) { Icon(Icons.Rounded.MusicNote, null, tint = Muted, modifier = Modifier.size(21.dp)) }
-                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                Text("暂无正在播放的音乐", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                                Text("从曲库选择一首歌曲", color = Muted, fontSize = 10.sp, maxLines = 1)
-                            }
-                            Icon(Icons.Rounded.PlayArrow, "暂无歌曲", tint = Muted.copy(alpha = .55f), modifier = Modifier.size(24.dp))
-                        }
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.width(52.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Bottom,
-                    ) {
-LiquidGlassIconButton(
-                            hazeState = hazeState,
-                            hazeStyle = capsuleHazeStyle,
-                            icon = Icons.Rounded.Search,
-                            contentDescription = "搜索",
-                            onClick = {
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showSearch = true
-                            },
-                            size = 52.dp,
-                        )
-                    }
-                }
-                }
-                // 搜索胶囊锚定在右侧（与搜索按钮同一右边缘），从按钮大小(52dp)向左展开；
-                // 之前用 Alignment.Center 会让「正在变宽的容器」居中，看起来像从中间弹出。
-                val searchButtonWidthPx = with(LocalDensity.current) { 52.dp.roundToPx() }
-                AnimatedVisibility(
-                    visible = showSearch,
-                    modifier = Modifier.align(Alignment.CenterEnd).clipToBounds(),
-                    enter = androidx.compose.animation.expandHorizontally(
-                        expandFrom = Alignment.End,
-                        initialWidth = { searchButtonWidthPx },
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-                    ) + androidx.compose.animation.fadeIn(tween(150)),
-                    exit = androidx.compose.animation.shrinkHorizontally(
-                        shrinkTowards = Alignment.End,
-                        targetWidth = { searchButtonWidthPx },
-                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-                    ) + androidx.compose.animation.fadeOut(tween(110)),
-                ) {
-                    Box(Modifier.fillMaxWidth().height(56.dp).clipToBounds().liquidGlassFrame(RoundedCornerShape(50))) {
-                    LiquidGlassBackdrop(hazeState, capsuleHazeStyle)
-                    Row(
-                        Modifier.fillMaxSize().padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.Search, null, tint = Muted, modifier = Modifier.padding(start = 7.dp).size(20.dp))
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            modifier = Modifier.weight(1f).height(56.dp),
-                            singleLine = true,
-                            placeholder = { Text("搜索歌名或歌手", fontSize = 12.sp) },
-                            shape = CircleShape,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color.Transparent,
-                                unfocusedBorderColor = Color.Transparent,
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedTextColor = TextMain,
-                                unfocusedTextColor = TextMain,
-                            ),
-                        )
-                        IconButton(onClick = {
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            closeSearch()
-                        }) { Icon(Icons.Rounded.Close, "收起搜索", tint = TextMain) }
-                    }
-                    }
-                }
-            }
+            BottomDock(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                hazeState = hazeState,
+                capsuleHazeStyle = capsuleHazeStyle,
+                navBottom = navBottom,
+                showSearch = showSearch,
+                query = query,
+                current = current,
+                showNowPlaying = showNowPlaying,
+                isPlaying = isPlaying,
+                miniSubtitleText = miniSubtitleText,
+                miniSubtitleMode = miniSubtitleMode,
+                trackChangeDirection = trackChangeDirection,
+                tracks = tracks,
+                hapticFeedback = hapticFeedback,
+                uiScope = uiScope,
+                onOpenSettings = { showSettings = true },
+                onOpenSearch = { showSearch = true },
+                onCloseSearch = { ui.closeSearch() },
+                onQueryChange = { query = it },
+                onOpenNowPlaying = { showNowPlaying = true },
+                onTogglePlayback = onTogglePlayback,
+                onSkipNext = { skipNextWithFeedback() },
+                onSkipPrevious = { skipPreviousWithFeedback() },
+            )
 
             AnimatedVisibility(
                 visible = showNowPlaying && current != null && !showLyrics,
@@ -661,17 +525,41 @@ LiquidGlassIconButton(
                         boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
                     )
                 ) {
-                    ArtworkFlowBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion)
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .04f), Ink.copy(alpha = .40f), Ink.copy(alpha = .88f)))))
+                    val current = currentState.value
+                    val next = nextState.value
+                    val tracks = tracksState.value
+                    val isPlaying = isPlayingState.value
+                    val isMixing = isMixingState.value
+                    val status = statusState.value
+                    val activeDeck = activeDeckState.value
+                    val hasDeckB = hasDeckBState.value
+                    val crossfadeValue = crossfadeState.value
+                    val autoMixEnabled = autoMixState.value
+                    val currentDurationMs = durationState.value
+                    val bpmById = bpmState.value
+                    Box(
+                        Modifier.fillMaxSize().ambientBackground(
+                            tintA = animatedPrimary,
+                            tintB = animatedSecondary,
+                            tintC = animatedTertiary,
+                            extras = animatedExtras,
+                            animate = flowMotion,
+                            strength = 1.3f,
+                            idle = current == null,
+                        )
+                    )
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .00f), Ink.copy(alpha = .08f), Ink.copy(alpha = .34f)))))
                     val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
+                    LaunchedEffect(current?.id) { com.sonicmix.AppLog.i("播放页", "标题/封面应显示 = ${current?.title}") }
                     val coverScale by animateFloatAsState(
                         targetValue = if (isPlaying && coverMotion) 1f else .97f,
                         animationSpec = tween(900, easing = FastOutSlowInEasing),
                         label = "cover-breathe"
                     )
                     Column(
-                        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                        Modifier.fillMaxSize().statusBarFade()
                             .verticalScroll(rememberScrollState())
+                            .statusBarsPadding().navigationBarsPadding()
                             .padding(horizontal = 22.dp).padding(bottom = 18.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -711,9 +599,9 @@ LiquidGlassIconButton(
                                             }
                                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                                 Text("播放输出", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                                Text(if (switchingOutputDevice) "正在切换输出设备…" else if (newEngineRouteMode) "新引擎跟随系统默认输出" else "选择声音播放到的设备", color = Muted, fontSize = 10.sp)
+                                                Text(if (switchingOutputDevice) "正在切换输出设备…" else "选择声音播放到的设备", color = Muted, fontSize = 10.sp)
                                             }
-                                            Text(if (switchingOutputDevice) "…" else if (newEngineRouteMode) "默认" else "${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
+                                            Text(if (switchingOutputDevice) "…" else "${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
                                         }
                                         Spacer(Modifier.height(10.dp))
                                         HorizontalDivider(color = Hairline)
@@ -723,14 +611,14 @@ LiquidGlassIconButton(
                                             icon = Icons.Rounded.VolumeUp,
                                             title = "系统默认",
                                             subtitle = "由 Android 自动选择当前输出",
-                                            selected = newEngineRouteMode || selectedOutputDeviceId == -1,
-                                            enabled = !switchingOutputDevice && !newEngineRouteMode,
+                                            selected = selectedOutputDeviceId == -1,
+                                            enabled = !switchingOutputDevice,
                                             onClick = {
-                                                if (!switchingOutputDevice && !newEngineRouteMode) {
+                                                if (!switchingOutputDevice) {
                                                     switchingOutputDevice = true
                                                     uiScope.launch {
                                                         val changed = try {
-                                                            withContext(Dispatchers.IO) { NativeAudio.nativeSetOutputDeviceId(-1) }
+                                                            withContext(Dispatchers.IO) { com.sonicmix.PlaybackController.peek()?.setOutputDeviceId(-1) == true }
                                                         } catch (cancelled: CancellationException) {
                                                             throw cancelled
                                                         } catch (_: Exception) {
@@ -748,13 +636,7 @@ LiquidGlassIconButton(
                                         HorizontalDivider(color = Hairline)
                                         Spacer(Modifier.height(7.dp))
                                         Text("可用设备", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 5.dp, bottom = 4.dp))
-                                        if (newEngineRouteMode) {
-                                            Text(
-                                                "新引擎将使用 Android 系统默认输出设备；手动指定设备仅在旧引擎下可用。",
-                                                color = Muted, fontSize = 11.sp, lineHeight = 16.sp,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
-                                            )
-                                        } else if (outputDevices.isEmpty()) {
+                                        if (outputDevices.isEmpty()) {
                                             Row(
                                                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -775,7 +657,7 @@ LiquidGlassIconButton(
                                                             switchingOutputDevice = true
                                                             uiScope.launch {
                                                                 val changed = try {
-                                                                    withContext(Dispatchers.IO) { NativeAudio.nativeSetOutputDeviceId(device.id) }
+                                                                    withContext(Dispatchers.IO) { com.sonicmix.PlaybackController.peek()?.setOutputDeviceId(device.id) == true }
                                                                 } catch (cancelled: CancellationException) {
                                                                     throw cancelled
                                                                 } catch (_: Exception) {
@@ -822,19 +704,19 @@ LiquidGlassIconButton(
                                     targetState = current!!.id,
                                     transitionSpec = {
                                         if (trackChangeDirection >= 0) {
-                                            androidx.compose.animation.slideInHorizontally(
-                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
-                                            ) { it } togetherWith
-                                                androidx.compose.animation.slideOutHorizontally(
-                                                    animationSpec = tween(210, easing = FastOutSlowInEasing)
-                                                ) { -it }
+                                            (androidx.compose.animation.slideInHorizontally(
+                                                animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
+                                            ) { it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
+                                                (androidx.compose.animation.slideOutHorizontally(
+                                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                                ) { -it } + androidx.compose.animation.fadeOut(tween(180)))
                                         } else {
-                                            androidx.compose.animation.slideInHorizontally(
-                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
-                                            ) { -it } togetherWith
-                                                androidx.compose.animation.slideOutHorizontally(
-                                                    animationSpec = tween(210, easing = FastOutSlowInEasing)
-                                                ) { it }
+                                            (androidx.compose.animation.slideInHorizontally(
+                                                animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
+                                            ) { -it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
+                                                (androidx.compose.animation.slideOutHorizontally(
+                                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                                ) { it } + androidx.compose.animation.fadeOut(tween(180)))
                                         }
                                     },
                                     label = "track-artwork-swipe",
@@ -859,15 +741,19 @@ LiquidGlassIconButton(
                                 targetState = current!!.id,
                                 transitionSpec = {
                                     if (trackChangeDirection >= 0) {
-                                        androidx.compose.animation.slideInVertically(
-                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
-                                        ) { it / 2 } togetherWith
-                                            androidx.compose.animation.slideOutVertically(tween(180)) { -it / 2 }
+                                        (androidx.compose.animation.slideInVertically(
+                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                        ) { it / 2 } + androidx.compose.animation.fadeIn(tween(240))) togetherWith
+                                            (androidx.compose.animation.slideOutVertically(
+                                                animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.StiffnessMediumLow)
+                                            ) { -it / 2 } + androidx.compose.animation.fadeOut(tween(170)))
                                     } else {
-                                        androidx.compose.animation.slideInVertically(
-                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
-                                        ) { -it / 2 } togetherWith
-                                            androidx.compose.animation.slideOutVertically(tween(180)) { it / 2 }
+                                        (androidx.compose.animation.slideInVertically(
+                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                        ) { -it / 2 } + androidx.compose.animation.fadeIn(tween(240))) togetherWith
+                                            (androidx.compose.animation.slideOutVertically(
+                                                animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.StiffnessMediumLow)
+                                            ) { it / 2 } + androidx.compose.animation.fadeOut(tween(170)))
                                     }
                                 },
                                 label = "track-metadata-swipe",
@@ -952,38 +838,158 @@ LiquidGlassIconButton(
                         }
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("混音台", color = TextMain, fontWeight = FontWeight.SemiBold)
-                                    Text("让两首歌自然衔接", color = Muted, fontSize = 11.sp)
+                                    Text("下一首该播放什么？", color = TextMain, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        when {
+                                            next != null && playbackMode == PlaybackMode.SMART_DJ -> "智能 DJ 已安排下一首 · 本轮不重复"
+                                            next != null -> "本轮还剩 ${upcomingQueue.size} 首 · 不重复播放"
+                                            current != null -> "本轮队列已播放完毕"
+                                            else -> "选择歌曲后开始播放"
+                                        },
+                                        color = Muted,
+                                        fontSize = 11.sp
+                                    )
                                 }
-                                Switch(checked = autoMixEnabled, onCheckedChange = onAutoMixChange)
+                                TextButton(
+                                    onClick = { showPlaylists = true; selectedPlaylistId = null },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PlaylistPlay, null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("播放列表", fontSize = 12.sp)
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    when (playbackMode) {
+                                        PlaybackMode.SEQUENTIAL -> "顺序播放"
+                                        PlaybackMode.REPEAT_ONE -> "单曲循环"
+                                        PlaybackMode.SHUFFLE -> "随机播放"
+                                        PlaybackMode.SMART_DJ -> "智能 DJ"
+                                    },
+                                    color = Muted,
+                                    fontSize = 11.sp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                IconButton(
+                                    onClick = {
+                                        val nextMode = when (playbackMode) {
+                                            PlaybackMode.SEQUENTIAL -> PlaybackMode.REPEAT_ONE
+                                            PlaybackMode.REPEAT_ONE -> PlaybackMode.SHUFFLE
+                                            PlaybackMode.SHUFFLE -> PlaybackMode.SMART_DJ
+                                            PlaybackMode.SMART_DJ -> PlaybackMode.SEQUENTIAL
+                                        }
+                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onPlaybackModeChange(nextMode)
+                                    },
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    AnimatedContent(
+                                        targetState = playbackMode,
+                                        transitionSpec = {
+                                            (androidx.compose.animation.fadeIn(tween(190)) +
+                                                androidx.compose.animation.scaleIn(initialScale = 0.72f, animationSpec = tween(220))) togetherWith
+                                                (androidx.compose.animation.fadeOut(tween(120)) +
+                                                    androidx.compose.animation.scaleOut(targetScale = 0.72f, animationSpec = tween(150)))
+                                        },
+                                        label = "playback-mode-icon"
+                                    ) { mode ->
+                                        Icon(
+                                            imageVector = when (mode) {
+                                                PlaybackMode.SEQUENTIAL -> Icons.Rounded.Repeat
+                                                PlaybackMode.REPEAT_ONE -> Icons.Rounded.RepeatOne
+                                                PlaybackMode.SHUFFLE -> Icons.Rounded.Shuffle
+                                                PlaybackMode.SMART_DJ -> Icons.Rounded.GraphicEq
+                                            },
+                                            contentDescription = when (mode) {
+                                                PlaybackMode.SEQUENTIAL -> "顺序播放，点击切换"
+                                                PlaybackMode.REPEAT_ONE -> "单曲循环，点击切换"
+                                                PlaybackMode.SHUFFLE -> "随机播放，点击切换"
+                                                PlaybackMode.SMART_DJ -> "智能 DJ，点击切换"
+                                            },
+                                            tint = TextMain,
+                                            modifier = Modifier.size(23.dp)
+                                        )
+                                    }
+                                }
                             }
                             Spacer(Modifier.height(12.dp))
-                            DeckLine(DeckA, current, active = activeDeck == 0, bpmById = bpmById, positionMs = positionMs)
-                            Spacer(Modifier.height(12.dp))
-                            DeckLine(DeckB, next, active = isMixing || activeDeck == 1, bpmById = bpmById, positionMs = deckBPositionMs)
-                            Spacer(Modifier.height(14.dp))
-                            Text("交叉淡化", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Slider(
-                                value = crossfadeValue,
-                                onValueChange = onCrossfadeChange,
-                                enabled = hasDeckB && (!autoMixEnabled || isMixing),
-                                colors = SliderDefaults.colors(thumbColor = DeckB, activeTrackColor = DeckB),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("过渡时长", color = TextMain, fontSize = 13.sp)
-                                Spacer(Modifier.weight(1f))
-                                Text("${transitionSecondsUi.toInt()} 秒", color = Muted, fontSize = 11.sp)
+                            if (next != null) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(
+                                        model = next.albumArtUri,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                        Text(
+                                            next.title,
+                                            color = TextMain,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            next.artist.ifBlank { "未知艺术家" },
+                                            color = Muted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    bpmById[next.id]?.let { bpm ->
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text("$bpm", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                            Text("BPM", color = Muted, fontSize = 9.sp)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text("本轮队列没有待播放歌曲。切换模式或从曲库选择歌曲即可开始新一轮。", color = Muted, fontSize = 12.sp)
                             }
-                            Slider(
-                                value = transitionSecondsUi,
-                                onValueChange = { transitionSecondsUi = it },
-                                onValueChangeFinished = { onTransitionSecondsChange(transitionSecondsUi.toInt()) },
-                                valueRange = 2f..16f, steps = 6,
-                                colors = SliderDefaults.colors(thumbColor = DeckB, activeTrackColor = DeckB),
-                            )
+                            if (upcomingQueue.isNotEmpty()) {
+                                Spacer(Modifier.height(12.dp))
+                                HorizontalDivider(color = Hairline)
+                                Spacer(Modifier.height(8.dp))
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("接下来播放", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("${upcomingQueue.size} 首待播", color = Muted, fontSize = 10.sp)
+                                }
+                                upcomingQueue.take(3).forEachIndexed { index, trackIndex ->
+                                    val queuedTrack = tracks.getOrNull(trackIndex)
+                                    if (queuedTrack != null) {
+                                        Row(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                                .padding(vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("${index + 1}", color = Muted, fontSize = 10.sp, modifier = Modifier.width(20.dp))
+                                            Cover(queuedTrack, 34.dp, corner = 8.dp)
+                                            Column(Modifier.weight(1f).padding(start = 9.dp)) {
+                                                Text(queuedTrack.title, color = TextMain, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(queuedTrack.artist.ifBlank { "未知艺术家" }, color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (upcomingQueue.size > 3) Text("还有 ${upcomingQueue.size - 3} 首歌曲…", color = Muted, fontSize = 10.sp)
+                            }
                         }
                         Spacer(Modifier.height(12.dp))
                         if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
@@ -997,21 +1003,32 @@ LiquidGlassIconButton(
 
             AnimatedVisibility(
                 visible = showLyrics && current != null,
-                enter = androidx.compose.animation.fadeIn(tween(320)),
-                exit = androidx.compose.animation.fadeOut(tween(220)),
+                enter = androidx.compose.animation.fadeIn(tween(300)) +
+                    androidx.compose.animation.slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)
+                    ) { it / 10 },
+                exit = androidx.compose.animation.fadeOut(tween(200)) +
+                    androidx.compose.animation.slideOutVertically(tween(220)) { it / 12 },
             ) {
+                // 通过 State 读取最新曲目（此处位于子组合，直接捕获 current 可能停留在上一首）
+                val lyricsTrack = currentState.value
                 LyricsScreen(
-                    title = current?.title.orEmpty(),
-                    artist = current?.artist.orEmpty(),
+                    title = lyricsTrack?.title.orEmpty(),
+                    artist = lyricsTrack?.artist.orEmpty(),
                     result = lyricsResult,
                     loading = lyricsLoading,
                     activeIndex = lyricIndexState,
                     positionMs = positionMs,
-                    durationMs = currentDurationMs,
-                    isPlaying = isPlaying,
+                    // 时长 / 状态同样走 State：这里是子组合，直接用外层参数会停在上一首的值，
+                    // 进度 = 位置 / 旧时长，进度条就会和歌曲对不上
+                    durationMs = durationState.value,
+                    trackId = lyricsTrack?.id ?: -1L,
+                    isPlaying = lyricPlaybackState,
+                    status = statusState.value,
                     primary = artworkColors.primary,
                     secondary = artworkColors.secondary,
                     tertiary = artworkColors.tertiary,
+                    extras = animatedExtras,
                     showTranslation = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual",
                     flowMotion = flowMotion,
                     onToggleTranslation = {
@@ -1020,7 +1037,7 @@ LiquidGlassIconButton(
                         preferences.edit().putString("mini_subtitle_mode", nextMode).apply()
                     },
                     onBack = { showLyrics = false },
-                    onReload = { lyricsReload++ },
+                    onReload = { lyricsForceRefresh = true; lyricsReload++ },
                     onSeek = onSeek,
                     onTogglePlayback = onTogglePlayback,
                 )
@@ -1028,15 +1045,15 @@ LiquidGlassIconButton(
 
             AnimatedVisibility(
                 visible = showPlaylists,
-                enter = androidx.compose.animation.fadeIn(tween(180)) + androidx.compose.animation.slideInVertically(tween(260)) { it / 8 },
-                exit = androidx.compose.animation.fadeOut(tween(140)),
+                enter = androidx.compose.animation.fadeIn(tween(220)),
+                exit = androidx.compose.animation.fadeOut(tween(160)),
             ) {
                 val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
                 fun persistPlaylists(updated: List<UserPlaylist>) {
                     playlists = updated
                     PlaylistStore.save(context, updated)
                 }
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion).statusBarsPadding().navigationBarsPadding()) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null).statusBarsPadding().navigationBarsPadding()) {
                     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             GlassIconButton(Icons.Rounded.ArrowBack, "返回", {
@@ -1125,7 +1142,22 @@ LiquidGlassIconButton(
                                 LazyColumn(contentPadding = PaddingValues(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     itemsIndexed(playlistTracks, key = { _, track -> track.id }) { _, track ->
                                         val trackIndex = tracks.indexOfFirst { it.id == track.id }
-                                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { if (trackIndex >= 0) onSelect(trackIndex) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    if (trackIndex >= 0) {
+                                                        val orderedIndices = playlistTracks.mapNotNull { item ->
+                                                            tracks.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
+                                                        }
+                                                        val startAt = orderedIndices.indexOf(trackIndex).coerceAtLeast(0)
+                                                        onPlayPlaylist(orderedIndices.drop(startAt) + orderedIndices.take(startAt))
+                                                        showPlaylists = false
+                                                        selectedPlaylistId = null
+                                                    }
+                                                }
+                                                .padding(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Cover(track, 46.dp)
                                             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                                 Text(track.title, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
@@ -1205,13 +1237,15 @@ LiquidGlassIconButton(
 
             AnimatedVisibility(
                 visible = showSettings,
-                enter = androidx.compose.animation.fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(tween(300)) { it / 7 },
-                exit = androidx.compose.animation.fadeOut(tween(160)) + androidx.compose.animation.slideOutVertically(tween(220)) { it / 7 },
+                enter = androidx.compose.animation.fadeIn(tween(240)),
+                exit = androidx.compose.animation.fadeOut(tween(180)),
             ) {
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion)) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null)) {
                     Column(
-                        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                            .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+                        Modifier.fillMaxSize().statusBarFade()
+                            .verticalScroll(rememberScrollState())
+                            .statusBarsPadding().navigationBarsPadding()
+                            .padding(horizontal = 20.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             GlassIconButton(Icons.Rounded.ArrowBack, "返回", { showSettings = false })
@@ -1226,15 +1260,6 @@ LiquidGlassIconButton(
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.PlaylistPlay, null, tint = DeckA)
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text("播放列表", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text("管理和播放你的歌单", color = Muted, fontSize = 11.sp)
-                                }
-                                TextButton(onClick = { showSettings = false; showPlaylists = true; selectedPlaylistId = null }) { Text("打开") }
-                            }
-                            HorizontalDivider(color = Hairline)
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Refresh, null, tint = DeckA)
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                     Text("重新扫描曲库", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
@@ -1243,10 +1268,6 @@ LiquidGlassIconButton(
                                 TextButton(onClick = onRefresh) { Text("扫描") }
                             }
                             HorizontalDivider(color = Hairline)
-                            SettingsSwitchRow(
-                                Icons.Rounded.AutoAwesome, "智能 DJ", "根据 BPM 自动排列下一首",
-                                smartDjEnabled, onToggleSmartDJ,
-                            )
                         }
                         Spacer(Modifier.height(24.dp))
                         Text("主题", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
@@ -1311,6 +1332,84 @@ LiquidGlassIconButton(
                                     }
                                 }
                             }
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.CloudDownload,
+                                title = "网络歌词源",
+                                description = "开启后在内嵌歌词、本地 LRC 和缓存均未命中时，从 AMLL TTML DB / 网易云 / LRCLIB 获取；关闭后不发起网络请求",
+                                checked = onlineLyricsEnabled,
+                                onCheckedChange = {
+                                    onlineLyricsEnabled = it
+                                    preferences.edit().putBoolean("lyrics_online_enabled", it).apply()
+                                }
+                            )
+                            if (onlineLyricsEnabled) {
+                                Text(
+                                    "歌词来源", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp,
+                                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp)
+                                )
+                                LyricsSourceMode.values().forEach { option ->
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                if (lyricsSourceMode != option) {
+                                                    lyricsSourceMode = option
+                                                    preferences.edit().putString("lyrics_source_mode", option.key).apply()
+                                                    LyricsRepository.clearPreloaded()
+                                                }
+                                            }
+                                            .padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(
+                                            selected = lyricsSourceMode == option,
+                                            onClick = {
+                                                if (lyricsSourceMode != option) {
+                                                    lyricsSourceMode = option
+                                                    preferences.edit().putString("lyrics_source_mode", option.key).apply()
+                                                    LyricsRepository.clearPreloaded()
+                                                }
+                                            },
+                                        )
+                                        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                                            Text(option.label, color = TextMain, fontSize = 13.sp)
+                                            Text(option.hint, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+                                        }
+                                    }
+                                }
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled = !allFilesAccess) {
+                                            val intent = android.content.Intent(
+                                                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                Uri.parse("package:${context.packageName}")
+                                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            runCatching { context.startActivity(intent) }.onFailure {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.FolderOpen, null, tint = DeckB, modifier = Modifier.size(22.dp))
+                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                        Text("读取同目录 .lrc / .ttml 歌词文件", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                        Text(
+                                            if (allFilesAccess) "已授权：会读取与歌曲同名的 LRC / TTML 文件"
+                                            else "未授权：Android 11+ 默认读不到歌曲旁边的歌词文件。点这里开启「所有文件访问权限」",
+                                            color = Muted, fontSize = 10.sp, lineHeight = 14.sp
+                                        )
+                                    }
+                                    if (!allFilesAccess) Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
+                                }
+                            }
                         }
                         Spacer(Modifier.height(24.dp))
                         Text("播放动效", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
@@ -1355,59 +1454,35 @@ LiquidGlassIconButton(
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                        var playbackEngine by remember {
-                            mutableStateOf(audioPreferences.getString("playback_engine", "legacy") ?: "legacy")
-                        }
+                        val newEngineSelected = true
                         var outputBackend by remember {
                             mutableStateOf(audioPreferences.getString("new_output_backend", "oboe") ?: "oboe")
                         }
-                        val newEngineSelected = playbackEngine == "new"
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Text("播放引擎", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text("默认保留旧引擎。新引擎为实验模式，启动失败会依次回退到 Oboe 和旧引擎。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-                            listOf("legacy" to "旧引擎（默认）", "new" to "新引擎（实验）").forEach { (value, label) ->
+                            Text("新引擎为唯一播放引擎；输出异常时会在后台自动恢复，并按需回退到 Oboe 后端。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                            Text("输出后端", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                            listOf(
+                                "oboe" to "Oboe（低延迟回调）",
+                                "aaudio" to "AAudio（原生低延迟回调）",
+                                "audiotrack" to "AudioTrack（独立高优先级线程）"
+                            ).forEach { (value, label) ->
                                 Row(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                         .clickable {
-                                            playbackEngine = value
-                                            audioPreferences.edit().putString("playback_engine", value).apply()
+                                            outputBackend = value
+                                            audioPreferences.edit().putString("new_output_backend", value).apply()
                                         }
                                         .padding(vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    RadioButton(selected = playbackEngine == value, onClick = {
-                                        playbackEngine = value
-                                        audioPreferences.edit().putString("playback_engine", value).apply()
+                                    RadioButton(selected = outputBackend == value, onClick = {
+                                        outputBackend = value
+                                        audioPreferences.edit().putString("new_output_backend", value).apply()
                                     })
                                     Text(label, color = TextMain, fontSize = 13.sp)
                                 }
-                            }
-                            if (newEngineSelected) {
-                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                                Text("新引擎输出后端", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                listOf(
-                                    "oboe" to "Oboe（低延迟回调）",
-                                    "aaudio" to "AAudio（原生低延迟回调）",
-                                    "audiotrack" to "AudioTrack（独立高优先级线程）"
-                                ).forEach { (value, label) ->
-                                    Row(
-                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                outputBackend = value
-                                                audioPreferences.edit().putString("new_output_backend", value).apply()
-                                            }
-                                            .padding(vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        RadioButton(selected = outputBackend == value, onClick = {
-                                            outputBackend = value
-                                            audioPreferences.edit().putString("new_output_backend", value).apply()
-                                        })
-                                        Text(label, color = TextMain, fontSize = 13.sp)
-                                    }
-                                }
-                            } else {
-                                Text("输出后端选择仅对新引擎生效；旧引擎继续使用原有 Oboe 输出。", color = Muted, fontSize = 11.sp)
                             }
                             Spacer(Modifier.height(6.dp))
                             Text("切换在暂停后恢复播放或切歌时生效，不会在播放过程中热切换。", color = DeckB, fontSize = 11.sp)
@@ -1601,7 +1676,7 @@ LiquidGlassIconButton(
             ) {
                 DeveloperScreen(
                     onBack = { showDeveloper = false },
-                    modifier = Modifier.ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = false),
+                    modifier = Modifier.ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = false, extras = animatedExtras, idle = current == null),
                 )
             }
         }
@@ -1610,530 +1685,3 @@ LiquidGlassIconButton(
 }
 
 }
-
-private fun readAudioInfo(context: Context, uri: Uri): String {
-    val extractor = MediaExtractor()
-    return try {
-        extractor.setDataSource(context, uri, null)
-        var audioFormat: android.media.MediaFormat? = null
-        for (index in 0 until extractor.trackCount) {
-            val format = extractor.getTrackFormat(index)
-            if ((format.getString(android.media.MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) {
-                audioFormat = format
-                break
-            }
-        }
-        val format = audioFormat ?: return "音频信息不可用"
-        val sampleRate = if (format.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE))
-            format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE) else 0
-        val bitDepth = when {
-            format.containsKey("bits-per-sample") -> format.getInteger("bits-per-sample")
-            format.containsKey(android.media.MediaFormat.KEY_PCM_ENCODING) -> when (format.getInteger(android.media.MediaFormat.KEY_PCM_ENCODING)) {
-                android.media.AudioFormat.ENCODING_PCM_8BIT -> 8
-                android.media.AudioFormat.ENCODING_PCM_16BIT -> 16
-                android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
-                android.media.AudioFormat.ENCODING_PCM_32BIT -> 32
-                android.media.AudioFormat.ENCODING_PCM_FLOAT -> 32
-                else -> 0
-            }
-            else -> 0
-        }
-        val depthText = if (bitDepth > 0) "${bitDepth}-bit" else "位深未知"
-        val rateText = if (sampleRate > 0) "${(sampleRate / 1000f).let { String.format(java.util.Locale.ROOT, "%.1f", it) }} kHz" else "采样率未知"
-        "$depthText · $rateText"
-    } catch (_: Exception) {
-        "音频信息不可用"
-    } finally {
-        extractor.release()
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun NowPlayingSeekBar(
-    positionMs: () -> Long,
-    durationMs: Long,
-    trackId: Long,
-    onSeek: (Long) -> Unit,
-) {
-    var isDragging by remember(trackId) { mutableStateOf(false) }
-    var dragProgress by remember(trackId) { mutableFloatStateOf(0f) }
-    var pendingSeekTarget by remember(trackId) { mutableStateOf<Float?>(null) }
-    val playerPosition = positionMs()
-    val playerProgress = if (durationMs > 0L) {
-        (playerPosition.toFloat() / durationMs).coerceIn(0f, 1f)
-    } else 0f
-    val displayProgress = when {
-        isDragging -> dragProgress
-        pendingSeekTarget != null -> pendingSeekTarget!!
-        else -> playerProgress
-    }
-    val seekInteraction = remember(trackId) { MutableInteractionSource() }
-    val pressed by seekInteraction.collectIsPressedAsState()
-    val dragged by seekInteraction.collectIsDraggedAsState()
-    val showThumb = pressed || dragged
-    val thumbAlpha by animateFloatAsState(
-        targetValue = if (showThumb) 1f else 0f,
-        animationSpec = tween(if (showThumb) 90 else 110),
-        label = "seek-thumb-alpha",
-    )
-    val thumbWidth by animateDpAsState(
-        targetValue = if (showThumb) 3.dp else 0.dp,
-        animationSpec = tween(if (showThumb) 90 else 110),
-        label = "seek-thumb-width",
-    )
-    val haptic = LocalHapticFeedback.current
-    var seekHapticStarted by remember(trackId) { mutableStateOf(false) }
-    val latestPlayerProgress by rememberUpdatedState(playerProgress)
-
-    // Keep the optimistic target until the playback clock catches up, or for at most 500 ms.
-    LaunchedEffect(pendingSeekTarget) {
-        val target = pendingSeekTarget ?: return@LaunchedEffect
-        if (kotlin.math.abs(latestPlayerProgress - target) < 0.01f) {
-            pendingSeekTarget = null
-            return@LaunchedEffect
-        }
-        kotlinx.coroutines.delay(500L)
-        if (kotlin.math.abs(latestPlayerProgress - target) >= 0.01f) {
-            pendingSeekTarget = null
-        } else {
-            pendingSeekTarget = null
-        }
-    }
-
-    Slider(
-        value = displayProgress,
-        interactionSource = seekInteraction,
-        onValueChange = { value ->
-            if (!isDragging) {
-                pendingSeekTarget = null
-                isDragging = true
-            }
-            if (!seekHapticStarted) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                seekHapticStarted = true
-            }
-            dragProgress = value
-        },
-        onValueChangeFinished = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            seekHapticStarted = false
-            val target = dragProgress.coerceIn(0f, 1f)
-            pendingSeekTarget = target
-            onSeek((target * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L)))
-            isDragging = false
-        },
-        colors = SliderDefaults.colors(
-            activeTrackColor = TextMain,
-            inactiveTrackColor = TextMain.copy(alpha = 0.16f),
-        ),
-        thumb = {
-            Box(
-                Modifier.width(thumbWidth)
-                    .height(18.dp)
-                    .graphicsLayer { alpha = thumbAlpha }
-                    .background(TextMain, RoundedCornerShape(50)),
-            )
-        },
-        track = { sliderState ->
-            SliderDefaults.Track(
-                sliderState = sliderState,
-                modifier = Modifier.height(3.5.dp),
-                drawStopIndicator = null,
-                thumbTrackGapSize = 0.dp,
-            )
-        },
-    )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        val shownPosition = if (isDragging) (dragProgress * durationMs).toLong() else (displayProgress * durationMs).toLong()
-        Text(time(shownPosition), color = Muted, fontSize = 11.sp)
-        Text(time(durationMs), color = Muted, fontSize = 11.sp)
-    }
-}
-
-@Composable
-private fun SpringPressActionButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable BoxScope.() -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
-        label = "spring-press-action",
-    )
-    Box(
-        modifier.graphicsLayer { scaleX = scale; scaleY = scale }
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-        contentAlignment = Alignment.Center,
-        content = content,
-    )
-}
-
-@Composable
-private fun ArtworkFlowBackground(
-    primaryState: State<Color>,
-    secondaryState: State<Color>,
-    tertiaryState: State<Color>,
-    animate: Boolean,
-) {
-    Box(Modifier.fillMaxSize().ambientBackground(primaryState, secondaryState, tertiaryState, animate = animate, strength = 1.3f))
-}
-
-private fun extractArtworkColors(context: Context, uri: Uri?): ArtworkColors {
-    if (uri == null) return DefaultArtworkColors
-    return try {
-        val options = BitmapFactory.Options().apply { inSampleSize = 4 }
-        val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, options)
-        } ?: return DefaultArtworkColors
-        try {
-            val palette = Palette.from(bitmap).maximumColorCount(16).generate()
-            val dominant = palette.dominantSwatch?.rgb ?: 0xFF31566A.toInt()
-            val primary = palette.vibrantSwatch?.rgb ?: palette.lightVibrantSwatch?.rgb ?: dominant
-            val secondary = palette.mutedSwatch?.rgb ?: palette.darkVibrantSwatch?.rgb ?: dominant
-            val tertiary = palette.darkMutedSwatch?.rgb ?: palette.darkVibrantSwatch?.rgb ?: dominant
-            ArtworkColors(Color(primary), Color(secondary), Color(tertiary))
-        } finally {
-            bitmap.recycle()
-        }
-    } catch (_: Throwable) {
-        DefaultArtworkColors
-    }
-}
-
-@Composable
-private fun SurfacePanel(
-    modifier: Modifier = Modifier,
-    shape: androidx.compose.ui.graphics.Shape = PanelShape,
-    contentPadding: androidx.compose.ui.unit.Dp = 0.dp,
-    elevation: androidx.compose.ui.unit.Dp = 0.dp,
-    onClick: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(
-        modifier
-            .glass(shape, elevation = elevation)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(contentPadding),
-        content = content,
-    )
-}
-
-@Composable
-private fun ThemeModeSelector(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
-    val options = listOf(
-        Triple(ThemeMode.SYSTEM, "跟随系统", Icons.Rounded.Smartphone),
-        Triple(ThemeMode.LIGHT, "浅色", Icons.Rounded.LightMode),
-        Triple(ThemeMode.DARK, "深色", Icons.Rounded.DarkMode),
-    )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (mode, label, icon) ->
-            val isSelected = mode == selected
-            val chipShape = RoundedCornerShape(16.dp)
-            Column(
-                Modifier.weight(1f)
-                    .clip(chipShape)
-                    .background(if (isSelected) DeckA.copy(alpha = .14f) else ChipFill)
-                    .border(1.dp, if (isSelected) DeckA.copy(alpha = .55f) else Hairline, chipShape)
-                    .clickable { onSelect(mode) }
-                    .padding(vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(icon, null, tint = if (isSelected) DeckA else Muted, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    label,
-                    color = if (isSelected) DeckA else TextMain,
-                    fontSize = 12.sp,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsSwitchRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    description: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(DeckB.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = DeckB, modifier = Modifier.size(20.dp))
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
-            Text(description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun Cover(
-    track: Track,
-    size: androidx.compose.ui.unit.Dp,
-    modifier: Modifier = Modifier,
-    corner: androidx.compose.ui.unit.Dp = 15.dp,
-) {
-    Box(
-        modifier.size(size).clip(RoundedCornerShape(corner)).background(SurfaceHigh),
-        contentAlignment = Alignment.Center
-    ) {
-        if (track.albumArtUri != null) {
-            AsyncImage(model = track.albumArtUri, contentDescription = "专辑封面",
-                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        } else {
-            Icon(Icons.Rounded.MusicNote, null, tint = Muted, modifier = Modifier.size(size * .42f))
-        }
-    }
-}
-
-@Composable
-private fun DeckLine(color: Color, track: Track?, active: Boolean, bpmById: Map<Long, Int>, positionMs: () -> Long) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(52.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(SurfaceHigh)
-                .then(if (active) Modifier.border(1.5.dp, color.copy(alpha = .9f), RoundedCornerShape(12.dp)) else Modifier),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (track?.albumArtUri != null) {
-                AsyncImage(
-                    model = track.albumArtUri,
-                    contentDescription = "${track.title} 专辑封面",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Icon(Icons.Rounded.MusicNote, null, tint = Muted, modifier = Modifier.size(24.dp))
-            }
-        }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(track?.title ?: "空闲", color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(track?.artist ?: "等待下一首", color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(time(positionMs()), color = color.copy(alpha = .8f), fontSize = 10.sp)
-        }
-        track?.let { bpmById[it.id]?.let { bpm -> Text("$bpm BPM", color = Muted, fontSize = 10.sp) } }
-    }
-}
-
-@Composable
-private fun OutputDeviceMenuRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-    selected: Boolean,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) DeckB.copy(alpha = 0.13f) else Color.Transparent)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
-                .background(if (selected) DeckB.copy(alpha = 0.18f) else SurfaceHigh),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, null, tint = if (selected) DeckB else TextMain.copy(alpha = 0.82f), modifier = Modifier.size(19.dp))
-        }
-        Column(Modifier.weight(1f).padding(start = 10.dp, end = 6.dp)) {
-            Text(title, color = if (selected) DeckB else TextMain, fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, color = Muted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (selected) {
-            Icon(Icons.Rounded.CheckCircle, null, tint = DeckB, modifier = Modifier.size(18.dp))
-        }
-    }
-}
-
-private fun outputDeviceIcon(device: AudioDeviceInfo): androidx.compose.ui.graphics.vector.ImageVector {
-    return when (device.type) {
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> Icons.Rounded.Speaker
-        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> Icons.Rounded.Smartphone
-        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-        AudioDeviceInfo.TYPE_WIRED_HEADSET -> Icons.Rounded.Headphones
-        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> Icons.Rounded.Bluetooth
-        AudioDeviceInfo.TYPE_USB_HEADSET,
-        AudioDeviceInfo.TYPE_USB_DEVICE,
-        AudioDeviceInfo.TYPE_USB_ACCESSORY -> Icons.Rounded.Usb
-        AudioDeviceInfo.TYPE_HDMI,
-        AudioDeviceInfo.TYPE_HDMI_ARC,
-        AudioDeviceInfo.TYPE_HDMI_EARC -> Icons.Rounded.Tv
-        else -> Icons.Rounded.Devices
-    }
-}
-
-private fun outputDeviceDescription(device: AudioDeviceInfo): String {
-    return when (device.type) {
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "内置扬声器"
-        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "手机听筒"
-        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
-        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "有线耳麦"
-        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "蓝牙连接"
-        AudioDeviceInfo.TYPE_USB_HEADSET,
-        AudioDeviceInfo.TYPE_USB_DEVICE,
-        AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB 音频设备"
-        AudioDeviceInfo.TYPE_HDMI,
-        AudioDeviceInfo.TYPE_HDMI_ARC,
-        AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI 音频输出"
-        else -> "外部音频设备"
-    }
-}
-
-private fun outputDeviceLabel(device: AudioDeviceInfo): String {
-    return when (device.type) {
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "手机扬声器"
-        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "听筒"
-        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
-        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "有线耳麦"
-        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "蓝牙音频 · ${device.productName}"
-        AudioDeviceInfo.TYPE_USB_HEADSET,
-        AudioDeviceInfo.TYPE_USB_DEVICE,
-        AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB 音频 · ${device.productName}"
-        AudioDeviceInfo.TYPE_HDMI,
-        AudioDeviceInfo.TYPE_HDMI_ARC,
-        AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI · ${device.productName}"
-        else -> device.productName?.toString()?.takeIf { it.isNotBlank() } ?: "音频设备"
-    }
-}
-
-@Composable
-private fun AudioOutputUnavailableBanner(onRetry: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x22FF6B6B))
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "音频输出不可用",
-            color = Color(0xFFFFB4AB),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-        )
-        Spacer(Modifier.weight(1f))
-        Text(
-            "点击重试",
-            color = DeckB,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.clickable(onClick = onRetry).padding(4.dp),
-        )
-    }
-}
-
-private fun time(ms: Long): String {
-    val s = ms.coerceAtLeast(0L) / 1000L
-    return "%d:%02d".format(s / 60, s % 60)
-}
-
-@Composable
-private fun PlaylistCover(playlist: UserPlaylist, tracks: List<Track>, size: androidx.compose.ui.unit.Dp) {
-    val covers = playlist.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id }?.albumArtUri }
-    Box(Modifier.size(size).clip(RoundedCornerShape(14.dp)).background(SurfaceHigh)) {
-        if (covers.isEmpty()) {
-            Icon(Icons.Rounded.QueueMusic, null, tint = Muted, modifier = Modifier.align(Alignment.Center).size(size * .42f))
-        } else {
-            Column(Modifier.fillMaxSize()) {
-                Row(Modifier.weight(1f)) {
-                    PlaylistCoverCell(covers.getOrNull(0), Modifier.weight(1f).fillMaxHeight())
-                    PlaylistCoverCell(covers.getOrNull(1), Modifier.weight(1f).fillMaxHeight())
-                }
-                Row(Modifier.weight(1f)) {
-                    PlaylistCoverCell(covers.getOrNull(2), Modifier.weight(1f).fillMaxHeight())
-                    PlaylistCoverCell(covers.getOrNull(3), Modifier.weight(1f).fillMaxHeight())
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlaylistCoverCell(uri: android.net.Uri?, modifier: Modifier) {
-    Box(modifier.background(SurfaceHigh), contentAlignment = Alignment.Center) {
-        if (uri != null) AsyncImage(model = uri, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        else Icon(Icons.Rounded.MusicNote, null, tint = Muted.copy(alpha = .5f), modifier = Modifier.size(18.dp))
-    }
-}
-
-@Composable
-internal fun Modifier.liquidGlass(
-    hazeState: HazeState,
-    hazeStyle: HazeStyle,
-    shape: androidx.compose.ui.graphics.Shape,
-): Modifier {
-    val rim = Brush.linearGradient(
-        listOf(
-            Color.White.copy(alpha = 0.62f),
-            Color.White.copy(alpha = 0.10f),
-            Color.White.copy(alpha = 0.22f),
-        )
-    )
-    return this
-        .shadow(12.dp, shape, clip = false)
-        .clip(shape)
-        .hazeEffect(state = hazeState, style = hazeStyle) { blurEnabled = true }
-        .background(Color.Transparent, shape)
-        .border(1.2.dp, rim, shape)
-}
-
-@Composable
-internal fun LiquidGlassIconButton(
-    hazeState: HazeState,
-    hazeStyle: HazeStyle,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    size: androidx.compose.ui.unit.Dp,
-    modifier: Modifier = Modifier,
-    tint: Color = Color.Unspecified,
-    enabled: Boolean = true,
-    iconSize: androidx.compose.ui.unit.Dp = 21.dp,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
-        label = "liquid-glass-button-press",
-    )
-    val iconTint = if (tint == Color.Unspecified) TextMain else tint
-    Box(
-        modifier = modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .size(size)
-            .liquidGlassFrame(CircleShape)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        LiquidGlassBackdrop(hazeState, hazeStyle)
-        Icon(
-            icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) iconTint else iconTint.copy(alpha = .38f),
-            modifier = Modifier.size(iconSize),
-        )
-    }
-}
-

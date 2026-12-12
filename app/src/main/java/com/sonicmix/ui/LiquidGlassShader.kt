@@ -30,10 +30,10 @@ import dev.chrisbanes.haze.hazeEffect
  * 注意：RenderEffect 会在创建时快照 uniform，所以必须先 setFloatUniform，再 createRuntimeShaderEffect。
  *
  * 水滴立体感由四部分叠出来：
- *  1. 温和边缘折射：限制法线位移与 RGB 分离，避免边缘背景产生明显拉扯；
- *  2. 保留轻微的玻璃边缘层次，不让高光覆盖内容；
- *  3. 控制折射带宽度，让变形集中在靠近边缘的窄区域；
- *  4. 底部与边缘轻微压暗，形成厚度。
+ *  1. 凸透镜折射：整体轻微放大 + 越靠边位移越大（带色散），像一颗水珠托着背景；
+ *  2. 左上方的镜面高光（顶部一条柔和的长条光 + 左上一个小亮点）；
+ *  3. 右下边缘的聚光带（光线穿过水滴后在对侧聚成的亮边 / caustic）；
+ *  4. 底部与边缘轻微压暗，形成“厚度”。
  */
 internal const val LiquidGlassAgsl = """
     uniform shader composable;
@@ -126,7 +126,7 @@ internal fun BoxScope.LiquidGlassBackdrop(
     hazeState: HazeState,
     hazeStyle: HazeStyle,
     cornerRadius: Dp? = null,
-    refraction: Dp = 4.dp,
+    refraction: Dp = 9.dp,
 ) {
     val shader = remember { if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LiquidGlassAgsl) else null }
     Box(Modifier.matchParentSize()) {
@@ -174,9 +174,9 @@ private fun liquidGlassEffect(
     shader.setFloatUniform("resolution", w, h)
     shader.setFloatUniform("cornerRadius", corner)
     shader.setFloatUniform("refraction", refraction)
-    shader.setFloatUniform("edgeWidth", minOf(w, h) * 0.34f)
-    shader.setFloatUniform("dispersion", 1.1f)
-    shader.setFloatUniform("lens", 0.014f)
+    shader.setFloatUniform("edgeWidth", minOf(w, h) * 0.46f)
+    shader.setFloatUniform("dispersion", 1.7f)
+    shader.setFloatUniform("lens", 0.022f)
     shader.setFloatUniform("rimWidth", rim)
     shader.setFloatUniform("rimIntensity", 0.0f)
     return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()

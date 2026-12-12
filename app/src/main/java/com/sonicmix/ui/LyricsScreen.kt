@@ -1,26 +1,27 @@
 package com.sonicmix.ui
 
-import android.graphics.RenderEffect as PlatformRenderEffect
-import android.graphics.Shader
-import android.os.Build
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,9 +35,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,10 +49,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,42 +60,62 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sonicmix.AppLog
+import com.sonicmix.library.LyricLine
+import com.sonicmix.library.LyricsResult
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeSource
-import androidx.compose.ui.unit.sp
-import com.sonicmix.library.LyricsResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import kotlin.math.min
 
 private val LyricTextColor: Color @Composable get() = TextMain
 
-/** 当前行在可视区域内的“焦点”位置（0 = 顶，1 = 底）。 */
-private const val FOCUS_ANCHOR = 0.36f
+/** 歌词字体：大号粗体、紧字距，和 Apple Music 的歌词排版一致。 */
+private val LyricTextStyle = TextStyle(
+    fontSize = 28.sp,
+    lineHeight = 36.sp,
+    letterSpacing = (-0.3).sp,
+    fontWeight = FontWeight.Bold,
+    // 每行严格等于 lineHeight：普通行（Text）和逐字行（手动排版）的行距完全一致
+    lineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.None,
+    ),
+)
 
 /** 与主界面底部胶囊一致的纯净 Haze 样式（只做高斯模糊，不叠色）。 */
 private val LyricsCapsuleHazeStyle = HazeStyle(
@@ -109,13 +127,13 @@ private val LyricsCapsuleHazeStyle = HazeStyle(
 )
 
 /**
- * 歌词页。
+ * 歌词页（Apple Music 风格）。动效参数见 [LyricsMotion.kt]，逐字渲染见 [LyricsLineViews.kt]。
  *
- * 性能要点（这页以前很卡的原因）：
- * 1. 播放进度不再作为普通参数传入，而是 `() -> Long`，只有进度条在“绘制/小组件”里读取，歌词列表不会随进度重组。
- * 2. 歌词行不再动画 fontSize/lineHeight（会让每一帧都重新排版），改为固定字号 + graphicsLayer 缩放/透明度。
- * 3. 每一行不再各自 animateFloatAsState，而是共用一个 [focus] 动画值，在 graphicsLayer 里按“与焦点的距离”算样式，
- *    切换歌词行时没有任何重组，只有图层重绘。
+ * 性能要点：
+ * 1. 播放进度是 `() -> Long`，只在绘制阶段读取，歌词列表不会随进度重组；
+ * 2. 每一行的位移 / 缩放 / 亮度 / 模糊都在 graphicsLayer 里按“与焦点的距离”现算，
+ *    整个列表共用一个 [focus] 动画值，切换歌词行时没有任何重组；
+ * 3. 模糊用预先生成的一组 RenderEffect，每帧只是换档，不创建对象。
  */
 @Composable
 internal fun LyricsScreen(
@@ -126,10 +144,13 @@ internal fun LyricsScreen(
     activeIndex: State<Int>,
     positionMs: () -> Long,
     durationMs: Long,
-    isPlaying: Boolean,
+    trackId: Long,
+    isPlaying: State<Boolean>,
+    status: String = "",
     primary: Color,
     secondary: Color,
     tertiary: Color,
+    extras: State<List<Color>>? = null,
     showTranslation: Boolean,
     flowMotion: Boolean = true,
     onToggleTranslation: () -> Unit,
@@ -138,32 +159,44 @@ internal fun LyricsScreen(
     onSeek: (Long) -> Unit,
     onTogglePlayback: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
+    // 列表状态必须跟着“曲目 + 歌词”走：否则切歌后滚动位置 / 上一次的布局信息会留在上一首，
+    // 自动对齐拿到过期的行位置，表现为歌词页还停在上一首的状态。
+    val listState = remember(trackId, result) { LazyListState() }
     // 歌词页自己的 Haze：流光背景 + 歌词列表都是模糊源，操作台就能折射它们
     val hazeState = remember { HazeState() }
     val lines = result.lines
     val synced = result.synced
-    // userBrowsing：用户正在“浏览”歌词（暂停自动跟随，显示“回到当前”）
-    var userBrowsing by remember(result) { mutableStateOf(false) }
-    val focus = remember(result) { Animatable(0f) }
-    // userScrolling：仅由用户手指拖动 / 其惯性滚动触发；程序自动跟随歌词时始终为 false，
-    // 所以自动滚动期间模糊、缩放、透明度层次都保持不变。
-    var userScrolling by remember(result) { mutableStateOf(false) }
-    var dragToken by remember(result) { mutableIntStateOf(0) }
-    // 0 = 正常（有模糊/层次），1 = 浏览中（全部清晰）。动画过渡，避免突变闪烁。
+    // 在歌词页内部直接读取独立 StateFlow，播放状态变化会明确触发此页面重组。
+    val playing = isPlaying.value
+
+    // userBrowsing：用户在“浏览”歌词（暂停自动跟随，显示“回到当前”）
+    var userBrowsing by remember(trackId, result) { mutableStateOf(false) }
+    // userScrolling：仅由手指拖动 / 其惯性滚动触发；程序自动滚动时始终为 false，
+    // 所以自动跟随期间的模糊、缩放、亮度层次保持不变。
+    var userScrolling by remember(trackId, result) { mutableStateOf(false) }
+    var dragToken by remember(trackId, result) { mutableIntStateOf(0) }
+    // 0 = 聚焦（有模糊/层次），1 = 浏览中（全部清晰）。动画过渡，避免突变闪烁。
     val browse = animateFloatAsState(
         targetValue = if (userScrolling) 1f else 0f,
-        animationSpec = tween(if (userScrolling) 220 else 480, easing = FastOutSlowInEasing),
-        label = "lyricBrowse"
+        animationSpec = tween(if (userScrolling) 220 else 520, easing = FastOutSlowInEasing),
+        label = "lyricBrowse",
     )
-    val blurLevels = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) listOf(2f, 4f, 7f).map {
-            PlatformRenderEffect.createBlurEffect(it, it, Shader.TileMode.CLAMP).asComposeRenderEffect()
-        } else null
-    }
 
-    // 只监听“手指拖动”开始；程序化 animateScrollBy 不会产生 DragInteraction。
-    LaunchedEffect(listState, result) {
+    // 整个列表共用一个连续的“当前行下标”，每一行按与它的距离决定样式
+    val focus = remember(trackId, result) { Animatable(activeIndex.value.coerceAtLeast(0).toFloat()) }
+    // 每一行一个位移补偿弹簧（Apple Music 式“瀑布”弹起的来源）
+    val shifts = remember(trackId, result) { List(lines.size) { Animatable(0f) } }
+    // 入场：对齐完成后，歌词从下往上依次浮现
+    val reveal = remember(trackId, result) { Animatable(0f) }
+    var aligned by remember(trackId, result) { mutableStateOf(false) }
+    // 锚点像素位置（由下方 BoxWithConstraints 在布局时写入；不需要触发重组，所以不是 State）
+    val anchorHolder = remember { floatArrayOf(0f) }
+
+    val blurEffects = rememberLyricBlurEffects()
+    val smoothPos = rememberSmoothPositionMs(positionMs, playing, enabled = synced && lines.isNotEmpty() && !loading)
+
+    // 只监听“手指拖动”开始；程序化滚动不会产生 DragInteraction。
+    LaunchedEffect(listState, trackId, result) {
         listState.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) {
                 userBrowsing = true
@@ -172,7 +205,7 @@ internal fun LyricsScreen(
             }
         }
     }
-    // 每次拖动重启：等滚动（含惯性）完全停下 → 0.9s 后恢复模糊 → 再 2.6s 恢复自动跟随
+    // 每次拖动重启：等滚动（含惯性）完全停下 → 0.9s 后恢复聚焦 → 再 2.6s 恢复自动跟随
     LaunchedEffect(dragToken) {
         if (dragToken == 0) return@LaunchedEffect
         withTimeoutOrNull(400) { snapshotFlow { listState.isScrollInProgress }.first { it } }
@@ -182,35 +215,51 @@ internal fun LyricsScreen(
         delay(2_600)
         userBrowsing = false
     }
-    // 焦点动画：整个列表共用一个连续的“当前行下标”
-    LaunchedEffect(result) {
-        snapshotFlow { activeIndex.value }.collect { index ->
-            if (index < 0) return@collect
-            if (abs(index - focus.value) > 2.5f) focus.snapTo(index.toFloat())
-            else focus.animateTo(index.toFloat(), tween(420, easing = FastOutSlowInEasing))
+    // 焦点动画：当前行一变，焦点弹簧滑向它；距离很远（seek）就直接跳
+    LaunchedEffect(trackId, result) {
+        snapshotFlow { activeIndex.value }.collectLatest { index ->
+            val target = index.coerceAtLeast(0).toFloat()
+            if (abs(target - focus.value) > 2.5f) focus.snapTo(target) else focus.animateTo(target, LyricFocusSpring)
         }
     }
-    // 自动滚动：把当前行放到焦点位置
-    LaunchedEffect(result) {
-        snapshotFlow { activeIndex.value to userBrowsing }.collectLatest { (index, browsing) ->
-            if (index >= 0 && !browsing && lines.isNotEmpty()) listState.centerOn(index)
+    // 自动跟随：把当前行放到锚点；第一次对齐是瞬间的，之后才有弹簧 + 错峰
+    LaunchedEffect(trackId, result, loading) {
+        if (loading || lines.isEmpty()) return@LaunchedEffect
+        // 等列表完成第一次测量，否则拿不到行的位置
+        withTimeoutOrNull(1_500) {
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.isNotEmpty() }.first { it }
         }
+        var first = true
+        snapshotFlow { activeIndex.value to userBrowsing }.collectLatest { (index, browsing) ->
+            if (browsing) {
+                settleLyricShifts(shifts)
+                return@collectLatest
+            }
+            if (synced) listState.alignLyricTo(index.coerceAtLeast(0), anchorHolder[0], shifts, instant = first)
+            first = false
+            aligned = true
+        }
+    }
+    LaunchedEffect(aligned) {
+        if (!aligned) return@LaunchedEffect
+        reveal.snapTo(0f)
+        reveal.animateTo(1f, tween(900, easing = LinearOutSlowInEasing))
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().blockTouchesBehind()) {
         Box(Modifier.fillMaxSize().hazeSource(state = hazeState)) {
-        LyricsFlowBackground(primary, secondary, tertiary, flowMotion)
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    listOf(
-                        Ink.copy(alpha = .03f),
-                        Ink.copy(alpha = .22f),
-                        Ink.copy(alpha = .66f)
+            LyricsFlowBackground(primary, secondary, tertiary, flowMotion, extras)
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Ink.copy(alpha = .00f),
+                            Ink.copy(alpha = .10f),
+                            Ink.copy(alpha = .40f)
+                        )
                     )
                 )
             )
-        )
         }
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)
@@ -277,128 +326,222 @@ internal fun LyricsScreen(
             }
 
             // 歌词列表铺满，操作台悬浮在底部：歌词滚到操作台下面时会被液态玻璃折射/模糊
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = DeckA)
-                }
-                lines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.MusicOff, null, tint = Muted, modifier = Modifier.size(42.dp))
-                        Spacer(Modifier.height(12.dp))
-                        Text("暂时没有匹配到歌词", color = LyricTextColor, fontWeight = FontWeight.SemiBold)
-                        Text("检查网络，或在歌曲同目录放置同名 .lrc 文件", color = Muted, fontSize = 11.sp)
-                        TextButton(onClick = onReload) { Text("重新获取", color = DeckA) }
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val density = LocalDensity.current
+                val anchorDp = maxHeight * LYRIC_ANCHOR
+                anchorHolder[0] = with(density) { anchorDp.toPx() }
+                when {
+                    loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = DeckA)
                     }
-                }
-                else -> LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize()
-                        .hazeSource(state = hazeState)
-                        // 顶部渐隐，歌词滑入更柔和（底部由操作台承接）
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent, .07f to Color.Black,
-                                    1f to Color.Black
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
-                        },
-                    contentPadding = PaddingValues(top = 96.dp, bottom = 240.dp, start = 2.dp, end = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
-                        Column(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(enabled = synced) {
+                    lines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Rounded.MusicOff, null, tint = Muted, modifier = Modifier.size(42.dp))
+                            Spacer(Modifier.height(12.dp))
+                            Text("暂时没有匹配到歌词", color = LyricTextColor, fontWeight = FontWeight.SemiBold)
+                            Text("检查网络，或在歌曲同目录放置同名 .lrc 文件", color = Muted, fontSize = 11.sp)
+                            TextButton(onClick = onReload) { Text("重新获取", color = DeckA) }
+                        }
+                    }
+                    else -> LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize()
+                            .hazeSource(state = hazeState)
+                            // 顶部渐隐，歌词滑入更柔和（底部由操作台承接）
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    Brush.verticalGradient(
+                                        0f to Color.Transparent, .07f to Color.Black,
+                                        1f to Color.Black
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            },
+                        // 顶部留出锚点高度：第一行刚好停在锚点；底部留足，最后一行也能滚到锚点
+                        contentPadding = PaddingValues(
+                            top = anchorDp,
+                            bottom = (maxHeight - anchorDp).coerceAtLeast(220.dp),
+                            start = 10.dp, end = 10.dp,
+                        ),
+                    ) {
+                        itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
+                            LyricsLineItem(
+                                index = index,
+                                line = line,
+                                nextLineStartMs = lines.getOrNull(index + 1)?.timeMs,
+                                synced = synced,
+                                showTranslation = showTranslation,
+                                activeIndex = activeIndex,
+                                focus = focus,
+                                shift = shifts.getOrNull(index),
+                                reveal = reveal,
+                                browse = browse,
+                                blurEffects = blurEffects,
+                                smoothPos = smoothPos,
+                                onClick = {
                                     onSeek(line.timeMs)
                                     userBrowsing = false
-                                }
-                                .graphicsLayer {
-                                    val b = browse.value
-                                    if (synced) {
-                                        val distance = abs(index - focus.value)
-                                        val near = (1f - distance).coerceIn(0f, 1f)
-                                        val far = (distance / 5f).coerceIn(0f, 1f)
-                                        val restAlpha = .52f - .24f * far + .48f * near
-                                        val restScale = .93f + .07f * near
-                                        // 浏览时平滑过渡到“全部清晰”，自动滚动时 b 恒为 0，层次保持
-                                        alpha = restAlpha + (.9f + .1f * near - restAlpha) * b
-                                        val scale = restScale + (1f - restScale) * b
-                                        scaleX = scale
-                                        scaleY = scale
-                                        renderEffect = if (blurLevels != null && b < .5f && distance > 0.5f) {
-                                            blurLevels[when {
-                                                distance < 1.5f -> 0
-                                                distance < 3.5f -> 1
-                                                else -> 2
-                                            }]
-                                        } else null
-                                    } else {
-                                        alpha = .92f
-                                        renderEffect = null
-                                    }
-                                    transformOrigin = TransformOrigin(0f, .5f)
-                                }
-                                .padding(vertical = 5.dp, horizontal = 4.dp)
-                        ) {
-                            Text(
-                                text = line.originalText,
-                                color = TextMain,
-                                fontSize = 26.sp,
-                                lineHeight = 34.sp,
-                                letterSpacing = (-0.2).sp,
-                                fontWeight = FontWeight.Bold
+                                    userScrolling = false
+                                },
                             )
-                            if (showTranslation && line.translatedText.isNotBlank()) {
-                                Text(
-                                    text = line.translatedText,
-                                    color = TextMain.copy(alpha = .72f),
-                                    fontSize = 16.sp,
-                                    lineHeight = 22.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(top = 3.dp)
-                                )
-                            }
                         }
                     }
                 }
-            }
 
-            LyricsTransportControls(
-                modifier = Modifier.align(Alignment.BottomCenter),
-                hazeState = hazeState,
-                positionMs = positionMs,
-                durationMs = durationMs,
-                isPlaying = isPlaying,
-                onSeek = onSeek,
-                onTogglePlayback = onTogglePlayback
-            )
+                LyricsTransportControls(
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    hazeState = hazeState,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    trackId = trackId,
+                    isPlaying = playing,
+                    onSeek = onSeek,
+                    onTogglePlayback = onTogglePlayback
+                )
+                // 播放/恢复输出的状态在歌词页也要看得到，否则点了播放没有任何反馈
+                if (status.isNotBlank() && status != "已暂停") {
+                    Text(
+                        status, color = Muted, fontSize = 11.sp, maxLines = 1,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }
 }
 
-/** 把第 [index] 行滚动到列表“焦点位置”；不在屏幕内时先跳转再微调。 */
-private suspend fun LazyListState.centerOn(index: Int) {
-    var smooth = true
-    var item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-    if (item == null) {
-        scrollToItem(index)
-        item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return
-        smooth = false
+/**
+ * 一行歌词。所有随焦点变化的样式（位移、缩放、亮度、模糊、入场）都在 graphicsLayer / drawBehind 里计算，
+ * 即读取动画值只触发重绘，不触发重组。
+ */
+@Composable
+private fun LyricsLineItem(
+    index: Int,
+    line: LyricLine,
+    nextLineStartMs: Long?,
+    synced: Boolean,
+    showTranslation: Boolean,
+    activeIndex: State<Int>,
+    focus: Animatable<Float, AnimationVector1D>,
+    shift: Animatable<Float, AnimationVector1D>?,
+    reveal: Animatable<Float, AnimationVector1D>,
+    browse: State<Float>,
+    blurEffects: Array<RenderEffect?>?,
+    smoothPos: () -> Long,
+    onClick: () -> Unit,
+) {
+    val bright = TextMain
+    val wordSynced = synced && line.wordTimings.any { it.text.isNotBlank() }
+    val lineEnd = remember(line) { lyricLineEndMs(line) }
+    // 这一行唱完到下一行开始之间有长空档 → 在这一行下面显示间奏圆点
+    val gapStart = if (synced && nextLineStartMs != null && nextLineStartMs - lineEnd >= LYRIC_INTERLUDE_MIN_GAP_MS) lineEnd else -1L
+    // 第一行：前奏期间保持暗淡，开唱时才点亮
+    val introStart = if (synced && index == 0) line.timeMs else -1L
+
+    // 0..1：这一行当前多“活跃”。焦点动画 + 间奏/前奏时的淡出，全部在读取处现算
+    val activeness: () -> Float = remember(index, focus, smoothPos, gapStart, introStart) {
+        {
+            var a = smooth01(1f - abs(index - focus.value))
+            if (a > 0f && introStart >= 0L) a *= smooth01((smoothPos() - introStart + 280L) / 280f)
+            if (a > 0f && gapStart >= 0L) a *= 1f - smooth01((smoothPos() - gapStart) / 420f)
+            a
+        }
     }
-    val start = layoutInfo.viewportStartOffset
-    val end = layoutInfo.viewportEndOffset
-    val target = start + (end - start) * FOCUS_ANCHOR
-    val delta = item.offset + item.size / 2f - target
-    if (abs(delta) < 1f) return
-    if (smooth) animateScrollBy(delta, tween(480, easing = FastOutSlowInEasing))
-    else scrollBy(delta)
+    val dimAlpha: () -> Float = remember(browse) {
+        { mix(LYRIC_DIM_ALPHA, LYRIC_BROWSE_DIM_ALPHA, browse.value) }
+    }
+
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressAnim = animateFloatAsState(
+        targetValue = if (pressed && synced) 1f else 0f,
+        animationSpec = spring(dampingRatio = .55f, stiffness = Spring.StiffnessMedium),
+        label = "lyricLinePress",
+    )
+
+    Column(
+        Modifier.fillMaxWidth()
+            .graphicsLayer {
+                val b = browse.value
+                val d = abs(index - focus.value)
+                var ty = shift?.value ?: 0f
+                var alpha = 1f
+                var scale = 1f
+                var effect: RenderEffect? = null
+                if (synced) {
+                    val a = activeness()
+                    // 越远越暗一点（浏览时取消），逐字行自己处理“已唱/未唱”的明暗
+                    val far = 1f - .4f * smooth01((d - 1f) / 4f) * (1f - b)
+                    alpha = (if (wordSynced) 1f else mix(mix(LYRIC_DIM_ALPHA, LYRIC_BROWSE_DIM_ALPHA, b), 1f, a)) * far
+                    scale = mix(mix(LYRIC_INACTIVE_SCALE, 1f, a), 1f, b)
+                    // 渐进式模糊：离当前行越远越糊，当前行清晰；浏览时平滑过渡到全部清晰
+                    val blurDp = if (d < 0.001f) 0f
+                    else min(LYRIC_MAX_BLUR_DP, d * LYRIC_BLUR_PER_LINE_DP) * (1f - b)
+                    effect = blurEffects?.getOrNull(blurStepFor(blurDp))
+                } else {
+                    alpha = .92f
+                }
+                // 入场：离当前行近的先浮现，从下方升起
+                val t = (reveal.value * 1.7f - min(d, 7f) * .1f).coerceIn(0f, 1f)
+                val r = 1f - (1f - t) * (1f - t) * (1f - t)
+                ty += (1f - r) * 36.dp.toPx()
+                alpha *= r
+                val press = 1f - .035f * pressAnim.value.coerceIn(0f, 1f)
+                translationY = ty
+                this.alpha = alpha
+                scaleX = scale * press
+                scaleY = scale * press
+                renderEffect = effect
+                transformOrigin = TransformOrigin(0f, .5f)
+            }
+            // 按下时的圆角高亮
+            .drawBehind {
+                val p = pressAnim.value.coerceIn(0f, 1f)
+                if (p > .01f) drawRoundRect(Color.White.copy(alpha = .11f * p), cornerRadius = CornerRadius(18.dp.toPx()))
+            }
+            .clickable(interactionSource = interaction, indication = null, enabled = synced, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp)
+    ) {
+        if (wordSynced) {
+            WordSyncedText(
+                line = line,
+                nextLineStartMs = nextLineStartMs,
+                style = LyricTextStyle,
+                bright = bright,
+                activeness = activeness,
+                dimAlpha = dimAlpha,
+                smoothPos = smoothPos,
+            )
+        } else {
+            Text(line.originalText, style = LyricTextStyle, color = bright)
+        }
+        if (showTranslation && line.translatedText.isNotBlank()) {
+            Text(
+                text = line.translatedText,
+                color = bright.copy(alpha = .78f),
+                fontSize = 18.sp,
+                lineHeight = 25.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(top = 4.dp).then(
+                    // 逐字行整体不随行变暗，译文要自己跟着明暗走
+                    if (wordSynced) Modifier.graphicsLayer { alpha = mix(dimAlpha(), 1f, activeness()) } else Modifier
+                )
+            )
+        }
+        if (gapStart >= 0L && nextLineStartMs != null) {
+            InterludeDots(
+                index = index,
+                startMs = gapStart,
+                endMs = nextLineStartMs - LYRIC_INTERLUDE_LEAD_OUT_MS,
+                activeIndex = activeIndex,
+                smoothPos = smoothPos,
+                color = bright,
+            )
+        }
+    }
 }
 
 @Composable
@@ -407,14 +550,18 @@ private fun LyricsTransportControls(
     hazeState: HazeState,
     positionMs: () -> Long,
     durationMs: Long,
+    trackId: Long,
     isPlaying: Boolean,
     onSeek: (Long) -> Unit,
     onTogglePlayback: () -> Unit
 ) {
-    var seeking by remember { mutableStateOf(false) }
-    var seekProgress by remember { mutableFloatStateOf(0f) }
+    // 与主界面进度条共用同一套“乐观跳转”状态：松手后先停在目标位置，等播放时钟追上再恢复，避免回弹/闪跳
+    val seek = rememberSeekState(trackId = trackId, positionMs = positionMs, durationMs = durationMs)
     val position = positionMs()
     val progress = if (durationMs > 0L) (position.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val shownProgress = seek.displayProgress(progress)
+    val latestOnToggle by rememberUpdatedState(onTogglePlayback)
+    val haptic = LocalHapticFeedback.current
     Box(
         modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)
             .liquidGlassFrame(RoundedCornerShape(30.dp))
@@ -422,41 +569,88 @@ private fun LyricsTransportControls(
         LiquidGlassBackdrop(hazeState, LyricsCapsuleHazeStyle, cornerRadius = 30.dp)
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Slider(
-                value = if (seeking) seekProgress else progress,
-                onValueChange = { seekProgress = it; seeking = true },
-                onValueChangeFinished = {
-                    onSeek((seekProgress * durationMs).toLong())
-                    seeking = false
-                },
+                value = shownProgress,
+                onValueChange = { seek.onValueChange(it) },
+                onValueChangeFinished = { seek.finish(durationMs, onSeek) },
                 enabled = durationMs > 0L,
                 modifier = Modifier.fillMaxWidth().height(26.dp),
                 colors = SliderDefaults.colors(
                     thumbColor = TextMain,
                     activeTrackColor = TextMain,
-                    inactiveTrackColor = TextMain.copy(alpha = .16f)
+                    inactiveTrackColor = TextMain.copy(alpha = .16f),
+                    disabledThumbColor = TextMain.copy(alpha = .3f),
+                    disabledActiveTrackColor = TextMain.copy(alpha = .3f),
+                    disabledInactiveTrackColor = TextMain.copy(alpha = .12f),
                 )
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(lyricTime(if (seeking) (seekProgress * durationMs).toLong() else position),
-                    color = Muted, fontSize = 10.sp)
+                Text(lyricTime(seek.displayedPosition(durationMs, position)), color = Muted, fontSize = 10.sp,
+                    modifier = Modifier.width(44.dp))
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onTogglePlayback, modifier = Modifier.size(42.dp)) {
-                    Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        if (isPlaying) "暂停" else "播放", tint = TextMain, modifier = Modifier.size(28.dp))
+                // 独立的点击区域：用 rememberUpdatedState 取最新回调，进度 5Hz 重组时不会丢掉正在进行的按压
+                val playInteraction = remember { MutableInteractionSource() }
+                val playPressed by playInteraction.collectIsPressedAsState()
+                val playScale by animateFloatAsState(
+                    targetValue = if (playPressed) .88f else 1f,
+                    animationSpec = spring(dampingRatio = .52f, stiffness = Spring.StiffnessMedium),
+                    label = "lyrics-play-press",
+                )
+                Box(
+                    Modifier.size(52.dp)
+                        .graphicsLayer { scaleX = playScale; scaleY = playScale }
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = playInteraction,
+                            indication = null,
+                            role = androidx.compose.ui.semantics.Role.Button,
+                            onClickLabel = if (isPlaying) "暂停" else "播放",
+                        ) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            AppLog.i("歌词页", "点击播放键 isPlaying=$isPlaying")
+                            latestOnToggle()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedContent(
+                        targetState = isPlaying,
+                        transitionSpec = {
+                            (fadeIn(tween(130)) + scaleIn(initialScale = .78f)) togetherWith
+                                (fadeOut(tween(90)) + scaleOut(targetScale = .78f))
+                        },
+                        label = "lyrics-play-pause-icon",
+                    ) { playing ->
+                        Icon(
+                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playing) "暂停" else "播放",
+                            tint = TextMain,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
                 }
                 Spacer(Modifier.weight(1f))
-                Text(lyricTime(durationMs), color = Muted, fontSize = 10.sp)
+                Text(lyricTime(durationMs), color = Muted, fontSize = 10.sp,
+                    modifier = Modifier.width(44.dp), textAlign = TextAlign.End)
             }
         }
     }
 }
 
 @Composable
-private fun LyricsFlowBackground(primary: Color, secondary: Color, tertiary: Color, animate: Boolean) {
+private fun LyricsFlowBackground(primary: Color, secondary: Color, tertiary: Color, animate: Boolean, extras: State<List<Color>>? = null) {
     val a = rememberUpdatedState(primary)
     val b = rememberUpdatedState(secondary)
     val c = rememberUpdatedState(tertiary)
-    Box(Modifier.fillMaxSize().ambientBackground(a, b, c, animate = animate, strength = 1.25f))
+    Box(Modifier.fillMaxSize().ambientBackground(a, b, c, animate = animate, strength = 1.25f, extras = extras))
+}
+
+/**
+ * 歌词页是全屏覆盖层。Compose 里没有任何指针处理器的区域（顶栏空白、标题、状态栏、歌词之间的空隙）
+ * 会把触摸“漏”给下层的兄弟节点，点到后面首页的列表 / 顶栏按钮 / 底部胶囊。
+ * 这里挂一个只“占位”不消费的指针处理器：整页都算命中，下层不再收到事件，
+ * 而子控件（按钮、歌词行、滑块、列表滚动）照常先处理自己的手势。
+ */
+private fun Modifier.blockTouchesBehind(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent() }
 }
 
 private fun lyricTime(ms: Long): String {

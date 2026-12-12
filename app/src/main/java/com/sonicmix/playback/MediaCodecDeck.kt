@@ -7,7 +7,6 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
-import com.sonicmix.audio.NativeAudio
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -22,7 +21,7 @@ import kotlin.math.*
  * PCM conversion, FIR resampling and direct-buffer writes run on Dispatchers.IO.
  * Oboe's callback is the sole ring consumer and never enters JNI.
  */
-class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOutput: PcmDeckOutput? = null, private val onFinished: (String?) -> Unit) {
+class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOutput: PcmDeckOutput, private val onFinished: (String?) -> Unit) {
     private val app = context.applicationContext
     // Dedicated audio-priority thread: decoding + sinc resampling must not be starved by
     // other IO work, otherwise the ring buffer underruns (audible as stutter, esp. on Bluetooth).
@@ -38,6 +37,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
     private var decodePushWindowStartMs = 0L
     private var decodePushWindowNs = 0L
     private var decodePushWindowFrames = 0L
+    @Volatile private var timeStretchRatio = 1f
     var currentUri: Uri? = null
         private set
     val isWorkerRunning: Boolean
@@ -102,7 +102,22 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
         return result.await()
     }
 
-    fun stop() { worker?.cancel(); worker = null; currentUri = null }
+    /** Set a subtle playback-speed correction; PCM is stretched on this Deck's decode worker. */
+    fun setTimeStretchRatio(ratio: Float) {
+        timeStretchRatio = ratio.coerceIn(0.94f, 1.06f)
+    }
+
+    fun stop() { worker?.cancel(); worker = null; currentUri = null; timeStretchRatio = 1f }
+
+    /** Cancel and join the decoder producer before its PCM ring is cleared/reused. */
+    suspend fun stopAndJoin() {
+        val active = worker
+        active?.cancelAndJoin()
+        if (worker === active) worker = null
+        currentUri = null
+        timeStretchRatio = 1f
+    }
+
     fun release() { stop(); scope.cancel(); decodeDispatcher.close() }
 
     private suspend fun decode(uri: Uri, startPositionMs: Long, onDecoderStarted: () -> Unit) {
@@ -127,7 +142,17 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
             }
             // Ask the decoder for 32-bit float PCM so 24-bit sources are not truncated to the
             // default 16-bit. Fall back to the stock format if the decoder rejects the request.
-            val floatFormat = if (android.os.Build.VERSION.SDK_INT >= 29) {
+            // audio/raw (WAV/PCM) goes through c2.android.raw.decoder, a pass-through that cannot
+            // convert: it echoes the requested encoding but outputs the file's real integer PCM.
+            // Never request float there, or integer bytes get read as float (huge values -> limiter at -120 dB).
+            val srcMime = selectedFormat.getString(MediaFormat.KEY_MIME) ?: ""
+            val isRaw = srcMime.equals(MediaFormat.MIMETYPE_AUDIO_RAW, ignoreCase = true)
+            // For raw PCM trust the container: the extractor's key if present, else the WAV header.
+            val rawEncoding = if (!isRaw) AudioFormat.ENCODING_PCM_16BIT
+                else if (selectedFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                    selectedFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                else probeWavEncoding(uri) ?: AudioFormat.ENCODING_PCM_16BIT
+            val floatFormat = if (android.os.Build.VERSION.SDK_INT >= 29 && !isRaw) {
                 MediaFormat(selectedFormat).apply {
                     setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
                 }
@@ -146,10 +171,11 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                 intValue(selectedFormat, MediaFormat.KEY_SAMPLE_RATE, 44100))
             var channels = intValue(format, MediaFormat.KEY_CHANNEL_COUNT,
                 intValue(selectedFormat, MediaFormat.KEY_CHANNEL_COUNT, 2))
-            var encoding = intValue(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            var encoding = if (isRaw) rawEncoding else intValue(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             // Oboe requests 48 kHz, but shared-mode devices may negotiate another rate.
-            val outputRate = pcmOutput?.sampleRate?.takeIf { it > 0 } ?: NativeAudio.nativeGetOutputSampleRate().takeIf { it > 0 } ?: 48_000
+            val outputRate = pcmOutput.sampleRate.takeIf { it > 0 } ?: 48_000
             var resampler = SincResampler(rate, outputRate)
+            val timeStretcher = WsolaTimeStretcher(outputRate)
             com.sonicmix.AppLog.i("解码", "Deck $deck 解码器=${codec.name} 源=${rate}Hz ${channels}ch 编码=${pcmEncodingName(encoding)} → 输出${outputRate}Hz${if (rate != outputRate) " (需重采样)" else ""}")
             Log.i(TAG, "Deck $deck initial output format: pcmEncoding=$encoding (${pcmEncodingName(encoding)}), sampleRate=$rate, channels=$channels, outputRate=$outputRate, pcmEncodingKey=${format.containsKey(MediaFormat.KEY_PCM_ENCODING)}")
             var inputEos = false
@@ -175,6 +201,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                 Log.i("SonicMixSeek", "restart-after-flush id=${command.requestId} deck=$deck codecState=$codecState codecName=${activeCodec.name}")
                 clearOutputDeck()
                 resampler = SincResampler(rate, outputRate)
+                timeStretcher.reset()
                 inputEos = false
                 outputEos = false
                 Log.i("SonicMixSeek", "decode-end id=${command.requestId} deck=$deck targetMs=${command.positionMs} t=${android.os.SystemClock.elapsedRealtime()} codecState=$codecState codecName=${activeCodec.name} sawInputEOS=$inputEos sawOutputEOS=$outputEos")
@@ -229,7 +256,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                         format = codec.outputFormat
                         val newRate = intValue(format, MediaFormat.KEY_SAMPLE_RATE, rate)
                         channels = intValue(format, MediaFormat.KEY_CHANNEL_COUNT, channels)
-                        encoding = intValue(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                        encoding = if (isRaw) rawEncoding else intValue(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                         if (newRate != rate) {
                             rate = newRate
                             resampler = SincResampler(rate, outputRate)
@@ -253,13 +280,29 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                                 } else 0
                                 val inputOffset = min(skipFrames, decodedFrames) * 2
                                 val chunk = resampler.process(stereoScratch, decodedSamples, false, inputOffset)
-                                seekAfterRelease = pushAll(chunk.samples, chunk.sampleCount)
+                                val stretched = timeStretcher.process(
+                                    chunk.samples,
+                                    chunk.sampleCount,
+                                    timeStretchRatio
+                                )
+                                seekAfterRelease = pushAll(stretched, stretched.size)
                             }
                             if (seekAfterRelease == null) {
                                 outputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                                 if (outputEos) {
                                     val chunk = resampler.process(EMPTY_PCM, 0, true)
-                                    seekAfterRelease = pushAll(chunk.samples, chunk.sampleCount)
+                                    val stretched = timeStretcher.process(
+                                        chunk.samples,
+                                        chunk.sampleCount,
+                                        timeStretchRatio
+                                    )
+                                    val tail = timeStretcher.flush()
+                                    val finalPcm = if (tail.isEmpty()) stretched else
+                                        FloatArray(stretched.size + tail.size).also {
+                                            System.arraycopy(stretched, 0, it, 0, stretched.size)
+                                            System.arraycopy(tail, 0, it, stretched.size, tail.size)
+                                        }
+                                    seekAfterRelease = pushAll(finalPcm, finalPcm.size)
                                 }
                             }
                         } finally {
@@ -286,9 +329,11 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
     }
 
     private fun logBufferSnapshot(requestId: Long, phase: String) {
-        if (pcmOutput != null) { com.sonicmix.AppLog.i("NewAudioEngine", "seek id=$requestId deck=$deck phase=$phase prototype t=${android.os.SystemClock.elapsedRealtime()}"); return }
-        val stats = NativeAudio.nativeGetDeckStats(deck)
-        Log.i("SonicMixBuffer", "id=$requestId deck=$deck phase=$phase readIndex=${stats.getOrElse(0) { -1L }} writeIndex=${stats.getOrElse(1) { -1L }} readableFrames=${stats.getOrElse(2) { -1L }} t=${android.os.SystemClock.elapsedRealtime()}")
+        val buffered = pcmOutput.bufferedFrames(deck)
+        com.sonicmix.AppLog.i(
+            "NewAudioEngine",
+            "seek id=$requestId deck=$deck phase=$phase bufferedFrames=$buffered t=${android.os.SystemClock.elapsedRealtime()}"
+        )
     }
 
     /** Convert into a reusable decoder-thread buffer; returns the valid sample count. */
@@ -307,6 +352,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
             stereoScratch = FloatArray(max(requiredSamples, max(64, stereoScratch.size * 2)))
         }
         val result = stereoScratch
+        var badSamples = 0
         buffer.order(ByteOrder.LITTLE_ENDIAN)
         val channelSamples = channelScratch
         for (frame in 0 until frames) {
@@ -314,7 +360,9 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                 channelSamples[ch] = when (encoding) {
                     AudioFormat.ENCODING_PCM_16BIT -> buffer.short / 32768f
                     // Float PCM is already normalized; preserve values without integer scaling or clipping.
-                    AudioFormat.ENCODING_PCM_FLOAT -> buffer.float.let { if (it.isFinite()) it else 0f }
+                    AudioFormat.ENCODING_PCM_FLOAT -> buffer.float.let {
+                        if (it.isFinite() && kotlin.math.abs(it) <= 16f) it else { badSamples++; 0f }
+                    }
                     AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
                         val b0 = buffer.get().toInt() and 255
                         val b1 = buffer.get().toInt() and 255
@@ -328,6 +376,9 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                 }
             }
             downmix(channelSamples, channels, result, frame * 2)
+        }
+        if (badSamples > 0) {
+            com.sonicmix.AppLog.w("解码", "Deck $deck 检测到 $badSamples 个异常样本(NaN/Inf/|x|>16)，疑似PCM编码误判 encoding=${pcmEncodingName(encoding)}")
         }
         return requiredSamples
     }
@@ -396,7 +447,38 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
         }
     }
 
-    private fun clearOutputDeck() { if (pcmOutput != null) pcmOutput.clearDeck(deck) else NativeAudio.nativeClearDeck(deck) }
+    /** Reads the WAV `fmt ` chunk to find the real sample format when the extractor gives none. */
+    private fun probeWavEncoding(uri: Uri): Int? = runCatching {
+        val head = ByteArray(4096)
+        val n = app.contentResolver.openInputStream(uri)?.use { s ->
+            var total = 0
+            while (total < head.size) { val r = s.read(head, total, head.size - total); if (r <= 0) break; total += r }
+            total
+        } ?: return@runCatching null
+        val b = ByteBuffer.wrap(head, 0, n).order(ByteOrder.LITTLE_ENDIAN)
+        fun tag(at: Int) = String(head, at, 4, Charsets.US_ASCII)
+        if (n < 12 || (tag(0) != "RIFF" && tag(0) != "RF64") || tag(8) != "WAVE") return@runCatching null
+        var pos = 12
+        while (pos + 8 <= n) {
+            val size = b.getInt(pos + 4).toLong() and 0xFFFFFFFFL
+            if (tag(pos) == "fmt " && pos + 8 + 16 <= n) {
+                var format = b.getShort(pos + 8).toInt() and 0xFFFF
+                val bits = b.getShort(pos + 8 + 14).toInt() and 0xFFFF
+                if (format == 0xFFFE && size >= 26 && pos + 8 + 26 <= n) format = b.getShort(pos + 8 + 24).toInt() and 0xFFFF
+                return@runCatching when {
+                    format == 3 && bits == 32 -> AudioFormat.ENCODING_PCM_FLOAT
+                    format == 1 && bits == 16 -> AudioFormat.ENCODING_PCM_16BIT
+                    format == 1 && bits == 24 -> AudioFormat.ENCODING_PCM_24BIT_PACKED
+                    format == 1 && bits == 32 -> AudioFormat.ENCODING_PCM_32BIT
+                    else -> null
+                }
+            }
+            pos += 8 + size.toInt() + (size.toInt() and 1)
+        }
+        null
+    }.getOrNull()
+
+    private fun clearOutputDeck() = pcmOutput.clearDeck(deck)
 
     private suspend fun pushAll(pcm: FloatArray, sampleCount: Int): DeckCommand.Seek? {
         val pushStartedNs = android.os.SystemClock.elapsedRealtimeNanos()
@@ -405,13 +487,12 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
         while (offset < total) {
             currentCoroutineContext().ensureActive()
             val frames = min(MAX_FRAMES, total - offset)
+            // pcm is already interleaved L/R: one bulk copy instead of 2 putFloat calls per frame.
             direct.clear()
-            repeat(frames) { i ->
-                direct.putFloat(pcm[(offset + i) * 2])
-                direct.putFloat(pcm[(offset + i) * 2 + 1])
-            }
-            direct.flip()
-            while (!(pcmOutput?.push(deck, direct, frames) ?: NativeAudio.nativePush(deck, direct, frames))) {
+            direct.asFloatBuffer().put(pcm, offset * 2, frames * 2)
+            direct.position(0)
+            direct.limit(frames * 2 * 4)
+            while (!(pcmOutput.push(deck, direct, frames))) {
                 currentCoroutineContext().ensureActive()
                 val pending = commands.tryReceive().getOrNull()
                 if (pending is DeckCommand.Seek) return pending
@@ -419,7 +500,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
             }
             offset += frames
         }
-        if (pcmOutput != null) {
+        if (pcmOutput.isPrototypeOutput) {
             if (decodePushWindowStartMs == 0L) decodePushWindowStartMs = android.os.SystemClock.elapsedRealtime()
             decodePushWindowNs += android.os.SystemClock.elapsedRealtimeNanos() - pushStartedNs
             decodePushWindowFrames += total

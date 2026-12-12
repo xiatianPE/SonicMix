@@ -6,6 +6,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class PlaybackMode(val title: String, val subtitle: String) {
+    SEQUENTIAL("顺序", "按曲库顺序播放"),
+    REPEAT_ONE("单曲循环", "重复播放当前歌曲"),
+    SHUFFLE("随机", "随机排列本轮歌曲"),
+    SMART_DJ("智能 DJ", "根据 BPM 与节拍安排顺序")
+}
+
 /** Shared status shown when Oboe cannot restore the output stream. */
 const val AUDIO_OUTPUT_UNAVAILABLE_STATUS = "音频输出不可用 · 点击重试"
 
@@ -26,7 +33,7 @@ data class PlayerState(
     val status: String = "",
     val bpmById: Map<Long, Int> = emptyMap(),
     val bpmAnalyzing: Map<Long, Boolean> = emptyMap(),
-    val smartDjEnabled: Boolean = false,
+    val playbackMode: PlaybackMode = PlaybackMode.SEQUENTIAL,
     val autoMixEnabled: Boolean = true,
     val activeDeck: Int = 0,
     val displayOrder: List<Int> = emptyList(),

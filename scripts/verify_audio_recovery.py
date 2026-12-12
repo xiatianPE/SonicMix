@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Source-level regression checks for SonicMix native output recovery invariants."""
+"""Source-level regression checks for the sole new PCM engine and output recovery."""
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,76 +24,143 @@ def function_body(source: str, signature: str) -> str:
     raise AssertionError(f"Unclosed function: {signature}")
 
 
-header = read("app/src/main/cpp/AudioEngine.h")
-engine = read("app/src/main/cpp/AudioEngine.cpp")
-bridge = read("app/src/main/cpp/AudioBridge.cpp")
-native_audio = read("app/src/main/java/com/sonicmix/audio/NativeAudio.kt")
+cpp = "app/src/main/cpp/"
+audio = "app/src/main/java/com/sonicmix/audio/"
+engine_h = read(cpp + "PrototypeAudioEngine.h")
+engine_cpp = read(cpp + "PrototypeAudioEngine.cpp")
+oboe = read(cpp + "OboeAudioOutput.cpp")
+aaudio = read(cpp + "AAudioOutput.cpp")
+bridge = read(cpp + "PrototypeBridge.cpp")
+router = read(audio + "PlaybackAudioRouter.kt")
+new_engine = read(audio + "NewAudioEngine.kt")
+audio_track = read(audio + "AudioTrackOutput.kt")
+cmake = read(cpp + "CMakeLists.txt")
 controller = read("app/src/main/java/com/sonicmix/PlaybackController.kt")
-ui = read("app/src/main/java/com/sonicmix/ui/SonicMixPlayerUi.kt")
-main_activity = read("app/src/main/java/com/sonicmix/MainActivity.kt")
-readme = read("README.md")
 view_model = read("app/src/main/java/com/sonicmix/PlaybackViewModel.kt")
+main_activity = read("app/src/main/java/com/sonicmix/MainActivity.kt")
+actions = read("app/src/main/java/com/sonicmix/PlaybackActions.kt")
+ui = "\\n".join(
+    path.read_text(encoding="utf-8")
+    for path in sorted((ROOT / "app/src/main/java/com/sonicmix/ui").glob("*.kt"))
+)
+readme = read("README.md")
 
-# The real-time callback remains free of JNI, logging, locks and heap allocation.
-callback = function_body(engine, "oboe::DataCallbackResult AudioEngine::onAudioReady")
-for forbidden in ("JNIEnv", "CallVoidMethod", "SM_LOG", "__android_log_print",
-                  "lock_guard", "unique_lock", "new ", "malloc(", "std::vector"):
-    assert forbidden not in callback, f"Real-time callback contains forbidden operation: {forbidden}"
+# The old engine must be fully removed from the source tree and native build.
+legacy_paths = (
+    cpp + "AudioEngine.cpp",
+    cpp + "AudioEngine.h",
+    cpp + "AudioBridge.cpp",
+    audio + "NativeAudio.kt",
+)
+for path in legacy_paths:
+    assert not (ROOT / path).exists(), f"Legacy engine file remains: {path}"
+for source_path in (ROOT / "app/src/main").rglob("*"):
+    if source_path.suffix in (".kt", ".cpp", ".h"):
+        source = source_path.read_text(encoding="utf-8")
+        assert "NativeAudio" not in source, f"Legacy NativeAudio reference remains: {source_path}"
+assert not re.search(r"(?<!Prototype)AudioEngine\.cpp", cmake), "CMake still references the legacy AudioEngine.cpp"
+assert "AudioBridge.cpp" not in cmake, "CMake still references the legacy AudioBridge.cpp"
+assert "NativeAudio" not in cmake, "CMake still references the legacy NativeAudio bridge"
+assert "PrototypeAudioEngine.cpp" in cmake and "PrototypeBridge.cpp" in cmake
+assert "OboeAudioOutput.cpp" in cmake and "AAudioOutput.cpp" in cmake
 
-# Preserve the single-producer/single-consumer and generation-based clear handshake.
-assert "sole producer" in header and "sole" in header and "consumer" in header
-assert "clearGeneration_" in header and "clearAck_" in header
-assert "clearGeneration_.load" in function_body(engine, "bool RingBuffer::write")
-assert "clearAck_.store" in function_body(engine, "bool RingBuffer::serviceClear")
+# Both native callback paths and the shared renderer remain real-time safe.
+for source, signature in (
+    (oboe, "OboeAudioOutput::onAudioReady"),
+    (aaudio, "AAudioOutput::onAudioReady"),
+    (engine_cpp, "void AudioEngine::render"),
+):
+    body = function_body(source, signature)
+    for forbidden in (
+        "JNIEnv", "CallVoidMethod", "SM_LOG", "__android_log_print",
+        "lock_guard", "unique_lock", "std::mutex", "new ", "malloc(",
+        "std::vector", "std::string",
+    ):
+        assert forbidden not in body, (
+            f"{signature} contains forbidden real-time operation: {forbidden}"
+        )
 
-# Failed starts/restarts retain the expected-running intent and schedule recovery.
-for signature in ("bool AudioEngine::start()", "bool AudioEngine::restart()"):
-    body = function_body(engine, signature)
-    assert "engineEnabled_.store(true" in body
-    assert "requestRecovery()" in body
-    assert "engineEnabled_.store(false" not in body
+# Ring buffers retain SPSC ownership and the generation/ack clear handshake.
+assert "std::atomic<uint32_t>w{0},r{0},gen{0},ack{0}" in engine_h
+write_body = function_body(engine_cpp, "bool AudioEngine::Ring::write")
+clear_body = function_body(engine_cpp, "void AudioEngine::Ring::serviceClear")
+assert "gen.load" in write_body and "ack.load" in write_body
+assert "gen.fetch_add" in engine_h and "ack.store" in clear_body
+assert "std::array<float,CAP*2> data" in engine_h
 
-# Stale closed/disconnected streams are not accepted as healthy streams.
-open_body = function_body(engine, "bool AudioEngine::openStreamLocked()")
-assert "StreamState::Starting" in open_body and "StreamState::Started" in open_body
-assert "stream_->close()" in open_body
-
-# Recovery retries indefinitely with capped exponential backoff and reports failure.
-recovery = function_body(engine, "void AudioEngine::recoveryLoop()")
-assert "kInitialBackoffMs = 200" in recovery
-assert "kMaximumBackoffMs = 2000" in recovery
-assert "backoffMs = std::min(backoffMs * 2, kMaximumBackoffMs)" in recovery
-assert "kUnavailableFailureThreshold = 5" in recovery
-assert "kRecoveryStateUnavailable" in recovery
-assert "while (!shuttingDown_" in recovery
-assert "recoveryStateCallback_" in header
-assert "notifyRecoveryState" in engine
-
-# JNI callback registration must remain on the control/recovery path, never onAudioReady.
-assert "nativeGetStreamState" in bridge
-assert "JNI_OnLoad" in bridge and "AttachCurrentThread" in bridge
-assert "CallStaticVoidMethod" in bridge
-assert "onNativeOutputStateChanged" in native_audio
-assert "STREAM_STATE_STARTING = 3" in native_audio
-assert "STREAM_STATE_STARTED = 4" in native_audio
-assert "ensureOutputReady" in controller
-assert "NativeAudio.nativeGetStreamState()" in controller
-assert "NativeAudio.STREAM_STATE_STARTING" in controller
-assert "NativeAudio.STREAM_STATE_STARTED" in controller
-assert "requestResumePlayback" in controller
-assert 'const val AUDIO_OUTPUT_UNAVAILABLE_STATUS = "音频输出不可用 · 点击重试"' in view_model
-assert "onRetryAudioOutput: () -> Unit" in ui
-assert "AudioOutputUnavailableBanner(onRetryAudioOutput)" in ui
-assert "Modifier.clickable(onClick = onRetry)" in ui
-assert "onRetryAudioOutput = c::retryAudioOutput" in main_activity
-assert "fun retryAudioOutput()" in read("app/src/main/java/com/sonicmix/PlaybackActions.kt")
-assert "exponential backoff from 200 ms up to 2 s" in readme
-assert "scripts/verify_audio_recovery.py" in readme
-for signature in ("bool AudioEngine::start()", "bool AudioEngine::restart()",
-                  "void AudioEngine::onErrorAfterClose",
-                  "bool AudioEngine::setOutputDeviceId"):
-    assert "notifyRecoveryState" not in function_body(engine, signature), (
-        f"Recovery notification must be dispatched from recoveryLoop only: {signature}"
+# Kotlin owns recovery off the playback/UI thread with bounded exponential retry.
+assert "CoroutineScope(SupervisorJob() + Dispatchers.IO)" in router
+recovery = function_body(router, "private fun ensureNewEngineRecoveryMonitor")
+assert "while (isActive && recoveryEnabled)" in recovery
+assert "INITIAL_BACKOFF_MS" in recovery and "MAX_BACKOFF_MS" in recovery
+assert "(backoffMs * 2L).coerceAtMost(MAX_BACKOFF_MS)" in recovery
+assert "UNAVAILABLE_FAILURE_THRESHOLD" in recovery
+assert "startSelectedNewEngine()" in recovery
+assert "OUTPUT_RECOVERY_UNAVAILABLE" in recovery
+assert "fun setOutputRecoveryListener" in router
+for signature in (
+    "fun ensureStarted()",
+    "private fun startSelectedNewEngine",
+    "private fun stopActiveOutput()",
+    "fun restartOutput()",
+    "fun setOutputDeviceId",
+):
+    offset = router.index(signature)
+    assert "@Synchronized" in router[max(0, offset - 48):offset], (
+        f"Output lifecycle is not serialized: {signature}"
     )
-assert "notifyRecoveryState(kRecoveryStateAvailable, 0)" in recovery
-print("Audio output recovery source invariants: PASS")
+assert "fun retryAudioOutput()" in actions
+assert "onRetryAudioOutput = c::retryAudioOutput" in main_activity
+assert "AudioOutputUnavailableBanner(onRetryAudioOutput)" in ui
+assert "onRetryAudioOutput: () -> Unit" in ui
+assert 'const val AUDIO_OUTPUT_UNAVAILABLE_STATUS = "音频输出不可用 · 点击重试"' in view_model
+
+# Device-route changes rebuild the complete PCM path at the newly negotiated sample rate.
+deck_source = read("app/src/main/java/com/sonicmix/playback/MediaCodecDeck.kt")
+manual_device_switch = function_body(controller, "suspend fun setOutputDeviceId")
+assert "audioEngine.setOutputDeviceId(deviceId)" in manual_device_switch
+assert "deckA.stopAndJoin()" in manual_device_switch and "deckB.stopAndJoin()" in manual_device_switch
+assert "audioEngine.clearDeck(0)" in manual_device_switch and "audioEngine.clearDeck(1)" in manual_device_switch
+assert "awaitDeckReady(activeDeck" in manual_device_switch
+play_index = function_body(controller, "private fun playIndex")
+assert "routeRestartInFlight || outputDeckRebuildInFlight" in play_index
+
+route_rebuild = function_body(controller, "private fun performOutputRestartAfterRouteChange")
+assert "deckA.stopAndJoin()" in route_rebuild and "deckB.stopAndJoin()" in route_rebuild
+assert "preparationToCancel?.cancelAndJoin()" in route_rebuild
+assert "audioEngine.clearDeck(0)" in route_rebuild and "audioEngine.clearDeck(1)" in route_rebuild
+assert "audioEngine.restartOutput()" in route_rebuild
+assert "deck(activeDeck).start(heldTrack.uri, resumePosition)" in route_rebuild
+assert "awaitDeckReady(activeDeck" in route_rebuild
+assert "outputSampleRate()" in route_rebuild and "positionAnchorFrames" in route_rebuild
+recovery_rebuild = function_body(controller, "private fun rebuildDeckAfterOutputRecovery")
+assert "deckA.stopAndJoin()" in recovery_rebuild and "deckB.stopAndJoin()" in recovery_rebuild
+assert "audioEngine.clearDeck(0)" in recovery_rebuild and "audioEngine.clearDeck(1)" in recovery_rebuild
+assert "awaitDeckReady(activeDeck" in recovery_rebuild
+assert "preparationToCancel?.cancelAndJoin()" in recovery_rebuild
+assert "outputDeckRebuildPending = true" in controller
+assert "suspend fun stopAndJoin()" in deck_source and "active?.cancelAndJoin()" in deck_source
+
+# AudioTrack route teardown must not let a platform write exception escape its worker.
+audio_track_worker = function_body(audio_track, "private fun writeLoop")
+assert "catch (_: Exception)" in audio_track_worker
+assert "finally" in audio_track_worker and "running.set(false)" in audio_track_worker
+
+# The AudioTrack path is pulled by a dedicated audio-priority worker, not JNI callback.
+assert "Process.THREAD_PRIORITY_AUDIO" in audio_track
+assert "NewAudioEngineNative.pull(pcm, framesPerWrite)" in audio_track
+assert "external fun pull(pcm: ByteBuffer, frames: Int)" in new_engine
+assert "Java_com_sonicmix_audio_NewAudioEngineNative_pull" in bridge
+
+# The new bridge exposes the expected control API; callback code never enters JNI.
+for method in (
+    "push", "clearDeck", "setCrossfade", "setActiveDeck", "setDeckGain",
+    "setNormalizationGain", "setMasterGain", "setRouteGain", "setGlobalGain",
+    "setLimiterParams", "setLimiterEnabled", "setPaused", "sampleRate",
+    "outputFrames", "hasOutputError", "latencyFrames", "outputDeviceId",
+):
+    assert f"NewAudioEngineNative_{method}" in bridge, f"Missing JNI bridge method: {method}"
+
+assert "scripts/verify_audio_recovery.py" in readme
+assert "Kotlin" in readme and "Dispatchers.IO" in readme
+print("New audio engine and output recovery source invariants: PASS")

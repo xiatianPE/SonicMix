@@ -1,25 +1,50 @@
 #pragma once
-#include <oboe/Oboe.h>
 #include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include "AudioOutput.h"
 #include "PrototypeMixer.h"
 #include "PrototypeGainLimiter.h"
 namespace sonicmix::prototype {
-class AudioEngine final:public oboe::AudioStreamDataCallback{
+class AudioEngine final {
 public:
- AudioEngine()=default; ~AudioEngine() override; bool start(); void stop();
+ AudioEngine() = default; ~AudioEngine();
+ bool start(int32_t requestedSampleRate, int32_t deviceId = -1); bool startAAudio(int32_t requestedSampleRate, int32_t deviceId = -1); bool startAudioTrack(int32_t sampleRate); void stop();
  bool push(int deck,const float* pcm,uint32_t frames) noexcept; void clearDeck(int deck) noexcept;
- void setCrossfade(float p,bool active) noexcept{mixer_.setCrossfade(p,active);}
- void setActiveDeck(int d) noexcept{mixer_.setActiveDeck(d);}
- int32_t sampleRate() const noexcept;
- oboe::DataCallbackResult onAudioReady(oboe::AudioStream*,void*,int32_t) override;
- void metrics(float* out) noexcept; void counters(int64_t* out) noexcept; uint32_t bufferedFrames(int deck) const noexcept;
+ void setCrossfade(float p,bool active) noexcept {mixer_.setCrossfade(p,active);}
+ void setActiveDeck(int d) noexcept {mixer_.setActiveDeck(d);}
+ void setDeckGain(int d,float g) noexcept {mixer_.setDeckGain(d,g);}
+ void setNormalizationGain(int d,float g) noexcept {mixer_.setNormalizationGain(d,g);}
+ void setMasterGain(float g) noexcept {mixer_.setMasterGain(g);}
+ void setRouteGain(float g) noexcept {mixer_.setRouteGain(g);}
+ void setGlobalGain(float g) noexcept {mixer_.setGlobalGain(g);}
+ void setLimiterParams(float ceiling,float knee,float attack,float release) noexcept {limiter_.setParams(ceiling,knee,attack,release);}
+ void setLimiterEnabled(bool enabled) noexcept {limiter_.setEnabled(enabled);}
+ void setPaused(bool p) noexcept {paused_.store(p,std::memory_order_release);}
+ void setBluetoothOutput(bool enabled) noexcept;
+ bool isStarted() const noexcept;
+ int32_t sampleRate() const noexcept; int64_t outputFrames() const noexcept {return static_cast<int64_t>(outputFrames_.load(std::memory_order_acquire));}
+ bool hasOutputError() const noexcept;
+ int32_t latencyFrames() const noexcept; int32_t outputDeviceId() const noexcept; void render(float* output,int32_t frames) noexcept;
+ void metrics(float* output) noexcept; void counters(int64_t* output) noexcept;
+ float takeLimiterMinGainForUi() noexcept { return limiter_.takeMinGainForUi(); }
+ uint32_t bufferedFrames(int deck) const noexcept;
 private:
- static constexpr uint32_t CAP=65536,MASK=CAP-1,MAX_CB=8192;
- struct Ring{std::array<float,CAP*2> data{};std::atomic<uint32_t>w{0},r{0},gen{0},ack{0};std::atomic<uint64_t>under{0};bool write(const float*,uint32_t) noexcept;void clear() noexcept{gen.fetch_add(1,std::memory_order_release);}void read(float*,uint32_t) noexcept;void serviceClear() noexcept;uint32_t available() const noexcept{return w.load(std::memory_order_acquire)-r.load(std::memory_order_acquire);}};
- std::shared_ptr<oboe::AudioStream> stream_; Ring decks_[2]; Mixer mixer_; GainLimiter limiter_;
- std::atomic<uint64_t> sumSqMicro_{0},samples_{0};std::atomic<float> peak_{0};
+ static constexpr uint32_t CAP=131072,MASK=CAP-1,MAX_CB=8192;
+ struct Ring {
+  std::array<float,CAP*2> data{};std::atomic<uint32_t>w{0},r{0},gen{0},ack{0};std::atomic<uint64_t>under{0};
+  bool write(const float*,uint32_t) noexcept;void clear() noexcept {gen.fetch_add(1,std::memory_order_release);}
+  void read(float*,uint32_t) noexcept;void serviceClear() noexcept;
+  uint32_t available() const noexcept{return w.load(std::memory_order_acquire)-r.load(std::memory_order_acquire);}
+ };
+ static void pullThunk(void*,float*,int32_t) noexcept;
+ mutable std::mutex outputMutex_;
+ std::unique_ptr<sonicmix::audio::AudioOutput> output_;
+ std::atomic<int32_t>sampleRate_{0};std::atomic<bool>paused_{true},bluetoothOutput_{false};
+ std::atomic<uint64_t>outputFrames_{0},sumSqMicro_{0},samples_{0};std::atomic<float>peak_{0};
+ Ring decks_[2];Mixer mixer_;GainLimiter limiter_;
  std::array<float,MAX_CB*2>a_{},b_{},mix_{};
-};}
+};
+}

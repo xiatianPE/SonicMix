@@ -18,9 +18,10 @@ import androidx.compose.runtime.*
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.sonicmix.audio.AudioTuning
-import com.sonicmix.audio.NativeAudio
+import com.sonicmix.audio.PlaybackAudioRouter
 import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.Track
+import com.sonicmix.library.TrackBeatAnalysis
 import com.sonicmix.playback.MediaCodecDeck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -28,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -57,6 +59,14 @@ private data class PendingPlayRequest(
     val requestId: Int,
 )
 
+private data class AutoMixPlan(
+    val startPositionMs: Long,
+    val durationMs: Long,
+    val targetStartMs: Long,
+    val tempoSpeed: Float,
+    val beatCount: Int,
+)
+
 class PlaybackController private constructor(context: Context) : PlaybackActions {
     private val ctx: Context = context.applicationContext
     val playbackViewModel = PlaybackViewModel()
@@ -80,12 +90,17 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     val tracks = mutableStateListOf<Track>()
     val queueOrder = mutableStateListOf<Int>()
     private val queueManager = PlaybackQueueManager()
+    private var isPlaylistQueue = false
+    /** Stable playlist source order; queueOrder is the active playback permutation. */
+    private val playlistQueueSource = mutableListOf<Int>()
     val bpmById = mutableStateMapOf<Long, Int>()
     val bpmAnalyzing = mutableStateMapOf<Long, Boolean>()
-    var smartDJEnabled by mutableStateOf(false)
+    @set:kotlin.jvm.JvmName("setPlaybackModeState")
+    var playbackMode by mutableStateOf(PlaybackMode.SEQUENTIAL)
         private set
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val pendingBpmTracks = ArrayDeque<Track>()
+    private val beatAnalysisById = HashMap<Long, TrackBeatAnalysis>()
     private var bpmWorkers = 0
     private var bpmGeneration = 0
     private var smartQueueGeneration = 0
@@ -100,6 +115,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var noisyReceiverRegistered = false
     private lateinit var audioFocusManager: AudioFocusManager
     private var lastUnderrunPoll = 0L
+    private var lastNewEngineDiagnosticsAt = 0L
+    private var lastOutputHealthCheckAt = 0L
+    private var outputHealthCheckInFlight = false
     private var lastOutputXRunCount = -1
     private var lastMediaSyncAt = 0L
     private val lastUnderrunFrames = LongArray(2)
@@ -110,7 +128,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 positionBaseMs = positionMs
                 isPlaying = false
                 lastClock = 0L
-                NativeAudio.nativeSetPaused(true)
+                audioEngine.setPaused(true)
                 status = "音频输出设备已断开 · 已暂停"
             }
         }
@@ -129,6 +147,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var scanJob: Job? = null
     private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
+    private val audioEngine by lazy { PlaybackAudioRouter(ctx, audioPrefs) }
     // Automatic loudness normalization (no user-adjustable settings).
     private val loudnessStore by lazy { com.sonicmix.library.LoudnessStore(ctx) }
     private val loudnessById = HashMap<Long, com.sonicmix.library.LoudnessResult>()
@@ -181,6 +200,17 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private set
     private var mixTargetDeck = 1
     private var mixStartPosition = 0L
+    private var mixTargetBaseMs = 0L
+    private var mixTempoSpeed = 1f
+    private var mixPreparing = false
+    private var mixPreparationGeneration = 0
+    private var mixPreparationJob: Job? = null
+    /** Retry a transient incoming-deck preparation failure without disabling AutoMix for the whole track. */
+    private var mixRetryAfterElapsedMs = 0L
+    /** AutoMix 过渡过半后，界面/通知改为展示即将接棒的下一首；-1 表示仍展示当前曲目。仅影响“展示”，不影响播放。 */
+    private var mixLabelIndex = -1
+    private fun shownIndex(): Int =
+        if (isMixing && mixLabelIndex in tracks.indices) mixLabelIndex else currentIndex
     private var mixDurationMs = 4_000L
     private var mixStartPositionBase = 0L
     private var lastClock = 0L
@@ -192,17 +222,38 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val appLogInit = AppLog.init(context.applicationContext)
     private var routeRestartInFlight = false
     private var routeRestartPending = false
+    private var outputDeckRebuildPending = false
+    private var outputDeckRebuildInFlight = false
     private val routeRestartRunnable = Runnable { performOutputRestartAfterRouteChange() }
     private val tick = object : Runnable {
         override fun run() {
             val now = SystemClock.elapsedRealtime()
             if (isPlaying && currentIndex in tracks.indices) {
+                // Detect output streams that stop without a device-change notification.
+                // The existing restart path performs all teardown/reopen work on Dispatchers.IO.
+                if (audioEngine.isNewEngineActive &&
+                    !outputHealthCheckInFlight && now - lastOutputHealthCheckAt >= 1_000L) {
+                    lastOutputHealthCheckAt = now
+                    outputHealthCheckInFlight = true
+                    activityScope.launch {
+                        val running = withContext(Dispatchers.IO) { audioEngine.isOutputRunning() }
+                        outputHealthCheckInFlight = false
+                        if (isPlaying && audioEngine.isNewEngineActive && !running) {
+                            AppLog.w("输出恢复", "检测到新引擎输出流停止，准备重建输出")
+                            restartOutputAfterRouteChange()
+                        }
+                    }
+                }
+                if (audioEngine.isPrototypeOutput && now - lastNewEngineDiagnosticsAt >= 5_000L) {
+                    lastNewEngineDiagnosticsAt = now
+                    audioEngine.logDiagnostics()
+                }
                 if (now - lastUnderrunPoll >= 5_000L) {
                     lastUnderrunPoll = now
                     for (deckIndex in 0..1) {
-                        val count = NativeAudio.nativeGetUnderrunFrames(deckIndex)
+                        val count = audioEngine.underrunFrames(deckIndex)
                         if (count > lastUnderrunFrames[deckIndex]) {
-                            val stats = NativeAudio.nativeGetDeckStats(deckIndex)
+                            val stats = audioEngine.deckStats(deckIndex)
                             val available = stats.getOrNull(2) ?: -1L
                             Log.w("SonicMixAudio", "Deck $deckIndex underrun +${count - lastUnderrunFrames[deckIndex]} frames (total=$count, ringAvailable=$available)")
                             AppLog.w("欠载", "Deck $deckIndex +${count - lastUnderrunFrames[deckIndex]} 帧 (累计 $count, 环形缓冲剩余 $available 帧) — 解码/重采样没跟上")
@@ -210,8 +261,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         }
                     }
                     val snapTrack = tracks.getOrNull(currentIndex)
-                    AppLog.i("状态", "pos=${positionMs / 1000}s deck=$activeDeck 欠载帧=${NativeAudio.nativeGetUnderrunFrames(0)}/${NativeAudio.nativeGetUnderrunFrames(1)} 环形=${NativeAudio.nativeGetDeckStats(activeDeck).getOrNull(2) ?: -1} 曲目=${snapTrack?.title ?: "?"} | ${NativeAudio.nativeGetStreamInfo()}")
-                    val xRuns = NativeAudio.nativeGetXRunCount()
+                    AppLog.i("状态", "pos=${positionMs / 1000}s deck=$activeDeck 欠载帧=${audioEngine.underrunFrames(0)}/${audioEngine.underrunFrames(1)} 环形=${audioEngine.deckStats(activeDeck).getOrNull(2) ?: -1} 曲目=${snapTrack?.title ?: "?"} | ${audioEngine.streamInfo()}")
+                    val xRuns = audioEngine.outputXRunCount()
                     if (xRuns >= 0) {
                         if (lastOutputXRunCount >= 0 && xRuns > lastOutputXRunCount) {
                             Log.w("SonicMixAudio", "Oboe output XRun +${xRuns - lastOutputXRunCount} (total=$xRuns)")
@@ -233,23 +284,49 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     val oldDeck = activeDeck
                     val outgoing = cos(fraction * PI / 2.0).toFloat()
                     val incoming = sin(fraction * PI / 2.0).toFloat()
-                    NativeAudio.nativeSetGain(oldDeck, outgoing)
-                    NativeAudio.nativeSetGain(mixTargetDeck, incoming)
+                    audioEngine.setDeckGain(oldDeck, outgoing)
+                    audioEngine.setDeckGain(mixTargetDeck, incoming)
+                    deck(mixTargetDeck).setTimeStretchRatio(
+                        (mixTempoSpeed + (1f - mixTempoSpeed) * fraction).coerceIn(0.94f, 1.06f)
+                    )
                     crossfadeValue = fraction
+                    audioEngine.setCrossfade(fraction, true)
                     // remaining <= 0 作为兜底：position 被钳在曲目时长上，不能只靠 fraction 判断结束
                     if (fraction >= 1f || remaining <= 0L) finishMix()
-                } else if (autoMixEnabled && !manualOverrideForTrack && remaining <= transitionSeconds * 1_000L && tracks.size > 1) {
-                    beginMix(false)
+                    else if (mixLabelIndex < 0 && fraction >= MIX_LABEL_FLIP_FRACTION) flipMixLabel()
+                } else if (mixPreparing) {
+                    // Keep the outgoing Deck running while the incoming Deck seeks to its
+                    // detected first beat and fills its PCM buffer.
+                } else if (playbackMode == PlaybackMode.REPEAT_ONE) {
+                    // Single-repeat never crossfades to the queue's next item.
+                    // Restart this same track from zero when its decoder reaches EOS.
+                    if (remaining <= 0L) {
+                        Log.i("SonicMixTrack", "repeat-one -> replay current index=$currentIndex")
+                        playIndex(currentIndex, "repeat-one")
+                    }
+                } else if (autoMixEnabled && !manualOverrideForTrack && tracks.size > 1) {
+                    val nextIndex = nextTrackIndex()
+                    val nextTrack = nextIndex?.let { tracks.getOrNull(it) }
+                    val plan = nextTrack?.let {
+                        if (playbackMode == PlaybackMode.SMART_DJ) buildAutoMixPlan(current, it)
+                        else buildStandardTransitionPlan(current)
+                    }
+                    if (plan != null && now >= mixRetryAfterElapsedMs &&
+                        positionMs >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)
+                    ) {
+                        beginMix(false)
+                    } else if (remaining <= 0L) {
+                        if (nextIndex != null) {
+                            Log.i("SonicMixTrack", "auto-end -> playIndex($nextIndex)")
+                            playIndex(nextIndex, "auto-end")
+                        } else finishQueueAtEnd()
+                    }
                 } else if (remaining <= 0L) {
-                    if (tracks.size > 1) nextTrackIndex()?.let { next ->
-                        Log.i("SonicMixTrack", "auto-end -> playIndex($next)")
-                        playIndex(next, "auto-end")
-                    }
-                    else {
-                        isPlaying = false
-                        status = "播放列表已结束"
-                        NativeAudio.nativeSetPaused(true)
-                    }
+                    val nextIndex = nextTrackIndex()
+                    if (nextIndex != null) {
+                        Log.i("SonicMixTrack", "auto-end -> playIndex($nextIndex)")
+                        playIndex(nextIndex, "auto-end")
+                    } else finishQueueAtEnd()
                 }
             } else {
                 lastClock = 0L
@@ -267,21 +344,23 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     init {
         AudioTuning.load(ctx)
         AudioTuning.onChanged = { onAudioTuningChanged() }
-        deckA = MediaCodecDeck(ctx, 0) { error ->
+        audioEngine.applyTuning(AudioTuning.values)
+        val routedPcmOutput = audioEngine
+        deckA = MediaCodecDeck(ctx, 0, pcmOutput = routedPcmOutput) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
-        deckB = MediaCodecDeck(ctx, 1) { error ->
+        deckB = MediaCodecDeck(ctx, 1, pcmOutput = routedPcmOutput) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
-        NativeAudio.setOutputRecoveryListener { state, failures ->
+        audioEngine.setOutputRecoveryListener { state, failures ->
             handler.post { handleOutputRecoveryState(state, failures) }
         }
         mediaSessionManager = PlaybackMediaSessionManager(
             context = ctx,
             handler = handler,
-            currentTrack = { tracks.getOrNull(currentIndex) },
+            currentTrack = { tracks.getOrNull(shownIndex()) },
             isPlaying = { isPlaying },
-            positionMs = { positionMs },
+            positionMs = { if (shownIndex() != currentIndex) deckBPositionMs else positionMs },
             currentArtwork = { track ->
                 if (artworkTrackId == track.id) artworkBitmap else null
             },
@@ -301,7 +380,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 lastClock = 0L
                 pendingResumePlayback = false
                 resumeRequestId++
-                NativeAudio.nativeSetPaused(true)
+                audioEngine.setPaused(true)
                 status = message
                 saveSession()
                 syncMedia(forceState = true)
@@ -310,7 +389,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             resumePlayback = {
                 requestResumePlayback("已恢复播放")
             },
-            setMasterGain = { gain -> NativeAudio.nativeSetMasterGain(gain) },
+            setMasterGain = { gain -> audioEngine.setMasterGain(gain) },
             setStatus = { status = it }
         )
         val controlFilter = IntentFilter().apply {
@@ -338,7 +417,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      * routes (including the speaker) fail closed to unity.
      */
     private fun updateOutputRouteGain(quiet: Boolean = false) {
-        val streamDeviceId = runCatching { NativeAudio.nativeGetOutputDeviceId() }.getOrDefault(-1)
+        val streamDeviceId = runCatching { audioEngine.outputDeviceId() }.getOrDefault(-1)
         val devices = runCatching {
             audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
         }.getOrDefault(emptyArray())
@@ -374,15 +453,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             else -> tuning.speakerGainDb
         }.coerceIn(0f, 12f)
         val routeGain = AudioTuning.dbToLinear(routeGainDb)
-        NativeAudio.nativeSetOutputRouteGain(routeGain)
+        audioEngine.setOutputRouteGain(routeGain)
         // Normalization needs to know the digital gain applied after it, so the limiter's
         // peak budget covers the whole chain and not just the normalization stage.
         val changed = kotlin.math.abs(downstreamGainDb - routeGainDb) > 0.01f
         downstreamGainDb = routeGainDb
         if (changed) reapplyDeckNormalization()
-        NativeAudio.nativeSetBluetoothOutput(isBluetoothOutput)
+        audioEngine.setBluetoothOutput(isBluetoothOutput)
         if (!quiet) {
-            AppLog.i("路由", "类型=$type 蓝牙=$isBluetoothOutput 有线=$isWiredHeadphoneOutput 路由增益=$routeGain 流设备=$streamDeviceId 匹配=${matched != null} | ${NativeAudio.nativeGetStreamInfo()}")
+            AppLog.i("路由", "类型=$type 蓝牙=$isBluetoothOutput 有线=$isWiredHeadphoneOutput 路由增益=$routeGain 流设备=$streamDeviceId 匹配=${matched != null} | ${audioEngine.streamInfo()}")
             Log.i(
                 "SonicMixRouteGain",
                 "streamDeviceId=$streamDeviceId matched=${matched != null} sinks=${sinks.map { it.type }} type=$type bluetooth=$isBluetoothOutput wired=$isWiredHeadphoneOutput gain=$routeGain"
@@ -399,6 +478,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     /** Called by the developer screen after [AudioTuning.update]. */
     fun onAudioTuningChanged() {
+        audioEngine.applyTuning(AudioTuning.values)
         updateOutputRouteGain(quiet = true)
         reapplyDeckNormalization()
     }
@@ -411,6 +491,148 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
      * system-converted one, then falls back to the default. The current track is restarted
      * at the same position so the decoder's resampler matches the new output rate.
      */
+    fun outputEngineStatus(): String = audioEngine.outputStatusDescription()
+
+    suspend fun setOutputDeviceId(deviceId: Int): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (deviceId < -1) return@withContext false
+        if (audioPrefs.getInt("out_device_id", -1) == deviceId) return@withContext true
+        if (routeRestartInFlight || outputDeckRebuildInFlight) return@withContext false
+
+        // Before the engine starts, only persist the preferred device. There are no
+        // live decoder clocks or PCM rings to rebuild yet.
+        if (!engineStarted) {
+            val saved = withContext(Dispatchers.IO) { audioEngine.setOutputDeviceId(deviceId) }
+            return@withContext saved
+        }
+
+        routeRestartInFlight = true
+        val wasPlaying = isPlaying || pendingResumePlayback
+        pendingResumePlayback = false
+        if (isPlaying) updatePlaybackPosition()
+        if (isMixing) finishMix()
+        val heldIndex = currentIndex
+        val heldTrack = tracks.getOrNull(heldIndex)
+        val heldPosition = positionMs.coerceAtLeast(0L)
+        val preparationToCancel = mixPreparationJob
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            preparationToCancel?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+        }
+
+        isPlaying = false
+        lastClock = 0L
+        audioEngine.setPaused(true)
+        seekRequestId++
+        status = "正在切换输出设备…"
+        publishPlayerState()
+
+        try {
+            preparationToCancel?.cancelAndJoin()
+            deckA.stopAndJoin()
+            deckB.stopAndJoin()
+            audioEngine.clearDeck(0)
+            audioEngine.clearDeck(1)
+            deckTrackIds[0] = null
+            deckTrackIds[1] = null
+
+            // Router performs a transactional device switch: if the requested route
+            // cannot open, it restores the previous device before returning false.
+            val changed = withContext(Dispatchers.IO) {
+                audioEngine.setOutputDeviceId(deviceId)
+            }
+            if (!audioEngine.isNewEngineActive) {
+                status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+                if (heldTrack != null && pendingPlayRequest == null) {
+                    pendingPlayRequest = PendingPlayRequest(
+                        heldIndex, "device-switch-recovery", !wasPlaying, false,
+                        heldPosition.coerceAtMost(heldTrack.durationMs), ++playRequestId
+                    )
+                }
+                return@withContext false
+            }
+
+            audioEngine.setActiveDeck(activeDeck)
+            audioEngine.setCrossfade(0f, false)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(1 - activeDeck, 0f)
+            updateOutputRouteGain(quiet = true)
+
+            if (heldTrack != null && heldIndex in tracks.indices) {
+                val target = heldPosition.coerceIn(0L, heldTrack.durationMs.coerceAtLeast(0L))
+                assignDeckTrack(activeDeck, heldTrack)
+                ensureQuickLoudness(heldTrack)
+                positionMs = target
+                positionBaseMs = target
+                deckBPositionMs = 0L
+                deck(activeDeck).start(heldTrack.uri, target) {
+                    positionMs = 0L
+                    positionBaseMs = 0L
+                    positionAnchorFrames = (audioEngine.outputFrames() -
+                        audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                    playbackViewModel.updateProgress(0L)
+                }
+                val primed = audioEngine.awaitDeckReady(activeDeck, minBufferMs = 180, maxWaitMs = 2_500L)
+                if (!primed) AppLog.w("路由", "手动切换设备后 Deck $activeDeck 未达到预缓冲目标")
+                positionMs = target
+                positionBaseMs = target
+                positionAnchorFrames = (audioEngine.outputFrames() -
+                    audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                isPlaying = wasPlaying
+                lastClock = if (wasPlaying) SystemClock.elapsedRealtime() else 0L
+                audioEngine.setPaused(!wasPlaying)
+                reapplyDeckNormalization()
+                loadUpcoming()
+            } else {
+                audioEngine.setPaused(true)
+            }
+
+            outputDeckRebuildPending = false
+            pendingResumePlayback = false
+            isMixing = false
+            mixLabelIndex = -1
+            crossfadeValue = 0f
+            mixCompleted = false
+            manualOverrideForTrack = false
+            mixRetryAfterElapsedMs = 0L
+            status = when {
+                !changed -> "目标设备不可用 · 已恢复原输出"
+                wasPlaying -> "输出设备已切换 · 已继续播放"
+                else -> "输出设备已切换 · 保持暂停"
+            }
+            syncMedia(forceState = true)
+            publishPlayerState()
+            AppLog.i("路由", "手动设备切换完成 requested=" + deviceId + " actual=" + audioEngine.outputDeviceId() + " rate=" + audioEngine.outputSampleRate() + "Hz")
+            handler.removeCallbacks(routeRestartRunnable)
+            routeRestartPending = false
+            changed
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            AppLog.e("路由", "手动设备切换失败: " + (error.message ?: error.javaClass.simpleName))
+            status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+            if (heldTrack != null && audioEngine.isOutputRunning() && pendingPlayRequest == null) {
+                pendingPlayRequest = PendingPlayRequest(
+                    heldIndex, "device-switch-recovery", !wasPlaying, false,
+                    heldPosition.coerceAtMost(heldTrack.durationMs), ++playRequestId
+                )
+            }
+            false
+        } finally {
+            routeRestartInFlight = false
+            if (pendingPlayRequest != null && audioEngine.isOutputRunning()) {
+                handleOutputAvailable()
+            }
+            if (routeRestartPending) {
+                routeRestartPending = false
+                restartOutputAfterRouteChange()
+            }
+        }
+    }
+
+    fun isNewEngineActive(): Boolean = audioEngine.isNewEngineActive
+
     fun setOutputConfig(rate: Int, format: Int, exclusive: Boolean) {
         audioPrefs.edit().putInt("out_rate", rate).putInt("out_format", format)
             .putBoolean("out_exclusive", exclusive).apply()
@@ -421,9 +643,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val heldPosition = positionMs
             val index = currentIndex
             val ok = withContext(Dispatchers.IO) {
-                runCatching { NativeAudio.nativeSetOutputConfig(rate, format, exclusive, engineStarted) }.getOrDefault(false)
+                runCatching { audioEngine.setOutputConfig(rate, format, exclusive, engineStarted) }.getOrDefault(false)
             }
-            AppLog.i("输出设置", "结果=${ok} 实际=${NativeAudio.nativeGetOutputSampleRate()}Hz 格式=${NativeAudio.nativeGetOutputFormat()} 状态=${NativeAudio.nativeGetOutputConfigStatus()} | ${NativeAudio.nativeGetStreamInfo()}")
+            AppLog.i("输出设置", "结果=${ok} 实际=${audioEngine.outputSampleRate()}Hz 格式=${audioEngine.outputFormat()} 状态=${audioEngine.outputConfigStatus()} | ${audioEngine.streamInfo()}")
             if (engineStarted && index in tracks.indices) {
                 playIndex(index, "output-config", startPaused = !wasPlaying, persistTrackChange = false, startPositionMs = heldPosition)
             }
@@ -444,9 +666,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 tracksSnapshot = found.toList()
                 queueOrder.clear()
                 queueOrder.addAll(found.indices)
+                playlistQueueSource.clear()
                 refreshQueueSnapshots()
                 bpmById.clear()
                 bpmAnalyzing.clear()
+                beatAnalysisById.clear()
                 refreshBpmSnapshots()
                 scheduleBpmAnalysis(found)
                 scheduleLoudnessAnalysis(found)
@@ -469,6 +693,35 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
+    private fun beatCacheKey(track: Track) = "beat:${track.filePath}:${track.modifiedTimeSec}"
+
+    private fun encodeBeatAnalysis(value: TrackBeatAnalysis): String =
+        listOf(
+            value.bpm,
+            value.beatPeriodMs,
+            value.firstBeatMs,
+            value.outroStartMs ?: -1L,
+            value.energyDropStartMs ?: -1L,
+            (value.confidence * 10_000f).toInt()
+        ).joinToString(",")
+
+    private fun decodeBeatAnalysis(value: String?): TrackBeatAnalysis? {
+        return runCatching {
+            val fields = value?.split(",") ?: return@runCatching null
+            if (fields.size != 6) return@runCatching null
+            val bpm = fields[0].toInt()
+            val period = fields[1].toLong()
+            val firstBeat = fields[2].toLong()
+            val outro = fields[3].toLong().takeIf { it >= 0L }
+            val energyDrop = fields[4].toLong().takeIf { it >= 0L }
+            val confidence = fields[5].toInt() / 10_000f
+            val hasBeatGrid = bpm in 60..180 && period > 0L
+            val energyOnly = bpm == 0 && period == 0L
+            if ((!hasBeatGrid && !energyOnly) || firstBeat < 0L) return@runCatching null
+            TrackBeatAnalysis(bpm, period, firstBeat, outro, energyDrop, confidence.coerceIn(0f, 1f))
+        }.getOrNull()
+    }
+
     private fun scheduleBpmAnalysis(items: List<Track>) {
         bpmGeneration++
         smartQueueGeneration++
@@ -476,13 +729,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         smartQueueDebounceJob = null
         bpmWorkerJobs.toList().forEach { it.cancel() }
         pendingBpmTracks.clear()
+        beatAnalysisById.clear()
         items.forEach { track ->
-            val cacheKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
-            val cached = if (bpmPrefs.contains(cacheKey)) bpmPrefs.getInt(cacheKey, -1) else -1
-            if (cached > 0) {
-                bpmById[track.id] = cached
+            val oldKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
+            val oldBpm = if (bpmPrefs.contains(oldKey)) bpmPrefs.getInt(oldKey, -1) else -1
+            if (oldBpm > 0) bpmById[track.id] = oldBpm
+            val cachedAnalysis = decodeBeatAnalysis(bpmPrefs.getString(beatCacheKey(track), null))
+            if (cachedAnalysis != null) {
+                beatAnalysisById[track.id] = cachedAnalysis
+                if (cachedAnalysis.bpm in 60..180 && cachedAnalysis.confidence >= 0.10f) bpmById[track.id] = cachedAnalysis.bpm
+                else bpmById.remove(track.id)
+                bpmAnalyzing[track.id] = false
             } else {
-                if (bpmPrefs.contains(cacheKey)) bpmPrefs.edit().remove(cacheKey).apply()
                 bpmAnalyzing[track.id] = true
                 pendingBpmTracks.addLast(track)
             }
@@ -585,7 +843,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             track.soundCheckGainDb?.isFinite() == true
 
     private fun applyDeckNormalization(deckIndex: Int, track: Track) {
-        NativeAudio.nativeSetNormalizationGain(deckIndex, normalizationGain(track))
+        audioEngine.setNormalizationGain(deckIndex, normalizationGain(track))
     }
 
     private fun assignDeckTrack(deckIndex: Int, track: Track) {
@@ -761,23 +1019,29 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             bpmWorkers++
             val worker = activityScope.launch {
                 try {
-                    val bpm = try {
+                    val analysis = try {
                         withContext(Dispatchers.IO) {
-                            com.sonicmix.library.BpmAnalyzer.analyze(ctx, track.uri)
+                            com.sonicmix.library.BpmAnalyzer.analyzeDetailed(ctx, track.uri, track.durationMs)
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        Log.w("SonicMixBpm", "BPM analysis failed for ${track.title}", error)
+                        Log.w("SonicMixBpm", "Beat analysis failed for ${track.title}", error)
                         null
                     }
                     if (generation == bpmGeneration) {
-                        val cacheKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
-                        if (bpm != null) bpmPrefs.edit().putInt(cacheKey, bpm).apply()
                         bpmAnalyzing[track.id] = false
-                        if (bpm != null) bpmById[track.id] = bpm
+                        if (analysis != null) {
+                            beatAnalysisById[track.id] = analysis
+                            if (analysis.bpm in 60..180 && analysis.confidence >= 0.10f) bpmById[track.id] = analysis.bpm
+                            else bpmById.remove(track.id)
+                            bpmPrefs.edit()
+                                .putInt("bpm:${track.filePath}:${track.modifiedTimeSec}", analysis.bpm)
+                                .putString(beatCacheKey(track), encodeBeatAnalysis(analysis))
+                                .apply()
+                        }
                         refreshBpmSnapshots()
-                        if (smartDJEnabled && currentIndex in tracks.indices && !isMixing) {
+                        if (playbackMode == PlaybackMode.SMART_DJ && currentIndex in tracks.indices && !isMixing) {
                             rebuildSmartQueue(currentIndex, debounceMs = 800L)
                         }
                     }
@@ -798,17 +1062,25 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun restoreSessionAfterScan() {
         val session = sessionStore.load() ?: return
-        smartDJEnabled = session.smartDjEnabled
+        playbackMode = runCatching { PlaybackMode.valueOf(session.playbackMode) }.getOrDefault(PlaybackMode.SEQUENTIAL)
         autoMixEnabled = session.autoMixEnabled
         transitionSeconds = session.transitionSeconds.coerceIn(2, 16).let { value -> (value / 2) * 2 }
 
         val indexById = tracks.indices.associateBy { tracks[it].id }
+        isPlaylistQueue = session.isPlaylistQueue
         val restoredQueue = session.queueOrder.mapNotNull(indexById::get).distinct()
-        queueOrder.clear()
-        queueOrder.addAll(if (restoredQueue.isEmpty()) tracks.indices.toList() else restoredQueue)
-        refreshQueueSnapshots()
-
         val restoredIndex = indexById[session.currentTrackId]
+        val baseQueue = if (isPlaylistQueue) restoredQueue else {
+            (restoredQueue + tracks.indices.filterNot { it in restoredQueue }).distinct()
+        }
+        val normalizedQueue = if (restoredIndex != null && restoredIndex !in baseQueue) {
+            listOf(restoredIndex) + baseQueue
+        } else baseQueue
+        queueOrder.clear()
+        queueOrder.addAll(if (normalizedQueue.isEmpty()) tracks.indices.toList() else normalizedQueue)
+        playlistQueueSource.clear()
+        if (isPlaylistQueue) playlistQueueSource.addAll(queueOrder)
+        refreshQueueSnapshots()
         if (restoredIndex != null) {
             restorePaused(restoredIndex, session.positionMs)
         } else {
@@ -844,7 +1116,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 currentTrackId = currentTrackId,
                 positionMs = positionMs.coerceAtLeast(0L),
                 queueOrder = queueOrder.mapNotNull { tracks.getOrNull(it)?.id },
-                smartDjEnabled = smartDJEnabled,
+                playbackMode = playbackMode.name,
+                isPlaylistQueue = isPlaylistQueue,
                 autoMixEnabled = autoMixEnabled,
                 transitionSeconds = transitionSeconds
             )
@@ -857,7 +1130,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     override fun selectTrack(index: Int) {
-        if (smartDJEnabled) rebuildSmartQueue(index)
+        if (index !in tracks.indices) return
+        isPlaylistQueue = false
+        playlistQueueSource.clear()
+        rebuildQueueFrom(index, tracks.indices.toList(), preservePlayed = false)
         playIndex(index)
     }
 
@@ -867,59 +1143,106 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             status = "这个播放列表还没有可播放的歌曲"
             return
         }
-        smartDJEnabled = false
-        queueOrder.clear()
-        queueOrder.addAll(valid)
-        refreshQueueSnapshots()
+        isPlaylistQueue = true
+        playlistQueueSource.clear()
+        playlistQueueSource.addAll(valid)
+        rebuildQueueFrom(valid.first(), valid, preservePlayed = false)
         playIndex(valid.first(), "playlist")
     }
 
-    override fun setSmartDJ(enabled: Boolean) {
-        if (!enabled) {
-            smartQueueGeneration++
-            smartQueueDebounceJob?.cancel()
-            smartQueueDebounceJob = null
+    override fun setPlaybackMode(mode: PlaybackMode) {
+        if (playbackMode == mode) return
+        // Do not let a mode change reorder the incoming track underneath an active crossfade.
+        if (isMixing) finishMix()
+        val preparationToCancel = mixPreparationJob
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            preparationToCancel?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
         }
-        smartDJEnabled = enabled
-        if (!enabled) {
-            queueOrder.clear()
-            queueOrder.addAll(tracks.indices)
-            refreshQueueSnapshots()
-            status = "智能 DJ 已关闭 · 恢复曲库默认顺序"
-        } else {
-            if (currentIndex in tracks.indices) rebuildSmartQueue(currentIndex)
-            else {
-                queueOrder.clear()
-                queueOrder.addAll(tracks.indices)
-            }
-            refreshQueueSnapshots()
-            status = "智能 DJ 已开启 · BPM 最近邻排序"
+        smartQueueGeneration++
+        smartQueueDebounceJob?.cancel()
+        smartQueueDebounceJob = null
+        playbackMode = mode
+        if (currentIndex in tracks.indices) {
+            val sourceOrder = if (isPlaylistQueue) {
+                playlistQueueSource.ifEmpty { queueOrder.toList() }
+            } else tracks.indices.toList()
+            rebuildQueueFrom(currentIndex, sourceOrder, preservePlayed = true)
+        } else if (tracks.isNotEmpty()) {
+            rebuildQueueFrom(tracks.indices.first(), tracks.indices.toList(), preservePlayed = false)
+        }
+        if (isPlaying && mode != PlaybackMode.REPEAT_ONE) {
+            loadUpcoming()
+        } else if (mode == PlaybackMode.REPEAT_ONE) {
+            val otherDeck = 1 - activeDeck
+            deck(otherDeck).stop()
+            deck(otherDeck).setTimeStretchRatio(1f)
+            audioEngine.setCrossfade(0f, false)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(otherDeck, 0f)
+            crossfadeValue = 0f
+        }
+        status = when (mode) {
+            PlaybackMode.SEQUENTIAL -> "已切换为顺序播放 · 本轮歌曲不会重复"
+            PlaybackMode.REPEAT_ONE -> "单曲循环已开启 · 当前歌曲结束后重新播放"
+            PlaybackMode.SHUFFLE -> "已切换为随机播放 · 本轮歌曲不会重复"
+            PlaybackMode.SMART_DJ -> "智能 DJ 已开启 · 按 BPM 安排未播放歌曲"
         }
         saveSession()
+        publishPlayerState()
+        if (mode == PlaybackMode.SMART_DJ && currentIndex in tracks.indices) rebuildSmartQueue(currentIndex)
+    }
+
+    /** Preserve the already-played prefix; only reorder the unplayed tail. */
+    private fun rebuildQueueFrom(startIndex: Int, candidates: List<Int>, preservePlayed: Boolean) {
+        if (startIndex !in tracks.indices) return
+        val currentPosition = if (preservePlayed) queueOrder.indexOf(currentIndex) else -1
+        val playedPrefix = if (currentPosition > 0) queueOrder.take(currentPosition).distinct() else emptyList()
+        val excluded = playedPrefix.toSet() + startIndex
+        val remaining = candidates.distinct().filter { it in tracks.indices && it !in excluded }
+        val future = when (playbackMode) {
+            PlaybackMode.SEQUENTIAL, PlaybackMode.REPEAT_ONE -> remaining
+            PlaybackMode.SHUFFLE -> remaining.shuffled()
+            PlaybackMode.SMART_DJ -> queueManager.buildSmartQueue(
+                tracks.toList(), bpmById.toMap(), startIndex, playedPrefix.toSet(), candidates
+            ).drop(1)
+        }
+        queueOrder.clear()
+        queueOrder.addAll((playedPrefix + startIndex + future).distinct())
+        refreshQueueSnapshots()
     }
 
     private fun rebuildSmartQueue(startIndex: Int, debounceMs: Long = 0L) {
+        if (playbackMode != PlaybackMode.SMART_DJ || startIndex !in tracks.indices) return
         smartQueueDebounceJob?.cancel()
         val generation = ++smartQueueGeneration
+        val queueBefore = queueOrder.toList()
+        val currentPosition = queueBefore.indexOf(startIndex)
+        val playedPrefix = if (currentPosition > 0) queueBefore.take(currentPosition).distinct() else emptyList()
+        val candidates = if (isPlaylistQueue) {
+            playlistQueueSource.ifEmpty { queueBefore }
+        } else tracks.indices.toList()
         smartQueueDebounceJob = activityScope.launch {
             if (debounceMs > 0L) delay(debounceMs)
-            if (generation != smartQueueGeneration || !smartDJEnabled) return@launch
-
+            if (generation != smartQueueGeneration || playbackMode != PlaybackMode.SMART_DJ) return@launch
             val trackSnapshot = tracks.toList()
             val bpmSnapshot = bpmById.toMap()
             val sorted = withContext(Dispatchers.Default) {
-                queueManager.buildSmartQueue(trackSnapshot, bpmSnapshot, startIndex)
+                queueManager.buildSmartQueue(trackSnapshot, bpmSnapshot, startIndex, playedPrefix.toSet(), candidates)
             }
-
-            if (generation != smartQueueGeneration || !smartDJEnabled || sorted.isEmpty()) return@launch
-
+            if (generation != smartQueueGeneration || playbackMode != PlaybackMode.SMART_DJ || sorted.isEmpty()) return@launch
             val previousNextId = nextTrackIndex()?.let { tracks.getOrNull(it)?.id }
             queueOrder.clear()
-            queueOrder.addAll(sorted)
+            queueOrder.addAll((playedPrefix + sorted).distinct())
             refreshQueueSnapshots()
             val updatedNextId = nextTrackIndex()?.let { tracks.getOrNull(it)?.id }
             if (isPlaying && previousNextId != updatedNextId) loadUpcoming()
             smartQueueDebounceJob = null
+            saveSession()
+            publishPlayerState()
         }
     }
 
@@ -937,6 +1260,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         startPositionMs: Long = 0L
     ) {
         if (index !in tracks.indices) return
+        if (routeRestartInFlight || outputDeckRebuildInFlight) {
+            pendingPlayRequest = PendingPlayRequest(
+                index, source, startPaused, persistTrackChange, startPositionMs, ++playRequestId
+            )
+            status = "正在切换音频设备…"
+            publishPlayerState()
+            return
+        }
         if (persistTrackChange && currentIndex in tracks.indices) saveSession()
         val track = tracks[index]
         if (!startPaused && !audioFocusManager.request()) {
@@ -944,6 +1275,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             return
         }
         val requestId = ++playRequestId
+        mixRetryAfterElapsedMs = 0L
         pendingPlayRequest = PendingPlayRequest(
             index, source, startPaused, persistTrackChange, startPositionMs, requestId
         )
@@ -954,8 +1286,17 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         // Keep that work on Dispatchers.IO; all UI and Compose state stays on Main.
         isPlaying = false
         lastClock = 0L
-        if (engineStarted) NativeAudio.nativeSetPaused(true)
+        if (engineStarted) audioEngine.setPaused(true)
+
+        // Publish the selected track immediately. Do not wait for output startup,
+        // decoder creation, or PCM prebuffering: otherwise the UI keeps showing
+        // the previous song (including its artwork-derived fluid colors).
+        positionMs = startPositionMs.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
+        positionBaseMs = positionMs
+        deckBPositionMs = 0L
         status = "正在启动音频输出…"
+        onTrackChanged(track, index, source, progressOriginMs = positionMs, persistSession = false)
+
         activityScope.launch {
             val started = runCatching { ensureOutputReady() }.getOrDefault(false)
             if (requestId != playRequestId) return@launch
@@ -969,7 +1310,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 return@launch
             }
             if (pendingPlayRequest?.requestId == requestId) pendingPlayRequest = null
-            if (startPaused) NativeAudio.nativeSetPaused(true)
+            if (startPaused) audioEngine.setPaused(true)
+            mixPreparationGeneration++
+            mixPreparationJob?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+            deckA.setTimeStretchRatio(1f)
+            deckB.setTimeStretchRatio(1f)
             isMixing = false
             manualOverrideForTrack = false
             crossfadeValue = 0f
@@ -977,69 +1324,110 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             deck(0).stop()
             deck(1).stop()
             activeDeck = 0
+            audioEngine.setActiveDeck(activeDeck)
+            audioEngine.setCrossfade(0f, false)
             mixTargetDeck = 1
             crossfadeValue = 0f
-            NativeAudio.nativeSetGain(0, 1f)
-            NativeAudio.nativeSetGain(1, 0f)
+            audioEngine.setDeckGain(0, 1f)
+            audioEngine.setDeckGain(1, 0f)
             deckTrackIds[0] = null
             deckTrackIds[1] = null
-            NativeAudio.nativeSetNormalizationGain(0, 1f)
-            NativeAudio.nativeSetNormalizationGain(1, 1f)
+            audioEngine.setNormalizationGain(0, 1f)
+            audioEngine.setNormalizationGain(1, 1f)
             assignDeckTrack(activeDeck, track)
             ensureQuickLoudness(track)
             positionMs = startPositionMs.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
             positionBaseMs = positionMs
-            positionAnchorFrames = NativeAudio.nativeGetOutputFrames()
+            positionAnchorFrames = audioEngine.outputFrames()
             deckBPositionMs = 0L
             lastClock = if (startPaused) 0L else SystemClock.elapsedRealtime()
             isPlaying = !startPaused
-            if (startPaused) NativeAudio.nativeSetPaused(true)
+            if (startPaused) audioEngine.setPaused(true)
             deck(activeDeck).start(track.uri, positionMs) {
                 // A non-zero extractor start failed; the deck has restarted from zero.
                 positionMs = 0L
                 positionBaseMs = 0L
-                positionAnchorFrames = NativeAudio.nativeGetOutputFrames()
+                positionAnchorFrames = audioEngine.outputFrames()
                 playbackViewModel.updateProgress(0L)
                 status = "上次进度恢复失败 · 已从头暂停"
                 syncMedia(forceState = true)
                 publishPlayerState()
             }
-            onTrackChanged(track, index, source, progressOriginMs = positionMs)
-            NativeAudio.nativeSetPaused(startPaused)
+            val primed = audioEngine.awaitDeckReady(activeDeck)
+            if (audioEngine.isPrototypeOutput && !primed) {
+                AppLog.w("NewAudioEngine", "active Deck $activeDeck did not reach prebuffer target; continuing playback")
+            }
+            // Track identity was already published when the request was accepted.
+            // Persist the now-started track without publishing a second track change.
+            if (source != "session-restore") saveSession()
+            audioEngine.setPaused(startPaused)
             status = if (startPaused) "已恢复上次曲目 · 暂停状态" else "正在播放 · 下一首已加入自动队列"
+            publishPlayerState()
             loadUpcoming()
         }
     }
 
     private suspend fun ensureOutputReady(): Boolean {
-        val shouldStartEngine = !engineStarted
-        val ready = withContext(Dispatchers.IO) {
-            val state = NativeAudio.nativeGetStreamState()
-            if (state == NativeAudio.STREAM_STATE_STARTING ||
-                state == NativeAudio.STREAM_STATE_STARTED) {
-                true
-            } else if (shouldStartEngine) {
-                NativeAudio.nativeSetOutputConfig(
-                    audioPrefs.getInt("out_rate", 0),
-                    audioPrefs.getInt("out_format", 0),
-                    audioPrefs.getBoolean("out_exclusive", false),
-                    false
-                )
-                NativeAudio.nativeStart()
-            } else {
-                NativeAudio.nativeRestartOutput()
-            }
-        }
-        // engineStarted records the requested-running intent. Native recovery keeps
-        // retrying after a failed open, so release() must still stop that intent.
+        val selectionPending = audioEngine.hasPendingSelection()
+        val reconfigureCurrentTrack = selectionPending &&
+            pendingPlayRequest == null && currentIndex in tracks.indices
+        val heldPosition = positionMs
+        val ready = withContext(Dispatchers.IO) { audioEngine.ensureStarted() }
         engineStarted = true
-        if (ready) updateOutputRouteGain()
+        if (ready) {
+            audioEngine.setActiveDeck(activeDeck)
+            if (reconfigureCurrentTrack) {
+                // The output rate/backend may have changed. Recreate the active decoder so its
+                // resampler targets the new output rate instead of continuing with stale PCM.
+                isMixing = false
+                manualOverrideForTrack = false
+                mixCompleted = false
+                crossfadeValue = 0f
+                mixTargetDeck = 1 - activeDeck
+                deck(mixTargetDeck).stop()
+                deckTrackIds[mixTargetDeck] = null
+                deck(activeDeck).stop()
+                deckTrackIds[activeDeck] = null
+                audioEngine.setCrossfade(0f, false)
+                audioEngine.setDeckGain(activeDeck, 1f)
+                audioEngine.setDeckGain(mixTargetDeck, 0f)
+                val track = tracks[currentIndex]
+                assignDeckTrack(activeDeck, track)
+                positionMs = heldPosition.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
+                positionBaseMs = positionMs
+                positionAnchorFrames = audioEngine.outputFrames()
+                deckBPositionMs = 0L
+                playbackViewModel.updateProgress(positionMs)
+                deck(activeDeck).start(track.uri, positionMs) {
+                    positionMs = 0L
+                    positionBaseMs = 0L
+                    positionAnchorFrames = audioEngine.outputFrames()
+                    playbackViewModel.updateProgress(0L)
+                }
+                val primed = audioEngine.awaitDeckReady(activeDeck)
+                if (audioEngine.isPrototypeOutput && !primed) {
+                    AppLog.w("NewAudioEngine", "restarted Deck $activeDeck did not prebuffer before resume")
+                }
+                loadUpcoming()
+            } else if (isMixing || crossfadeValue > 0f) {
+                audioEngine.setCrossfade(crossfadeValue, true)
+                audioEngine.setDeckGain(activeDeck, cos(crossfadeValue * PI / 2.0).toFloat())
+                audioEngine.setDeckGain(1 - activeDeck, sin(crossfadeValue * PI / 2.0).toFloat())
+            } else {
+                audioEngine.setCrossfade(0f, false)
+                audioEngine.setDeckGain(activeDeck, 1f)
+                audioEngine.setDeckGain(1 - activeDeck, 0f)
+            }
+            reapplyDeckNormalization()
+            updateOutputRouteGain()
+        }
         return ready
     }
 
     private fun handleOutputRecoveryState(state: Int, consecutiveFailures: Int) {
         when (state) {
-            NativeAudio.OUTPUT_RECOVERY_RECOVERING -> {
+            PlaybackAudioRouter.OUTPUT_RECOVERY_RECOVERING -> {
+                outputDeckRebuildPending = currentIndex in tracks.indices
                 if (isPlaying) {
                     updatePlaybackPosition()
                     positionBaseMs = positionMs
@@ -1047,18 +1435,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     pendingResumePlayback = true
                     resumeRequestId++
                     lastClock = 0L
-                    NativeAudio.nativeSetPaused(true)
                 }
+                audioEngine.setPaused(true)
                 if (status != AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                     status = "正在恢复音频输出…"
                 }
                 Log.w("SonicMixAudio", "Output recovery in progress; failures=$consecutiveFailures")
             }
-            NativeAudio.OUTPUT_RECOVERY_UNAVAILABLE -> {
+            PlaybackAudioRouter.OUTPUT_RECOVERY_UNAVAILABLE -> {
                 status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
                 Log.e("SonicMixAudio", "Output unavailable after $consecutiveFailures consecutive failures")
             }
-            NativeAudio.OUTPUT_RECOVERY_AVAILABLE -> handleOutputAvailable()
+            PlaybackAudioRouter.OUTPUT_RECOVERY_AVAILABLE -> handleOutputAvailable()
         }
         syncMedia(forceState = true)
         publishPlayerState()
@@ -1073,6 +1461,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val pendingPlay = pendingPlayRequest
         if (pendingPlay != null) {
             pendingPlayRequest = null
+            outputDeckRebuildPending = false
             pendingResumePlayback = false
             playIndex(
                 pendingPlay.index,
@@ -1083,6 +1472,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             )
             return
         }
+        if (outputDeckRebuildPending) {
+            outputDeckRebuildPending = false
+            val resume = pendingResumePlayback
+            pendingResumePlayback = false
+            rebuildDeckAfterOutputRecovery(resume)
+            return
+        }
         if (pendingResumePlayback) {
             pendingResumePlayback = false
             resumeRequestId++
@@ -1090,15 +1486,108 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
+    /** Recovery can negotiate a different sample rate; recreate the decoder/resampler too. */
+    private fun rebuildDeckAfterOutputRecovery(resume: Boolean) {
+        if (routeRestartInFlight || outputDeckRebuildInFlight) {
+            outputDeckRebuildPending = true
+            return
+        }
+        outputDeckRebuildInFlight = true
+        val index = currentIndex
+        val track = tracks.getOrNull(index)
+        val heldPosition = positionMs
+        val requestGeneration = playRequestId
+        val preparationToCancel = mixPreparationJob
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            preparationToCancel?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+        }
+        isPlaying = false
+        lastClock = 0L
+        audioEngine.setPaused(true)
+        status = "正在恢复解码器…"
+        activityScope.launch {
+            try {
+                preparationToCancel?.cancelAndJoin()
+                deckA.stopAndJoin()
+                deckB.stopAndJoin()
+                if (requestGeneration != playRequestId || index != currentIndex) return@launch
+                audioEngine.clearDeck(0)
+                audioEngine.clearDeck(1)
+                deckTrackIds[0] = null
+                deckTrackIds[1] = null
+                if (track == null) {
+                    status = "音频输出已恢复"
+                    return@launch
+                }
+                isMixing = false
+                mixLabelIndex = -1
+                crossfadeValue = 0f
+                mixCompleted = false
+                manualOverrideForTrack = false
+                mixRetryAfterElapsedMs = 0L
+                audioEngine.setCrossfade(0f, false)
+                audioEngine.setActiveDeck(activeDeck)
+                audioEngine.setDeckGain(activeDeck, 1f)
+                audioEngine.setDeckGain(1 - activeDeck, 0f)
+                updateOutputRouteGain(quiet = true)
+                val target = heldPosition.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
+                assignDeckTrack(activeDeck, track)
+                deck(activeDeck).start(track.uri, target) {
+                    positionMs = 0L
+                    positionBaseMs = 0L
+                    positionAnchorFrames = (audioEngine.outputFrames() -
+                        audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                    playbackViewModel.updateProgress(0L)
+                }
+                val primed = audioEngine.awaitDeckReady(activeDeck, minBufferMs = 180, maxWaitMs = 2_500L)
+                if (!primed) AppLog.w("输出恢复", "Deck $activeDeck 未达到预缓冲目标")
+                positionMs = target
+                positionBaseMs = target
+                positionAnchorFrames = (audioEngine.outputFrames() -
+                    audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                isPlaying = resume
+                lastClock = if (resume) SystemClock.elapsedRealtime() else 0L
+                pendingResumePlayback = false
+                audioEngine.setPaused(!resume)
+                reapplyDeckNormalization()
+                loadUpcoming()
+                status = if (resume) "音频输出已恢复 · 已继续播放" else "音频输出已恢复 · 保持暂停"
+                syncMedia(forceState = true)
+                publishPlayerState()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                AppLog.e("输出恢复", "解码器重建失败: " + (error.message ?: error.javaClass.simpleName))
+                status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+                if (track != null && requestGeneration == playRequestId &&
+                    index == currentIndex && audioEngine.isOutputRunning()
+                ) {
+                    pendingPlayRequest = PendingPlayRequest(
+                        index, "output-recovery", !resume, false,
+                        heldPosition.coerceAtMost(track.durationMs), ++playRequestId
+                    )
+                }
+            } finally {
+                outputDeckRebuildInFlight = false
+                if (pendingPlayRequest != null && audioEngine.isOutputRunning()) {
+                    handleOutputAvailable()
+                }
+            }
+        }
+    }
+
     private fun resumePlaybackNow(message: String) {
         isPlaying = true
         positionBaseMs = positionMs
         positionAnchorFrames = (
-            NativeAudio.nativeGetOutputFrames() -
-                NativeAudio.nativeGetOutputLatencyFrames()
+            audioEngine.outputFrames() -
+                audioEngine.outputLatencyFrames()
             ).coerceAtLeast(0L)
         lastClock = SystemClock.elapsedRealtime()
-        NativeAudio.nativeSetPaused(false)
+        audioEngine.setPaused(false)
         status = message
         syncMedia(forceState = true)
         publishPlayerState()
@@ -1130,12 +1619,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         outputRetryInFlight = true
         activityScope.launch {
             val ready = runCatching {
-                withContext(Dispatchers.IO) {
-                    val state = NativeAudio.nativeGetStreamState()
-                    state == NativeAudio.STREAM_STATE_STARTING ||
-                        state == NativeAudio.STREAM_STATE_STARTED ||
-                        NativeAudio.nativeRestartOutput()
-                }
+                withContext(Dispatchers.IO) { audioEngine.restartOutput() }
             }.getOrDefault(false)
             outputRetryInFlight = false
             engineStarted = true
@@ -1149,17 +1633,24 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
-    private fun onTrackChanged(track: Track, index: Int, source: String, progressOriginMs: Long) {
+    private fun onTrackChanged(
+        track: Track,
+        index: Int,
+        source: String,
+        progressOriginMs: Long,
+        persistSession: Boolean = true
+    ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            handler.post { onTrackChanged(track, index, source, progressOriginMs) }
+            handler.post { onTrackChanged(track, index, source, progressOriginMs, persistSession) }
             return
         }
         if (index !in tracks.indices || tracks[index].id != track.id) return
         currentIndex = index
         playbackViewModel.onTrackChanged(track, index, progressOriginMs)
+        AppLog.i("切歌", "onTrackChanged src=$source #$index ${track.title}")
         Log.i("SonicMixTrack", "onTrackChanged reached source=$source index=$index id=${track.id} durationMs=${track.durationMs} progressReset=true")
         loadArtwork(track)
-        if (source != "session-restore") saveSession()
+        if (persistSession && source != "session-restore") saveSession()
         syncMedia(forceState = true)
         publishPlayerState()
     }
@@ -1176,63 +1667,257 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val target = deck(targetDeck)
         if (target.currentUri == nextTrack.uri && target.isWorkerRunning) return
         mixTargetDeck = targetDeck
-        NativeAudio.nativeSetGain(mixTargetDeck, 0f)
+        audioEngine.setDeckGain(mixTargetDeck, 0f)
         ensureQuickLoudness(nextTrack)
         assignDeckTrack(mixTargetDeck, nextTrack)
         target.start(nextTrack.uri)
     }
 
+    private fun buildStandardTransitionPlan(current: Track): AutoMixPlan {
+        // Sequential and shuffle modes use a predictable end-of-track crossfade.
+        // Smart DJ alone performs BPM/beat alignment in buildAutoMixPlan().
+        val durationMs = (transitionSeconds.coerceIn(2, 16) * 1_000L)
+            .coerceAtMost(current.durationMs.coerceAtLeast(500L))
+            .coerceAtLeast(500L)
+        return AutoMixPlan(
+            startPositionMs = (current.durationMs - durationMs).coerceAtLeast(0L),
+            durationMs = durationMs,
+            targetStartMs = 0L,
+            tempoSpeed = 1f,
+            beatCount = 0
+        )
+    }
+
+    private fun buildAutoMixPlan(current: Track, next: Track): AutoMixPlan {
+        val outgoingAnalysis = beatAnalysisById[current.id]
+        val outgoing = outgoingAnalysis?.takeIf { it.confidence >= 0.20f && it.bpm in 60..180 && it.beatPeriodMs > 0L }
+        val incoming = beatAnalysisById[next.id]?.takeIf { it.confidence >= 0.20f && it.bpm in 60..180 }
+        val limitMs = transitionSeconds.coerceIn(2, 16) * 1_000L
+        val tempoCompatible = outgoing != null && incoming != null &&
+            kotlin.math.abs(outgoing.bpm - incoming.bpm).toFloat() / outgoing.bpm <= 0.06f
+
+        // Choose a beat-aligned transition length from the outgoing track even
+        // when the next track is BPM-incompatible (it simply won't be stretched).
+        val beatCount = outgoing?.let { analysis ->
+            listOf(16, 8, 4).firstOrNull { count -> analysis.beatPeriodMs * count <= limitMs } ?: 0
+        } ?: 0
+        val beatDuration = if (beatCount > 0 && outgoing != null) outgoing.beatPeriodMs * beatCount else limitMs
+        val fallbackStart = (current.durationMs - beatDuration).coerceAtLeast(0L)
+
+        // Energy detection remains usable even when no reliable beat grid exists.
+        // Only snap to a beat boundary when the outgoing BPM/phase is trustworthy.
+        val detectedDrop = outgoingAnalysis?.energyDropStartMs
+        val rawStart = detectedDrop ?: fallbackStart
+        val startMs = if (detectedDrop != null && outgoing != null) {
+            val beatsFromFirst = ((rawStart - outgoing.firstBeatMs) / outgoing.beatPeriodMs)
+            (outgoing.firstBeatMs + beatsFromFirst * outgoing.beatPeriodMs)
+                .coerceIn(0L, current.durationMs)
+        } else rawStart.coerceIn(0L, current.durationMs)
+        val durationMs = beatDuration.coerceAtMost(limitMs).coerceAtLeast(500L)
+        val tempoSpeed = if (tempoCompatible && outgoing != null && incoming != null) {
+            (outgoing.bpm.toFloat() / incoming.bpm).coerceIn(0.94f, 1.06f)
+        } else 1f
+        val targetStartMs = if (tempoCompatible && incoming != null) {
+            incoming.firstBeatMs.coerceIn(0L, next.durationMs)
+        } else 0L
+        return AutoMixPlan(startMs, durationMs, targetStartMs, tempoSpeed, beatCount)
+    }
+
     private fun beginMix(manual: Boolean) {
-        if (!isPlaying || currentIndex !in tracks.indices || isMixing) return
-        if (tracks.size < 2) {
-            status = "已经是列表最后一首"
-            return
-        }
-        val next = nextTrackIndex() ?: return
+        if (!isPlaying || currentIndex !in tracks.indices || isMixing || mixPreparing) return
+        val current = tracks.getOrNull(currentIndex) ?: return
+        val nextIndex = nextTrackIndex() ?: return
+        val next = tracks.getOrNull(nextIndex) ?: return
         mixTargetDeck = 1 - activeDeck
-        isMixing = true
-        crossfadeValue = 0f
-        mixCompleted = false
-        mixStartPosition = positionMs
-        // 过渡时长不能超过当前曲目剩余时间，否则 positionMs 到顶(=曲目时长)时 fraction 永远到不了 1，
-        // finishMix 永远不触发，界面就停在旧歌上
-        val remainingNow = (tracks[currentIndex].durationMs - positionMs).coerceAtLeast(0L)
-        mixDurationMs = (transitionSeconds * 1_000L).coerceAtMost(remainingNow).coerceAtLeast(500L)
-        mixTargetAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
-        deckBPositionMs = 0L
-        status = if (manual) "手动过渡 · 8 拍渐变（120 BPM 预设）" else "AutoMix · 8 拍渐变（120 BPM 预设）"
-        NativeAudio.nativeSetGain(mixTargetDeck, 0f)
-        NativeAudio.nativeSetPaused(false)
+        val targetDeck = mixTargetDeck
+        val currentId = current.id
+        val plan = if (playbackMode == PlaybackMode.SMART_DJ) {
+            buildAutoMixPlan(current, next)
+        } else {
+            buildStandardTransitionPlan(current)
+        }
+        mixPreparing = true
+        mixPreparationJob?.cancel()
+        val preparationGeneration = ++mixPreparationGeneration
+        mixPreparationJob = activityScope.launch {
+            var actualTargetStartMs = plan.targetStartMs
+            try {
+                // Rebuild the incoming Deck so its ring starts at the detected first beat
+                // and pre-buffered unity-speed PCM cannot bypass WSOLA.
+                deck(targetDeck).stop()
+                deck(targetDeck).setTimeStretchRatio(plan.tempoSpeed)
+                audioEngine.setDeckGain(targetDeck, 0f)
+                assignDeckTrack(targetDeck, next)
+                deck(targetDeck).start(next.uri, plan.targetStartMs) {
+                    actualTargetStartMs = 0L
+                    status = "下一首首拍定位失败 · 已从头预载"
+                }
+                val primed = audioEngine.awaitDeckReady(targetDeck, minBufferMs = 120, maxWaitMs = 1_500L)
+                if (preparationGeneration != mixPreparationGeneration || !primed || !isPlaying || currentIndex !in tracks.indices ||
+                    tracks[currentIndex].id != currentId || nextTrackIndex() != nextIndex
+                ) {
+                    deck(targetDeck).stop()
+                    deck(targetDeck).setTimeStretchRatio(1f)
+                    if (preparationGeneration == mixPreparationGeneration && !primed &&
+                        isPlaying && currentIndex in tracks.indices && tracks[currentIndex].id == currentId &&
+                        nextTrackIndex() == nextIndex
+                    ) {
+                        // A transient decoder/ring-buffer delay must not permanently disable
+                        // transitions for this track. Let the tick retry after a short cooldown.
+                        mixRetryAfterElapsedMs = SystemClock.elapsedRealtime() + MIX_PREP_RETRY_DELAY_MS
+                        status = "AutoMix 预载稍慢 · 正在重试"
+                        AppLog.w("AutoMix", "incoming deck not primed; retrying in ${MIX_PREP_RETRY_DELAY_MS}ms")
+                    }
+                    return@launch
+                }
+
+                updatePlaybackPosition()
+                val remainingNow = (current.durationMs - positionMs).coerceAtLeast(0L)
+                if (remainingNow < 500L) {
+                    deck(targetDeck).stop()
+                    deck(targetDeck).setTimeStretchRatio(1f)
+                    manualOverrideForTrack = true
+                    return@launch
+                }
+                isMixing = true
+                mixLabelIndex = -1
+                crossfadeValue = 0f
+                mixCompleted = false
+                // The Deck is prepared several seconds before the scheduled fade.
+                // Keep the planned start so preparation latency cannot push the
+                // transition beyond the outgoing track's end.
+                mixStartPosition = max(plan.startPositionMs, positionMs)
+                mixTargetBaseMs = actualTargetStartMs
+                mixRetryAfterElapsedMs = 0L
+                mixDurationMs = plan.durationMs.coerceAtMost((current.durationMs - mixStartPosition).coerceAtLeast(500L)).coerceAtLeast(500L)
+                Log.i(
+                    "SonicMixMix",
+                    "prepared track=${current.title} positionMs=$positionMs scheduledStartMs=${plan.startPositionMs} " +
+                        "fadeStartMs=$mixStartPosition durationMs=$mixDurationMs energyDropMs=${beatAnalysisById[current.id]?.energyDropStartMs}"
+                )
+                mixTempoSpeed = plan.tempoSpeed
+                mixTargetAnchorFrames = (audioEngine.outputFrames() - audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                deckBPositionMs = mixTargetBaseMs
+                audioEngine.setCrossfade(0f, true)
+                audioEngine.setDeckGain(targetDeck, 0f)
+                status = when {
+                    manual -> "手动节拍过渡"
+                    plan.tempoSpeed != 1f -> "AutoMix · 节拍匹配（轻微变速）"
+                    plan.beatCount > 0 -> "AutoMix · ${plan.beatCount} 拍节拍过渡"
+                    else -> "AutoMix · 平滑交叉淡化"
+                }
+                audioEngine.setPaused(false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                deck(targetDeck).setTimeStretchRatio(1f)
+                if (preparationGeneration == mixPreparationGeneration && isPlaying && currentIndex in tracks.indices &&
+                    tracks[currentIndex].id == currentId && nextTrackIndex() == nextIndex
+                ) {
+                    mixRetryAfterElapsedMs = SystemClock.elapsedRealtime() + MIX_PREP_RETRY_DELAY_MS
+                    status = "AutoMix 准备失败 · 正在重试"
+                    AppLog.w("AutoMix", "incoming deck preparation failed; retrying: ${error.message ?: error.javaClass.simpleName}")
+                }
+                Log.w("SonicMixMix", "Unable to prepare incoming Deck", error)
+            } finally {
+                if (preparationGeneration == mixPreparationGeneration) {
+                    mixPreparing = false
+                    mixPreparationJob = null
+                }
+            }
+        }
+    }
+
+    /**
+     * 过渡过半（新歌已明显盖过旧歌）时，把标题/封面/时长/进度/通知切到下一首，
+     * 不再等整段淡入淡出结束才换标签。只改“展示”，音频与 finishMix 的收尾逻辑不变。
+     */
+    private fun flipMixLabel() {
+        val idx = nextTrackIndex() ?: return
+        if (idx !in tracks.indices) return
+        mixLabelIndex = idx
+        AppLog.i("切歌", "过渡过半，展示切到 #$idx ${tracks[idx].title}")
+        loadArtwork(tracks[idx])
+        syncMedia(forceState = true)
+        publishPlayerState()
+    }
+
+    /** 过渡被取消（拖动进度、手动交叉淡化）时，把展示切回仍在播放的当前曲目。 */
+    private fun cancelMixLabel() {
+        if (mixLabelIndex < 0) return
+        mixLabelIndex = -1
+        tracks.getOrNull(currentIndex)?.let { loadArtwork(it) }
+        syncMedia(forceState = true)
     }
 
     private fun finishMix() {
         if (!isMixing) return
+        val nextIndex = nextTrackIndex() ?: run {
+            isMixing = false
+            mixLabelIndex = -1
+            deck(mixTargetDeck).stop()
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+            audioEngine.setCrossfade(0f, false)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(mixTargetDeck, 0f)
+            crossfadeValue = 0f
+            manualOverrideForTrack = true
+            return
+        }
         val oldDeck = activeDeck
-        val oldTrackDuration = tracks[currentIndex].durationMs
         activeDeck = mixTargetDeck
-        val nextIndex = nextTrackIndex() ?: ((currentIndex + 1) % tracks.size)
-        val outputFrames = NativeAudio.nativeGetOutputFrames()
-        val latencyFrames = NativeAudio.nativeGetOutputLatencyFrames()
-        val sampleRate = NativeAudio.nativeGetOutputSampleRate().coerceAtLeast(1)
-        positionAnchorFrames = mixTargetAnchorFrames
-        positionBaseMs = 0L
-        positionMs = ((outputFrames - mixTargetAnchorFrames - latencyFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
+        audioEngine.setActiveDeck(activeDeck)
+        audioEngine.setCrossfade(0f, false)
+        val outputFrames = audioEngine.outputFrames()
+        val latencyFrames = audioEngine.outputLatencyFrames()
+        val sampleRate = audioEngine.outputSampleRate().coerceAtLeast(1)
+        val outputElapsedMs = ((outputFrames - mixTargetAnchorFrames - latencyFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
+        val mixFraction = ((positionMs - mixStartPosition) / mixDurationMs.toFloat()).coerceIn(0f, 1f)
+        val averageTempoSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * (mixFraction / 2f)
+        val incomingPositionMs = mixTargetBaseMs + (outputElapsedMs * averageTempoSpeed).toLong()
+        positionAnchorFrames = (outputFrames - latencyFrames).coerceAtLeast(0L)
+        positionBaseMs = incomingPositionMs
+        positionMs = incomingPositionMs
         deckBPositionMs = 0L
         onTrackChanged(tracks[nextIndex], nextIndex, "auto-mix", progressOriginMs = 0L)
         isMixing = false
+        mixLabelIndex = -1
         manualOverrideForTrack = false
         crossfadeValue = 0f
         mixCompleted = true
+        deck(oldDeck).setTimeStretchRatio(1f)
+        deck(activeDeck).setTimeStretchRatio(1f)
         deck(oldDeck).stop()
-        NativeAudio.nativeSetGain(oldDeck, 0f)
-        NativeAudio.nativeSetGain(activeDeck, 1f)
+        audioEngine.setDeckGain(oldDeck, 0f)
+        audioEngine.setDeckGain(activeDeck, 1f)
         status = "无感过渡完成 · 已切换至下一首"
         loadUpcoming()
+    }
+
+    private fun finishQueueAtEnd() {
+        isPlaying = false
+        pendingResumePlayback = false
+        resumeRequestId++
+        lastClock = 0L
+        positionMs = tracks.getOrNull(currentIndex)?.durationMs ?: positionMs
+        positionBaseMs = positionMs
+        audioEngine.setPaused(true)
+        status = "本轮播放完成 · 所有歌曲均已播放"
+        saveSession()
+        syncMedia(forceState = true)
+        publishPlayerState()
     }
 
     override fun togglePlayback() {
         if (currentIndex !in tracks.indices) {
             if (tracks.isNotEmpty()) playIndex(0)
+            return
+        }
+        if (!isPlaying && positionMs >= tracks[currentIndex].durationMs && nextTrackIndex() == null) {
+            val restartOrder = queueOrder.ifEmpty { tracks.indices.toList() }
+            val restartIndex = restartOrder.firstOrNull() ?: currentIndex
+            rebuildQueueFrom(restartIndex, restartOrder, preservePlayed = false)
+            playIndex(restartIndex, "queue-restart")
             return
         }
         if (isPlaying) {
@@ -1242,7 +1927,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             pendingResumePlayback = false
             resumeRequestId++
             lastClock = 0L
-            NativeAudio.nativeSetPaused(true)
+            audioEngine.setPaused(true)
             status = "已暂停"
             saveSession()
             syncMedia(forceState = true)
@@ -1258,35 +1943,52 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun updatePlaybackPosition() {
         if (currentIndex !in tracks.indices) return
-        val frames = NativeAudio.nativeGetOutputFrames()
-        val latency = NativeAudio.nativeGetOutputLatencyFrames()
-        val rate = NativeAudio.nativeGetOutputSampleRate().coerceAtLeast(1)
+        val frames = audioEngine.outputFrames()
+        val latency = audioEngine.outputLatencyFrames()
+        val rate = audioEngine.outputSampleRate().coerceAtLeast(1)
         val elapsedFrames = (frames - positionAnchorFrames - latency).coerceAtLeast(0L)
         positionMs = (positionBaseMs + elapsedFrames * 1_000L / rate).coerceIn(0L, tracks[currentIndex].durationMs)
         playbackViewModel.updateProgress(positionMs)
-        deckBPositionMs = if (isMixing) ((frames - mixTargetAnchorFrames - latency).coerceAtLeast(0L) * 1_000L) / rate else 0L
+        deckBPositionMs = if (isMixing) {
+            val elapsedOutputMs = ((frames - mixTargetAnchorFrames - latency).coerceAtLeast(0L) * 1_000L) / rate
+            val fraction = ((positionMs - mixStartPosition) / mixDurationMs.toFloat()).coerceIn(0f, 1f)
+            val averageSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * (fraction / 2f)
+            mixTargetBaseMs + (elapsedOutputMs * averageSpeed).toLong()
+        } else 0L
     }
 
     override fun seekToPosition(targetMs: Long) {
         if (currentIndex !in tracks.indices) return
+        mixPreparationGeneration++
+        mixPreparationJob?.cancel()
+        mixPreparationJob = null
+        if (mixPreparing) {
+            mixPreparing = false
+            deck(mixTargetDeck).stop()
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+        }
+        // 界面此时展示的已经是下一首：用户拖的是新歌的进度，所以先把过渡收尾，再在新歌上跳转。
+        if (isMixing && mixLabelIndex >= 0) finishMix()
         val target = targetMs.coerceIn(0L, tracks[currentIndex].durationMs)
         val requestId = ++seekRequestId
         Log.i("SonicMixSeek", "request id=$requestId deck=$activeDeck targetMs=$target t=${SystemClock.elapsedRealtime()} playing=$isPlaying mixing=$isMixing")
         activityScope.launch {
             if (isMixing) {
                 isMixing = false
+                cancelMixLabel()
                 deck(mixTargetDeck).stop()
             }
+            audioEngine.setCrossfade(0f, false)
             // A manual crossfade can also leave the active deck at zero gain.
             // Every seek returns the output to the current deck before decoding.
             crossfadeValue = 0f
-            NativeAudio.nativeSetGain(activeDeck, 1f)
-            NativeAudio.nativeSetGain(1 - activeDeck, 0f)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(1 - activeDeck, 0f)
             val success = runCatching { deck(activeDeck).seekTo(target, requestId.toLong()) }.getOrDefault(false)
             if (requestId != seekRequestId) return@launch
             if (success) {
                 positionBaseMs = target
-                positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
+                positionAnchorFrames = (audioEngine.outputFrames() - audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
                 positionMs = target
                 playbackViewModel.updateProgress(positionMs)
                 deckBPositionMs = 0L
@@ -1294,7 +1996,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 loadUpcoming()
                 syncMedia(forceState = true)
                 status = "已跳转至 " + (target / 1000L) + " 秒"
-                Log.i("SonicMixSeek", "complete id=$requestId targetMs=$target t=${SystemClock.elapsedRealtime()} outputFrames=${NativeAudio.nativeGetOutputFrames()} playing=$isPlaying mixing=$isMixing crossfade=$crossfadeValue")
+                Log.i("SonicMixSeek", "complete id=$requestId targetMs=$target t=${SystemClock.elapsedRealtime()} outputFrames=${audioEngine.outputFrames()} playing=$isPlaying mixing=$isMixing crossfade=$crossfadeValue")
             } else {
                 status = "跳转失败，请重试"
                 Log.w("SonicMixSeek", "failed id=$requestId targetMs=$target")
@@ -1305,20 +2007,31 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     override fun setManualCrossfade(value: Float) {
         val hasSecondDeck = tracks.size > 1 && nextTrackIndex() != null
         if (!hasSecondDeck) {
+            audioEngine.setCrossfade(0f, false)
             crossfadeValue = 0f
-            NativeAudio.nativeSetGain(activeDeck, 1f)
-            NativeAudio.nativeSetGain(1 - activeDeck, 0f)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(1 - activeDeck, 0f)
             return
         }
         val x = value.coerceIn(0f, 1f)
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            mixPreparationJob?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+        }
         if (isMixing) {
             isMixing = false
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+            cancelMixLabel()
             manualOverrideForTrack = true
             status = "自动过渡已取消 · 手动交叉淡化"
         }
         crossfadeValue = x
-        NativeAudio.nativeSetGain(activeDeck, cos(x * PI / 2.0).toFloat())
-        NativeAudio.nativeSetGain(1 - activeDeck, sin(x * PI / 2.0).toFloat())
+        audioEngine.setCrossfade(x, true)
+        audioEngine.setDeckGain(activeDeck, cos(x * PI / 2.0).toFloat())
+        audioEngine.setDeckGain(1 - activeDeck, sin(x * PI / 2.0).toFloat())
     }
 
     override fun nextAction() {
@@ -1388,39 +2101,180 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         handler.postDelayed(routeRestartRunnable, ROUTE_RESTART_DEBOUNCE_MS)
     }
 
+    /**
+     * Rebuild the complete playback route, not just the platform output stream.
+     * MediaCodecDeck captures pcmOutput.sampleRate when decoding starts; keeping
+     * old decks/ring data after a route reopen can cause speed and pitch changes.
+     */
     private fun performOutputRestartAfterRouteChange() {
         if (!engineStarted) return
-        if (routeRestartInFlight) {
+        if (routeRestartInFlight || outputDeckRebuildInFlight) {
             routeRestartPending = true
             return
         }
         routeRestartInFlight = true
+
+        val wasPlaying = isPlaying || pendingResumePlayback
+        pendingResumePlayback = false
         if (isPlaying) updatePlaybackPosition()
-        val heldPosition = positionMs
+        val preparationToCancel = mixPreparationJob
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            preparationToCancel?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+        }
+        if (isMixing) finishMix()
+
+        val heldIndex = currentIndex
+        val heldTrack = tracks.getOrNull(heldIndex)
+        val heldPosition = positionMs.coerceAtLeast(0L)
+        val requestGeneration = playRequestId
+
+        // Quiesce both PCM producers and mute before destroying the platform stream.
+        isPlaying = false
+        lastClock = 0L
+        audioEngine.setPaused(true)
+        seekRequestId++
+        deckTrackIds[0] = null
+        deckTrackIds[1] = null
+        isMixing = false
+        mixLabelIndex = -1
+        crossfadeValue = 0f
+        mixCompleted = false
+        manualOverrideForTrack = false
+        mixRetryAfterElapsedMs = 0L
+        audioEngine.setCrossfade(0f, false)
+        audioEngine.setActiveDeck(activeDeck)
+        audioEngine.setDeckGain(0, if (activeDeck == 0) 1f else 0f)
+        audioEngine.setDeckGain(1, if (activeDeck == 1) 1f else 0f)
+        deckA.setTimeStretchRatio(1f)
+        deckB.setTimeStretchRatio(1f)
+        status = "正在切换音频设备…"
+        publishPlayerState()
+
         activityScope.launch {
-            val restarted = try {
-                withContext(Dispatchers.IO) { NativeAudio.nativeRestartOutput() }
+            try {
+                // Join the preparation coroutine and both producers before clearing rings.
+                preparationToCancel?.cancelAndJoin()
+                deckA.stopAndJoin()
+                deckB.stopAndJoin()
+                audioEngine.clearDeck(0)
+                audioEngine.clearDeck(1)
+                val requestedDeviceId = audioPrefs.getInt("out_device_id", -1)
+                val requestedDeviceAvailable = requestedDeviceId < 0 ||
+                    audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                        ?.any { it.isSink && it.id == requestedDeviceId } == true
+                val restarted = withContext(Dispatchers.IO) {
+                    if (requestedDeviceId >= 0 && !requestedDeviceAvailable) {
+                        AppLog.w("路由", "已选输出设备已断开，回退到系统默认输出")
+                        if (audioEngine.setOutputDeviceId(-1)) {
+                            true
+                        } else {
+                            // The transactional setter restores the old preference on failure.
+                            // Force the safe default before the recovery monitor retries.
+                            audioPrefs.edit().putInt("out_device_id", -1).apply()
+                            audioEngine.restartOutput()
+                        }
+                    } else {
+                        audioEngine.restartOutput()
+                    }
+                }
+                if (!restarted) {
+                    AppLog.w("路由", "输出设备切换后重建失败")
+                    status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+                    if (heldTrack != null && pendingPlayRequest == null) {
+                        pendingPlayRequest = PendingPlayRequest(
+                            heldIndex, "route-change-recovery", !wasPlaying,
+                            false, heldPosition.coerceAtMost(heldTrack.durationMs), ++playRequestId
+                        )
+                    }
+                    return@launch
+                }
+
+                // A newer user track request wins over this route-change snapshot.
+                if (requestGeneration != playRequestId || heldIndex != currentIndex ||
+                    (heldTrack != null && tracks.getOrNull(currentIndex)?.id != heldTrack.id)
+                ) {
+                    AppLog.i("路由", "切换期间播放请求已更新，稍后执行新的播放请求")
+                    return@launch
+                }
+
+                audioEngine.setActiveDeck(activeDeck)
+                audioEngine.setCrossfade(0f, false)
+                audioEngine.setDeckGain(activeDeck, 1f)
+                audioEngine.setDeckGain(1 - activeDeck, 0f)
+                updateOutputRouteGain(quiet = true)
+
+                if (heldTrack == null || heldIndex !in tracks.indices) {
+                    audioEngine.setPaused(true)
+                    status = "音频输出设备已切换"
+                    return@launch
+                }
+
+                val resumePosition = heldPosition.coerceIn(0L, heldTrack.durationMs.coerceAtLeast(0L))
+                assignDeckTrack(activeDeck, heldTrack)
+                ensureQuickLoudness(heldTrack)
+                positionMs = resumePosition
+                positionBaseMs = resumePosition
+                deckBPositionMs = 0L
+                deck(activeDeck).start(heldTrack.uri, resumePosition) {
+                    positionMs = 0L
+                    positionBaseMs = 0L
+                    positionAnchorFrames = (audioEngine.outputFrames() -
+                        audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                    playbackViewModel.updateProgress(0L)
+                    status = "设备已切换 · 进度恢复失败，已从头播放"
+                    publishPlayerState()
+                }
+
+                val primed = audioEngine.awaitDeckReady(activeDeck, minBufferMs = 180, maxWaitMs = 2_500L)
+                if (!primed) {
+                    AppLog.w("路由", "设备切换后 Deck $activeDeck 未达到预缓冲目标")
+                }
+                positionBaseMs = positionMs
+                positionAnchorFrames = (audioEngine.outputFrames() -
+                    audioEngine.outputLatencyFrames()).coerceAtLeast(0L)
+                outputDeckRebuildPending = false
+                isPlaying = wasPlaying
+                pendingResumePlayback = false
+                lastClock = if (wasPlaying) SystemClock.elapsedRealtime() else 0L
+                audioEngine.setPaused(!wasPlaying)
+                status = if (wasPlaying) "音频设备已切换 · 已继续播放" else "音频设备已切换 · 保持暂停"
+                reapplyDeckNormalization()
+                loadUpcoming()
+                syncMedia(forceState = true)
+                publishPlayerState()
+                AppLog.i("路由", "完整重建完成 track=" + heldTrack.id + " position=" + positionMs + "ms rate=" + audioEngine.outputSampleRate() + "Hz backend=" + audioEngine.actualBackend)
             } catch (cancelled: CancellationException) {
-                routeRestartInFlight = false
                 throw cancelled
             } catch (error: Exception) {
-                Log.w("SonicMix", "Oboe output restart threw after route change", error)
-                false
-            }
-            routeRestartInFlight = false
-            if (!restarted) {
-                Log.w("SonicMix", "Oboe output restart failed after route change")
-            } else {
-                updateOutputRouteGain()
-                positionBaseMs = heldPosition
-                positionAnchorFrames = (NativeAudio.nativeGetOutputFrames() - NativeAudio.nativeGetOutputLatencyFrames()).coerceAtLeast(0L)
-                if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS || status == "正在恢复音频输出…") {
+                AppLog.e("路由", "完整重建异常: " + (error.message ?: error.javaClass.simpleName))
+                status = AUDIO_OUTPUT_UNAVAILABLE_STATUS
+                if (heldTrack != null) {
+                    if (audioEngine.isOutputRunning()) {
+                        playIndex(
+                            heldIndex, "route-change-recovery", startPaused = !wasPlaying,
+                            persistTrackChange = false,
+                            startPositionMs = heldPosition.coerceAtMost(heldTrack.durationMs)
+                        )
+                    } else if (pendingPlayRequest == null) {
+                        pendingPlayRequest = PendingPlayRequest(
+                            heldIndex, "route-change-recovery", !wasPlaying,
+                            false, heldPosition.coerceAtMost(heldTrack.durationMs), ++playRequestId
+                        )
+                    }
+                }
+            } finally {
+                routeRestartInFlight = false
+                if (pendingPlayRequest != null && audioEngine.isOutputRunning()) {
                     handleOutputAvailable()
                 }
-            }
-            if (routeRestartPending) {
-                routeRestartPending = false
-                restartOutputAfterRouteChange()
+                if (routeRestartPending) {
+                    routeRestartPending = false
+                    restartOutputAfterRouteChange()
+                }
             }
         }
     }
@@ -1435,10 +2289,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     private fun publishPlayerState() {
-        val current = tracks.getOrNull(currentIndex)
-        val currentPosition = positionMs.coerceAtLeast(0L)
+        val shown = shownIndex()
+        val labelFlipped = shown != currentIndex
+        val current = tracks.getOrNull(shown)
+        val currentPosition = if (labelFlipped) {
+            deckBPositionMs.coerceIn(0L, current?.durationMs ?: 0L)
+        } else positionMs.coerceAtLeast(0L)
         val hasDeckB = hasNext()
-        val progressOrigin = playbackViewModel.progressOriginMs.value
+        val progressOrigin = if (labelFlipped) 0L else playbackViewModel.progressOriginMs.value
         val previous = _playerState.value
 
         // The tick runs every 200 ms during playback and every 500 ms while idle.
@@ -1449,7 +2307,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.positionMs == currentPosition &&
             previous.durationMs == (current?.durationMs ?: 0L) &&
             previous.queue === queueTracksSnapshot &&
-            previous.index == currentIndex &&
+            previous.index == shown &&
             previous.tracks === tracksSnapshot &&
             previous.isMixing == isMixing &&
             previous.deckBPositionMs == deckBPositionMs &&
@@ -1459,7 +2317,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.status == status &&
             previous.bpmById === bpmByIdSnapshot &&
             previous.bpmAnalyzing === bpmAnalyzingSnapshot &&
-            previous.smartDjEnabled == smartDJEnabled &&
+            previous.playbackMode == playbackMode &&
             previous.autoMixEnabled == autoMixEnabled &&
             previous.activeDeck == activeDeck &&
             previous.displayOrder === queueSnapshot &&
@@ -1474,7 +2332,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             positionMs = currentPosition,
             durationMs = current?.durationMs ?: 0L,
             queue = queueTracksSnapshot,
-            index = currentIndex,
+            index = shown,
             tracks = tracksSnapshot,
             isMixing = isMixing,
             deckBPositionMs = deckBPositionMs,
@@ -1484,7 +2342,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             status = status,
             bpmById = bpmByIdSnapshot,
             bpmAnalyzing = bpmAnalyzingSnapshot,
-            smartDjEnabled = smartDJEnabled,
+            playbackMode = playbackMode,
             autoMixEnabled = autoMixEnabled,
             activeDeck = activeDeck,
             displayOrder = queueSnapshot,
@@ -1517,7 +2375,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (noisyReceiverRegistered) { ctx.unregisterReceiver(noisyReceiver); noisyReceiverRegistered = false }
         audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
         audioFocusManager.abandon()
-        NativeAudio.setOutputRecoveryListener(null)
+        audioEngine.setOutputRecoveryListener(null)
         pendingPlayRequest = null
         pendingResumePlayback = false
         mediaSessionManager.release()
@@ -1544,7 +2402,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         deckA.release()
         deckB.release()
         if (engineStarted) {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { NativeAudio.nativeStop() }
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { audioEngine.stop() }
             engineStarted = false
         }
         synchronized(Companion) { if (instance === this) instance = null }
@@ -1555,6 +2413,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private const val MIN_GAIN_DB = -30f
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
         private const val SESSION_SAVE_INTERVAL_MS = 10_000L
+        // Prepare/seek the incoming Deck before the energy-drop-aligned fade point.
+        private const val MIX_PREP_LEAD_MS = 4_000L
+        private const val MIX_PREP_RETRY_DELAY_MS = 1_000L
+        /** AutoMix 过渡进行到这个比例时，界面与通知改为展示下一首。 */
+        private const val MIX_LABEL_FLIP_FRACTION = 0.4f
         @Volatile private var instance: PlaybackController? = null
         fun get(context: Context): PlaybackController =
             instance ?: synchronized(this) {

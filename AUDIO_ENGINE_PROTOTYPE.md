@@ -1,69 +1,46 @@
-# New audio engine prototype
+# SonicMix audio engine
 
-This branch adds an isolated prototype. The existing `AudioEngine`, `AudioBridge`, `NativeAudio`, and `PlaybackController` remain the default playback path and are not replaced.
+The new PCM engine is the only production playback path. The previous `AudioEngine.cpp`, `AudioBridge.cpp`, `AudioEngine.h` and `NativeAudio.kt` implementation has been removed; decoder output is routed through `PlaybackAudioRouter` into the new native mixer and output backends.
 
-## Architecture
+## Runtime pipeline
 
-`MediaCodecDeck` → per-Deck SPSC PCM ring → `PrototypeMixer` → `PrototypeGainLimiter` → Oboe float output.
+`MediaCodecDeck` → per-deck lock-free SPSC PCM ring → `PrototypeMixer` → `PrototypeGainLimiter` → selected output backend.
 
-- `PrototypeMixer` owns the equal-power crossfade. When crossfade is inactive, the selected Deck is passed at exactly 1.0x.
-- `PrototypeGainLimiter` is a separate module. It does not reduce normal samples; only values with magnitude greater than 1.0 are clipped to the 0 dBFS boundary. Trigger count and maximum attenuation are reported.
-- Loudness normalization, route gain, master attenuation and headroom are not applied by this prototype.
-- The prototype uses Oboe from the existing Maven Prefab dependency; no new native dependency or submodule is added.
-- `NewAudioEngineSession` is a debug harness only. It does not change the production controller.
+- Each decoder coroutine is the sole producer for its deck ring. The native output callback is the consumer for Oboe and AAudio; AudioTrack uses a dedicated audio-priority pull worker.
+- The ring clear operation uses a generation/acknowledgement handshake so stale decoder writes cannot repopulate a cleared deck.
+- The mixer combines deck gain, automatic loudness normalization, route gain, master gain and global gain. Equal-power crossfade is used while both decks are active.
+- The stereo-linked look-ahead limiter uses preallocated storage and configurable ceiling, knee, attack and release parameters. Its processing path does not allocate or lock.
+- Decoder PCM is converted to stereo float, with mono fold-down and multichannel downmixing. The stateful windowed-sinc resampler targets the active output sample rate.
 
-## Debug playback
+## Output backends
 
-Create and start the prototype session, then supply the same library URI to either Deck:
+- **Oboe** is the default backend and is resolved only through the Maven Prefab dependency.
+- **AAudio** uses the Android NDK system API and links the platform `aaudio` library.
+- **AudioTrack** streams float stereo PCM from the same native renderer through a dedicated high-priority worker.
+- If the selected AAudio or AudioTrack backend cannot start, the router attempts Oboe. No legacy-engine fallback exists.
+- Output device selection is applied when the backend is opened. The router reports the effective backend, sample rate, output device, buffer, latency and underrun information where available.
 
-```kotlin
-val session = NewAudioEngineSession(context)
-check(session.start())
-session.playAndPrime(0, trackUri)
-session.crossfadeTo(nextTrackUri, durationMs = 4000)
-session.seek(30_000L)
-session.logDiagnostics()
+## Recovery and lifecycle
+
+`PlaybackAudioRouter` owns output lifecycle and recovery. A coroutine on `Dispatchers.IO` monitors failed or disconnected outputs and retries with exponential backoff from 200 ms to 2 s. After five consecutive failures the player reports `音频输出不可用 · 点击重试`, while background retries continue. A successful reopen resets the failure counter. Paused intent is retained across recovery.
+
+The Oboe and AAudio real-time callbacks and the shared native renderer must remain free of JNI calls, locks, logging and heap allocation. The AudioTrack worker is outside those native callbacks and pulls PCM through the direct-buffer JNI bridge.
+
+## CI and device validation
+
+GitHub Actions runs `scripts/verify_audio_recovery.py` and the full build:
+
+```bash
+./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease
 ```
 
-The incoming Deck must queue at least 150 ms of PCM before crossfade starts (up to a 3 s wait); otherwise the transition is cancelled and logged. Seeking also waits for the Deck to refill before returning. The inactive Deck's pending ring-buffer clear is serviced by the Oboe callback without consuming its PCM, so decoder writes can prime that Deck before the fade.
+A passing CI run verifies source invariants and produces the Debug APK, Release APK and AAB. It does not replace physical-device audio validation. Verify the following on speaker, wired output and Bluetooth:
 
-## AudioTrack reference comparison
+1. 44.1 kHz, 48 kHz, 96 kHz and 192 kHz+ FLAC playback for pitch, speed and stability.
+2. Bluetooth and wired routing, reconnect/recovery, underruns and volume parity with other players.
+3. Seek, pause/resume, pause-to-next, single-track repeat and AutoMix transitions without clicks or stale deck audio.
+4. Output switching among Oboe, AAudio and AudioTrack, including the actual negotiated sample rate and device route.
+5. Audio focus loss, duck, resume, background playback and route disconnection while paused and while playing.
+6. Limiter behavior on high-peak material and automatic loudness normalization across quiet and loud tracks.
 
-First open the prototype output once to read the device's negotiated rate, then stop it:
-
-```kotlin
-val rateProbe = NewAudioEngine()
-check(rateProbe.start())
-val rate = rateProbe.sampleRate
-rateProbe.stop()
-```
-
-Run the same URI separately through the same `MediaCodecDeck` decoder/resampler and the AudioTrack PCM sink:
-
-```kotlin
-suspend fun runReference(trackUri: Uri, trackDurationMs: Long) {
-    val reference = AudioTrackReferencePlayer(rate)
-    val deck = MediaCodecDeck(context, 0, pcmOutput = reference) { error ->
-        if (error != null) AppLog.w("AudioTrackReference", error)
-    }
-    deck.start(trackUri)
-    delay(trackDurationMs) // use the selected track's known duration
-    deck.stop()
-    deck.release()
-    reference.close()
-}
-```
-
-This reference uses `AudioTrack` in streaming mode with float stereo PCM and no software gain. Keep the device route and Android media volume unchanged between the AudioTrack and Oboe runs. After the AudioTrack run completes, play the same URI through `NewAudioEngineSession` and call `logDiagnostics()`. The log reports RMS/peak in dBFS and the difference from the most recently closed AudioTrack reference run.
-
-For a fair comparison, use the same decoded track, seek position, channel layout and resampling output rate. Run each test on speaker, wired headset and Bluetooth headset. Test 44.1 kHz FLAC, 192 kHz FLAC, a high-loudness pop track and a low-loudness classical track. The ±0.5 dB target and route parity must be confirmed on physical devices; this code change cannot establish those measurements by itself.
-
-## Diagnostics
-
-- Oboe negotiated sample rate, float/32-bit output, frames-per-burst and buffer size
-- Oboe xRun count and per-Deck ring underrun frames
-- Decode-thread PCM push worker cost (AppLog tag `NewAudioEngineDecode`)
-- Output RMS and peak (dBFS), limiter trigger count and maximum attenuation
-- AudioTrack-vs-Oboe RMS/peak deltas after both runs
-
-No build, preview or device test was run for this change, as requested.
+CI success alone does not certify these device-level behaviors.

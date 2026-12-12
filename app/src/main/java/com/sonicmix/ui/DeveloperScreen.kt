@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonicmix.audio.AudioTuning
 import com.sonicmix.PlaybackController
-import com.sonicmix.audio.NativeAudio
+import com.sonicmix.audio.NewAudioEngineNative
 import kotlinx.coroutines.delay
 import kotlin.math.log10
 import kotlin.math.max
@@ -46,7 +46,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
     LaunchedEffect(Unit) {
         val recent = ArrayDeque<Float>()
         while (true) {
-            val gain = NativeAudio.nativeTakeLimiterMinGain()
+            val gain = NewAudioEngineNative.takeLimiterMinGain()
             val db = if (gain in 0.0001f..1f) -20f * log10(gain) else 0f
             recent.addLast(db)
             if (recent.size > 20) recent.removeFirst() // ≈ 最近 10 秒
@@ -58,8 +58,10 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
     }
 
     Column(
-        modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+        modifier.fillMaxSize().statusBarFade()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 20.dp)
     ) {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             GlassIconButton(Icons.Rounded.ArrowBack, "返回", onBack)
