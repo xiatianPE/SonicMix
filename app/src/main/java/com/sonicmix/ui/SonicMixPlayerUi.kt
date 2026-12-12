@@ -81,6 +81,7 @@ import com.sonicmix.library.Track
 import com.sonicmix.library.LyricLine
 import com.sonicmix.library.LyricsRepository
 import com.sonicmix.library.LyricsResult
+import com.sonicmix.library.LyricsSourceMode
 import com.sonicmix.library.activeIndexAt
 import com.sonicmix.library.PlaylistStore
 import com.sonicmix.library.UserPlaylist
@@ -99,6 +100,10 @@ private const val LYRIC_LOOKAHEAD_MS = 120L
 
 /** 空歌词的单例：保持引用稳定，避免依赖 lyricsResult 的 remember 反复重建。 */
 private val NoLyrics = LyricsResult(emptyList(), false, "尚未加载")
+
+/** Android 11+ 需要「所有文件访问权限」才能读取歌曲旁边的 .lrc / .ttml；更低版本靠存储权限即可。 */
+private fun hasAllFilesAccess(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.R || android.os.Environment.isExternalStorageManager()
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -172,6 +177,8 @@ fun SonicMixPlayerUi(
     }
     val uiScope = rememberCoroutineScope()
     var lyricsReload by remember { mutableIntStateOf(0) }
+    // 点「刷新歌词」时置 true：跳过预载与本地缓存，重新走一遍所有来源
+    var lyricsForceRefresh by remember { mutableStateOf(false) }
     var lyricsRequestGeneration by remember { mutableIntStateOf(0) }
     // 原始歌词状态 + “这份歌词属于哪一首歌”。真正给界面用的 lyricsResult / lyricsLoading 在下面派生，
     // 保证切歌的第一帧（加载协程还没来得及清空）也绝不会把上一首的歌词显示到新歌上。
@@ -214,6 +221,20 @@ fun SonicMixPlayerUi(
     var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
     var showTranslation by remember { mutableStateOf(preferences.getBoolean("lyrics_translation", true)) }
     var onlineLyricsEnabled by remember { mutableStateOf(preferences.getBoolean("lyrics_online_enabled", true)) }
+    var lyricsSourceMode by remember {
+        mutableStateOf(LyricsSourceMode.fromKey(preferences.getString("lyrics_source_mode", null)))
+    }
+    // 「所有文件访问权限」：Android 11+ 不授予就读不到同目录的 .lrc / .ttml 文件
+    var allFilesAccess by remember { mutableStateOf(hasAllFilesAccess()) }
+    DisposableEffect(context) {
+        val owner = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<androidx.lifecycle.LifecycleOwner>().firstOrNull()
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) allFilesAccess = hasAllFilesAccess()
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
     var miniSubtitleMode by remember {
         mutableStateOf(preferences.getString("mini_subtitle_mode", "artist") ?: "artist")
     }
@@ -240,11 +261,11 @@ fun SonicMixPlayerUi(
     val next = tracks.getOrNull(nextIndex)
     val upcomingQueue = if (queuePosition >= 0) displayOrder.drop(queuePosition + 1) else displayOrder
     // 当前曲目播放时预载下一首歌词；结果按曲目身份绑定，队列变化不会串歌。
-    LaunchedEffect(next?.id, next?.filePath, onlineLyricsEnabled) {
+    LaunchedEffect(next?.id, next?.filePath, onlineLyricsEnabled, lyricsSourceMode, allFilesAccess) {
         val upcoming = next
         if (upcoming != null) {
             withContext(Dispatchers.IO) {
-                LyricsRepository.preload(context, upcoming, allowOnline = onlineLyricsEnabled)
+                LyricsRepository.preload(context, upcoming, allowOnline = onlineLyricsEnabled, mode = lyricsSourceMode)
             }
         }
     }
@@ -287,19 +308,26 @@ fun SonicMixPlayerUi(
     }
     val lyricsResult by lyricsResultState
     val lyricsLoading by lyricsLoadingState
-    LaunchedEffect(current?.id, lyricsReload, onlineLyricsEnabled) {
+    LaunchedEffect(current?.id, lyricsReload, onlineLyricsEnabled, lyricsSourceMode, allFilesAccess) {
         // 请求代次用于隔离被取消但仍在执行阻塞网络读取的旧请求，防止旧请求提前关闭新请求的 loading / 覆盖新结果。
         val requestGeneration = ++lyricsRequestGeneration
         val track = current
         // 有预载结果时直接沿用，切歌首帧即可显示新歌歌词，不闪空白也不串歌。
-        val prefetched = track?.let { LyricsRepository.peekPreloaded(it) }
+        val forceRefresh = lyricsForceRefresh
+        lyricsForceRefresh = false
+        val prefetched = if (forceRefresh) null else track?.let { LyricsRepository.peekPreloaded(it) }
         lyricsOwnerId = track?.id ?: Long.MIN_VALUE
         lyricsRaw = prefetched ?: NoLyrics
         lyricsRawLoading = track != null && prefetched == null
         try {
             if (track != null) {
                 val loaded = withContext(Dispatchers.IO) {
-                    LyricsRepository.load(context, track, allowOnline = onlineLyricsEnabled)
+                    LyricsRepository.load(
+                        context, track,
+                        allowOnline = onlineLyricsEnabled,
+                        mode = lyricsSourceMode,
+                        forceRefresh = forceRefresh
+                    )
                 }
                 if (requestGeneration == lyricsRequestGeneration) lyricsRaw = loaded
             }
@@ -1009,7 +1037,7 @@ fun SonicMixPlayerUi(
                         preferences.edit().putString("mini_subtitle_mode", nextMode).apply()
                     },
                     onBack = { showLyrics = false },
-                    onReload = { lyricsReload++ },
+                    onReload = { lyricsForceRefresh = true; lyricsReload++ },
                     onSeek = onSeek,
                     onTogglePlayback = onTogglePlayback,
                 )
@@ -1308,13 +1336,80 @@ fun SonicMixPlayerUi(
                             SettingsSwitchRow(
                                 icon = Icons.Rounded.CloudDownload,
                                 title = "网络歌词源",
-                                description = "开启后在内嵌歌词、本地 LRC 和缓存均未命中时，从 LRCLIB / 网易云获取；关闭后不发起网络请求",
+                                description = "开启后在内嵌歌词、本地 LRC 和缓存均未命中时，从 AMLL TTML DB / 网易云 / LRCLIB 获取；关闭后不发起网络请求",
                                 checked = onlineLyricsEnabled,
                                 onCheckedChange = {
                                     onlineLyricsEnabled = it
                                     preferences.edit().putBoolean("lyrics_online_enabled", it).apply()
                                 }
                             )
+                            if (onlineLyricsEnabled) {
+                                Text(
+                                    "歌词来源", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp,
+                                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp)
+                                )
+                                LyricsSourceMode.values().forEach { option ->
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                if (lyricsSourceMode != option) {
+                                                    lyricsSourceMode = option
+                                                    preferences.edit().putString("lyrics_source_mode", option.key).apply()
+                                                    LyricsRepository.clearPreloaded()
+                                                }
+                                            }
+                                            .padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(
+                                            selected = lyricsSourceMode == option,
+                                            onClick = {
+                                                if (lyricsSourceMode != option) {
+                                                    lyricsSourceMode = option
+                                                    preferences.edit().putString("lyrics_source_mode", option.key).apply()
+                                                    LyricsRepository.clearPreloaded()
+                                                }
+                                            },
+                                        )
+                                        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                                            Text(option.label, color = TextMain, fontSize = 13.sp)
+                                            Text(option.hint, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+                                        }
+                                    }
+                                }
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled = !allFilesAccess) {
+                                            val intent = android.content.Intent(
+                                                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                Uri.parse("package:${context.packageName}")
+                                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            runCatching { context.startActivity(intent) }.onFailure {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.FolderOpen, null, tint = DeckB, modifier = Modifier.size(22.dp))
+                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                        Text("读取同目录 .lrc / .ttml 歌词文件", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                        Text(
+                                            if (allFilesAccess) "已授权：会读取与歌曲同名的 LRC / TTML 文件"
+                                            else "未授权：Android 11+ 默认读不到歌曲旁边的歌词文件。点这里开启「所有文件访问权限」",
+                                            color = Muted, fontSize = 10.sp, lineHeight = 14.sp
+                                        )
+                                    }
+                                    if (!allFilesAccess) Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
+                                }
+                            }
                         }
                         Spacer(Modifier.height(24.dp))
                         Text("播放动效", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
