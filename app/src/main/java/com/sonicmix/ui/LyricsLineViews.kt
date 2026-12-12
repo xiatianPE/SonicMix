@@ -289,11 +289,14 @@ private class WordBlock(
         runs.forEach { run ->
             val duration = (run.endMs - run.startMs).coerceAtLeast(1L)
             val p = ((now - run.startMs).toFloat() / duration).coerceIn(0f, 1f)
-            // 上浮按“时间”走：字一开唱就抬起（至少 320ms，最多 700ms），不会因为字短而突然跳一下
+            // 普通字不再逐字上浮：每个字各自抬高会让一行的基线参差不齐（“断层”）。
+            // 只有长音字符才会浮起；LYRIC_WORD_LIFT_DP 想恢复整字上浮可以调大。
             val liftDur = (duration * 0.9f).coerceIn(320f, 700f)
             val liftT = if (now <= run.startMs) 0f else easeOutCubic((now - run.startMs) / liftDur)
             val lift = -liftMax * liftT * activeness
-            val edge = (run.layout.size.height * 0.5f).coerceAtLeast(10.dp.toPx())
+            // 扫光边缘宽度跟字宽成比例（短字边缘窄），否则单个汉字大半都落在渐变带里，要扫到最后才变白
+            val edgeMax = maxOf(run.layout.size.height * 0.3f, 6.dp.toPx())
+            val edge = (run.width * 0.3f).coerceIn(5.dp.toPx(), edgeMax)
 
             val chars = run.chars
             if (chars != null && now >= run.startMs - 40L) {
@@ -349,7 +352,7 @@ private class WordBlock(
                 glow = if (t < 1f) smooth01(t) else (1f - (now - (cs + perChar)) / LYRIC_EMPHASIS_FADE_MS).coerceIn(0f, 1f)
                 glow *= activeness
             }
-            val extraLift = -liftMax * 1.4f * glow
+            val extraLift = -LYRIC_EMPHASIS_LIFT_DP.dp.toPx() * glow
             val grow = 1f + 0.07f * glow
             val shadow = if (glow > 0.02f) {
                 Shadow(color = bright.copy(alpha = 0.6f * glow), offset = Offset.Zero, blurRadius = glowRadius * glow)

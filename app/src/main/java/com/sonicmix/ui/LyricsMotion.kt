@@ -47,7 +47,10 @@ internal const val LYRIC_ANCHOR = 0.22f
 internal const val LYRIC_WORD_LEAD_MS = 120L
 
 /** 唱到的字上浮多少 dp（按时间 ease-out 抬起，整行失焦后一起落回）。 */
-internal const val LYRIC_WORD_LIFT_DP = 2.8f
+internal const val LYRIC_WORD_LIFT_DP = 0f
+
+/** 长音字符的波浪上浮高度（dp）。 */
+internal const val LYRIC_EMPHASIS_LIFT_DP = 3.5f
 
 /** 长音强调：字唱多久算“长音”、最多拆几个字符、唱完后光晕收回要多久（毫秒）。 */
 internal const val LYRIC_EMPHASIS_MIN_MS = 1_000L
