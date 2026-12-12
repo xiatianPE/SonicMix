@@ -17,7 +17,7 @@ internal object EmbeddedLyricsParser {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, track.uri)
-            val raw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LYRICS)
+            val raw = retriever.extractMetadata("lyrics")
                 ?.trim()?.takeIf { it.isNotEmpty() } ?: return null
             parse(raw)
         } catch (_: Exception) {
