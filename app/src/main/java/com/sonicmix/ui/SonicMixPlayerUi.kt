@@ -1330,15 +1330,16 @@ fun SonicMixPlayerUi(
                         Spacer(Modifier.height(10.dp))
                         if (settingsPage == null) {
                             val categories = listOf(
-                                Triple("library", "曲库管理", "扫描音乐、文件访问权限", Icons.Rounded.LibraryMusic),
-                                Triple("appearance", "外观与个性化", "主题、封面动画、流光背景", Icons.Rounded.Palette),
-                                Triple("lyrics", "歌词与字幕", "歌词显示、在线歌词来源", Icons.Rounded.Subtitles),
-                                Triple("audio", "播放与音频", "自动音量、输出设备与格式", Icons.Rounded.GraphicEq),
-                                Triple("decoder", "解码与性能", "解码器模式与设备能力", Icons.Rounded.Memory),
-                                Triple("diagnostics", "开发者与诊断", "调试工具、运行日志", Icons.Rounded.Terminal)
+                                "library" to Triple("曲库管理", "扫描音乐、文件访问权限", Icons.Rounded.LibraryMusic),
+                                "appearance" to Triple("外观与个性化", "主题、封面动画、流光背景", Icons.Rounded.Palette),
+                                "lyrics" to Triple("歌词与字幕", "歌词显示、在线歌词来源", Icons.Rounded.Subtitles),
+                                "audio" to Triple("播放与音频", "自动音量、输出设备与格式", Icons.Rounded.GraphicEq),
+                                "decoder" to Triple("解码与性能", "解码器模式与设备能力", Icons.Rounded.Memory),
+                                "diagnostics" to Triple("开发者与诊断", "调试工具、运行日志", Icons.Rounded.Terminal)
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                categories.forEach { (key, title, description, icon) ->
+                                categories.forEach { (key, details) ->
+                                    val (title, description, icon) = details
                                     SurfacePanel(
                                         Modifier.fillMaxWidth(),
                                         contentPadding = 16.dp,
