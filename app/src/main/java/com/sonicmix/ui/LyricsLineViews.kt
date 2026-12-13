@@ -176,7 +176,7 @@ private class WordBlock(
             }
             for (i in group) {
                 val w = ls[i].size.width.toFloat()
-                val chars = if (isEmphasized(specs[i])) buildChars(measurer, specs[i].text, ls[i]) else null
+                val chars = buildChars(measurer, specs[i].text, ls[i])
                 out += WordRun(ls[i], x, row * lineHeight, w, specs[i].startMs, specs[i].endMs, chars)
                 x += w
                 lastRight = x
@@ -301,24 +301,27 @@ private class WordBlock(
             val colorProgress = smooth01(p)
 
             val chars = run.chars
-            if (chars != null && now >= run.startMs - 40L) {
+            if (chars != null && isEmphasized(specsForRun(run))) {
                 drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, edge, lift, liftMax, glowRadius)
-                return@forEach
-            }
-
-            val topLeft = Offset(run.x, run.y)
-            when {
-                p <= 0f -> drawText(run.layout, color = dim, topLeft = topLeft + Offset(0f, lift))
-                p >= 1f -> drawText(run.layout, color = sung, topLeft = topLeft + Offset(0f, lift))
-                else -> {
-                    // 柔和的扫光边缘：左边已唱（亮），右边未唱（暗），中间渐变
-                    val head = (run.width + edge) * colorProgress
-                    val brush = Brush.horizontalGradient(
-                        0f to sung, 1f to dim,
-                        startX = head - edge, endX = head,
+            } else if (chars != null) {
+                // 普通逐字：未轮到的字先压暗，轮到时用短促的 ease 曲线从暗灰过渡到亮白；
+                // 已扫过的字保持亮度，不再用整词渐变刷色，避免截图里出现大片半透明灰带。
+                val charCount = chars.size.coerceAtLeast(1)
+                val charSpan = (duration.toFloat() / charCount).coerceAtLeast(1f)
+                val transitionMs = charSpan.coerceIn(90f, 190f)
+                val preSung = bright.copy(alpha = bright.alpha * 0.16f)
+                chars.forEach { ch ->
+                    val charStart = run.startMs + charSpan * ch.index
+                    val progress = ((now - charStart) / transitionMs).coerceIn(0f, 1f)
+                    val color = lerp(preSung, sung, smooth01(progress))
+                    drawText(
+                        ch.layout,
+                        color = color,
+                        topLeft = Offset(run.x + ch.x, run.y + lift),
                     )
-                    drawText(run.layout, brush = brush, topLeft = topLeft + Offset(0f, lift))
                 }
+            } else {
+                drawText(run.layout, color = if (p >= 1f) sung else dim, topLeft = Offset(run.x, run.y + lift))
             }
         }
     }
@@ -327,6 +330,8 @@ private class WordBlock(
      * 长音：整词共用一条扫光，但每个字符各自有一个“波峰”——
      * 波峰扫到时该字符上浮、放大、发光，扫过后约 0.8 秒内慢慢收回。
      */
+    private fun specsForRun(run: WordRun): WordSpec = specs.first { it.startMs == run.startMs && it.endMs == run.endMs }
+
     private fun DrawScope.drawEmphasizedWord(
         run: WordRun,
         chars: List<CharRun>,
