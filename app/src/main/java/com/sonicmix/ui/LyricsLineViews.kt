@@ -301,7 +301,7 @@ private class WordBlock(
             val colorProgress = smooth01(p)
 
             val chars = run.chars
-            if (chars != null && isEmphasized(specsForRun(run))) {
+            if (chars != null && duration >= LYRIC_EMPHASIS_MIN_MS && chars.size in 1..LYRIC_EMPHASIS_MAX_CHARS) {
                 drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, edge, lift, liftMax, glowRadius)
             } else if (chars != null) {
                 // 普通逐字：未轮到的字先压暗，轮到时用短促的 ease 曲线从暗灰过渡到亮白；
@@ -330,8 +330,6 @@ private class WordBlock(
      * 长音：整词共用一条扫光，但每个字符各自有一个“波峰”——
      * 波峰扫到时该字符上浮、放大、发光，扫过后约 0.8 秒内慢慢收回。
      */
-    private fun specsForRun(run: WordRun): WordSpec = specs.first { it.startMs == run.startMs && it.endMs == run.endMs }
-
     private fun DrawScope.drawEmphasizedWord(
         run: WordRun,
         chars: List<CharRun>,
