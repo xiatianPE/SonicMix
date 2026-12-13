@@ -297,15 +297,15 @@ private class WordBlock(
             if (chars != null && duration >= LYRIC_EMPHASIS_MIN_MS && chars.size in 1..LYRIC_EMPHASIS_MAX_CHARS) {
                 drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, edge, lift, liftMax, glowRadius)
             } else if (chars != null) {
-                // 普通逐字：未轮到的字先压暗，轮到时用短促的 ease 曲线从暗灰过渡到亮白；
-                // 已扫过的字保持亮度，不再用整词渐变刷色，避免截图里出现大片半透明灰带。
-                val charCount = chars.size.coerceAtLeast(1)
-                val charSpan = (duration.toFloat() / charCount).coerceAtLeast(1f)
-                val transitionMs = charSpan.coerceIn(90f, 190f)
+                // 连续扫光：每帧直接用原始单词进度定位扫光头，字符颜色按横向距离连续插值。
+                // 过渡宽度约为一个字符，不再逐字定时跳变，避免顿挫和播放时间漂移。
+                val head = run.width * p
                 val preSung = bright.copy(alpha = bright.alpha * 0.16f)
                 chars.forEach { ch ->
-                    val charStart = run.startMs + charSpan * ch.index
-                    val progress = ((now - charStart) / transitionMs).coerceIn(0f, 1f)
+                    val charWidth = ch.layout.size.width.toFloat().coerceAtLeast(1f)
+                    val charCenter = ch.x + charWidth * 0.5f
+                    val feather = (charWidth * 1.6f).coerceAtLeast(4.dp.toPx())
+                    val progress = ((head - charCenter + feather * 0.5f) / feather).coerceIn(0f, 1f)
                     val color = lerp(preSung, sung, smooth01(progress))
                     drawText(
                         ch.layout,
