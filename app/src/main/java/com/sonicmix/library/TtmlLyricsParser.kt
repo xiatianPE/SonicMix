@@ -55,7 +55,12 @@ internal object TtmlLyricsParser {
         findAll(root, "p", paragraphs)
 
         val lines = ArrayList<LyricLine>()
-        var firstAgent: String? = null
+        // 对唱分区（和 Apple Music 一致）：v1 在左，其余歌手（v2、v3…）在右；
+        // 文件里没有 v1 时，第一个出现的歌手在左。v1000 之类是背景人声，不参与分区。
+        val agents = paragraphs.mapNotNull { para ->
+            para.attrs["agent"]?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("v1000") }
+        }
+        val leftAgent = agents.firstOrNull { it.equals("v1", ignoreCase = true) } ?: agents.firstOrNull()
         for (p in paragraphs) {
             val collector = Collector()
             walk(p, collector, inBg = false)
@@ -68,8 +73,8 @@ internal object TtmlLyricsParser {
             shiftIfRelative(collector.bg, paragraphBegin)
 
             val agent = p.attrs["agent"]?.trim()?.takeIf { it.isNotEmpty() }
-            if (firstAgent == null && agent != null && !agent.startsWith("v1000")) firstAgent = agent
-            val alignEnd = agent != null && firstAgent != null && agent != firstAgent && !agent.startsWith("v1000")
+            val alignEnd = agent != null && leftAgent != null && !agent.startsWith("v1000") &&
+                !agent.equals(leftAgent, ignoreCase = true)
 
             val words = ArrayList<LyricWord>(collector.main)
             if (collector.bg.isNotEmpty()) {
