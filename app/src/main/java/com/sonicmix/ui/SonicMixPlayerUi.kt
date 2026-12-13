@@ -247,6 +247,7 @@ fun SonicMixPlayerUi(
         mutableStateOf(preferences.getString("mini_subtitle_mode", "artist") ?: "artist")
     }
     var showSubtitleOptions by rememberSaveable { mutableStateOf(false) }
+    var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
     var flowMotion by remember { mutableStateOf(preferences.getBoolean("flow_motion", true)) }
     var themeMode by remember { mutableStateOf(ThemeMode.fromName(preferences.getString("theme_mode", null))) }
     val audioPreferences = remember(context) {
@@ -1303,14 +1304,59 @@ fun SonicMixPlayerUi(
                             .padding(horizontal = 20.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GlassIconButton(Icons.Rounded.ArrowBack, "返回", { showSettings = false })
+                            GlassIconButton(
+                                if (settingsPage == null) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
+                                if (settingsPage == null) "关闭设置" else "返回设置",
+                                { if (settingsPage == null) showSettings = false else settingsPage = null }
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("设置", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                                Text("SONICMIX PREFERENCES", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
+                                Text(
+                                    when (settingsPage) {
+                                        "library" -> "曲库管理"
+                                        "appearance" -> "外观与个性化"
+                                        "lyrics" -> "歌词与字幕"
+                                        "audio" -> "播放与音频"
+                                        "decoder" -> "解码与性能"
+                                        "diagnostics" -> "开发者与诊断"
+                                        else -> "设置"
+                                    },
+                                    color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold
+                                )
+                                Text(if (settingsPage == null) "SONICMIX PREFERENCES" else "PREFERENCES",
+                                    color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
                             }
                         }
                         Spacer(Modifier.height(10.dp))
+                        if (settingsPage == null) {
+                            val categories = listOf(
+                                Triple("library", "曲库管理", "扫描音乐、文件访问权限", Icons.Rounded.LibraryMusic),
+                                Triple("appearance", "外观与个性化", "主题、封面动画、流光背景", Icons.Rounded.Palette),
+                                Triple("lyrics", "歌词与字幕", "歌词显示、在线歌词来源", Icons.Rounded.Subtitles),
+                                Triple("audio", "播放与音频", "自动音量、输出设备与格式", Icons.Rounded.GraphicEq),
+                                Triple("decoder", "解码与性能", "解码器模式与设备能力", Icons.Rounded.Memory),
+                                Triple("diagnostics", "开发者与诊断", "调试工具、运行日志", Icons.Rounded.Terminal)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                categories.forEach { (key, title, description, icon) ->
+                                    SurfacePanel(
+                                        Modifier.fillMaxWidth(),
+                                        contentPadding = 16.dp,
+                                        onClick = { settingsPage = key }
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(icon, null, tint = DeckA, modifier = Modifier.size(24.dp))
+                                            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                                                Text(title, color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                                Text(description, color = Muted, fontSize = 11.sp)
+                                            }
+                                            Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+if (settingsPage == "library") {
                         Text("曲库与播放", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
@@ -1325,6 +1371,9 @@ fun SonicMixPlayerUi(
                             HorizontalDivider(color = Hairline)
                         }
                         Spacer(Modifier.height(24.dp))
+                        
+                        }
+                        if (settingsPage == "appearance") {
                         Text("主题", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
@@ -1334,6 +1383,9 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(24.dp))
+                        
+                        }
+                        if (settingsPage == "lyrics") {
                         Text("歌词与副标题", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
@@ -1467,6 +1519,9 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(24.dp))
+                        
+                        }
+                        if (settingsPage == "appearance") {
                         Text("播放动效", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
@@ -1487,6 +1542,9 @@ fun SonicMixPlayerUi(
                             )
                         }
                         Spacer(Modifier.height(24.dp))
+                        
+                        }
+                        if (settingsPage == "audio") {
                         Text("音频输出", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
@@ -1610,6 +1668,9 @@ fun SonicMixPlayerUi(
                             Text(outStatus, color = DeckB, fontWeight = FontWeight.Medium, fontSize = 12.sp)
                         }
                         Spacer(Modifier.height(18.dp))
+                        
+                        }
+                        if (settingsPage == "diagnostics") {
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp, onClick = { showDeveloper = true }) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Tune, null, tint = DeckA)
@@ -1657,6 +1718,9 @@ fun SonicMixPlayerUi(
                             )
                         }
                         Spacer(Modifier.height(18.dp))
+                        
+                        }
+                        if (settingsPage == "decoder") {
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Text("解码器选择", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Text("切换后对之后新启动的解码任务生效；已开始预解码的下一首不会中途切换。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
@@ -1718,6 +1782,8 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(24.dp))
+                        
+                        }
                         Text("预增益会在现有限幅器之前应用；遇到峰值过高的片段时，限幅器会自动控制峰值。", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
                         Spacer(Modifier.height(28.dp))
                     }
