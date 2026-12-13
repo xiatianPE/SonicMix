@@ -305,17 +305,11 @@ internal fun LyricsScreen(
                 )
             }
 
-            Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    when {
-                        loading -> "正在获取歌词…"
-                        result.isEmpty -> result.source.takeIf { it.isNotBlank() && it != "尚未加载" } ?: "暂时没有匹配到歌词"
-                        else -> result.source
-                    },
-                    color = Muted,
-                    fontSize = 10.sp,
-                    modifier = Modifier.weight(1f)
-                )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 AnimatedVisibility(
                     visible = userBrowsing && synced,
                     enter = fadeIn(tween(200)) + scaleIn(initialScale = .85f, animationSpec = tween(200)),
