@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
@@ -300,7 +301,7 @@ private class WordBlock(
                 // 连续扫光：每帧直接用原始单词进度定位扫光头，字符颜色按横向距离连续插值。
                 // 过渡宽度约为一个字符，不再逐字定时跳变，避免顿挫和播放时间漂移。
                 val head = run.width * p
-                val preSung = bright.copy(alpha = bright.alpha * 0.16f)
+                val preSung = dim
                 chars.forEach { ch ->
                     val charWidth = ch.layout.size.width.toFloat().coerceAtLeast(1f)
                     val charCenter = ch.x + charWidth * 0.5f
@@ -339,25 +340,22 @@ private class WordBlock(
     ) {
         val duration = (run.endMs - run.startMs).coerceAtLeast(1L).toFloat()
         val n = chars.size.coerceAtLeast(1)
-        val waveSpan = duration * 0.55f                     // 波峰从第一个字符走到最后一个字符用的时间
-        val perChar = (duration - waveSpan).coerceAtLeast(420f)  // 单个字符“升到顶”要多久
+        val charSpan = duration / n
         val head = (run.width + edge) * p
         chars.forEachIndexed { k, ch ->
-            val cs = run.startMs + waveSpan * (k.toFloat() / n)
-            val t = (now - cs) / perChar
-            var glow = 0f
-            if (t > 0f) {
-                glow = if (t < 1f) smooth01(t) else (1f - (now - (cs + perChar)) / LYRIC_EMPHASIS_FADE_MS).coerceIn(0f, 1f)
-                glow *= activeness
-            }
+            // 每个字符只在自己的时间片内发光；时间片结束立即归零，不把上一字的高光拖到下一字。
+            val charStart = run.startMs + charSpan * k
+            val local = ((now - charStart) / charSpan.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val pulse = sin(PI.toFloat() * local).coerceAtLeast(0f)
+            val glow = pulse * activeness
             val extraLift = -LYRIC_EMPHASIS_LIFT_DP.dp.toPx() * glow
-            val grow = 1f + 0.07f * glow
+            val grow = 1f + 0.055f * glow
             val shadow = if (glow > 0.02f) {
-                Shadow(color = bright.copy(alpha = 0.6f * glow), offset = Offset.Zero, blurRadius = glowRadius * glow)
+                Shadow(color = bright.copy(alpha = 0.42f * glow), offset = Offset.Zero, blurRadius = glowRadius * 0.65f * glow)
             } else null
             val topLeft = Offset(run.x + ch.x, run.y)
-            val pivot = Offset(topLeft.x + ch.layout.size.width / 2f, topLeft.y + ch.layout.size.height / 2f)
-            // 渐变在“字符局部坐标”里，要减去字符在整词里的偏移，保证整词的扫光是连续的
+            val charWidth = ch.layout.size.width.toFloat().coerceAtLeast(1f)
+            val pivot = Offset(topLeft.x + charWidth / 2f, topLeft.y + ch.layout.size.height / 2f)
             val brush = when {
                 p <= 0f -> null
                 p >= 1f -> null
@@ -366,14 +364,22 @@ private class WordBlock(
                     startX = head - edge - ch.x, endX = head - ch.x,
                 )
             }
-            withTransform({
-                translate(0f, wordLift + extraLift)
-                if (grow != 1f) scale(grow, grow, pivot)
-            }) {
-                when {
-                    brush != null -> drawText(ch.layout, brush = brush, topLeft = topLeft, shadow = shadow)
-                    p >= 1f -> drawText(ch.layout, color = sung, topLeft = topLeft, shadow = shadow)
-                    else -> drawText(ch.layout, color = dim, topLeft = topLeft, shadow = shadow)
+            // 阴影裁切到当前字符的绘制盒，避免溢出污染相邻字符的独立高光。
+            clipRect(
+                left = topLeft.x,
+                top = topLeft.y - glowRadius,
+                right = topLeft.x + charWidth,
+                bottom = topLeft.y + ch.layout.size.height + glowRadius,
+            ) {
+                withTransform({
+                    translate(0f, wordLift + extraLift)
+                    if (grow != 1f) scale(grow, grow, pivot)
+                }) {
+                    when {
+                        brush != null -> drawText(ch.layout, brush = brush, topLeft = topLeft, shadow = shadow)
+                        p >= 1f -> drawText(ch.layout, color = sung, topLeft = topLeft, shadow = shadow)
+                        else -> drawText(ch.layout, color = dim, topLeft = topLeft, shadow = shadow)
+                    }
                 }
             }
         }
