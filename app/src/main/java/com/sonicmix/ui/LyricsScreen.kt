@@ -116,6 +116,8 @@ import kotlin.math.abs
 import kotlin.math.min
 
 private val LyricTextColor: Color @Composable get() = TextMain
+/** 对唱时，每位歌手的歌词在对侧留出的空白宽度。 */
+private val DUET_INDENT = 44.dp
 
 /** 歌词字体：大号粗体、紧字距，和 Apple Music 的歌词排版一致。 */
 private val LyricTextStyle = TextStyle(
@@ -181,6 +183,8 @@ internal fun LyricsScreen(
     val hazeState = remember { HazeState() }
     val lines = result.lines
     val synced = result.synced
+    // 对唱歌曲：左右分区（第二位歌手整体靠右，两侧各留出一段空白，像 Apple Music 那样错开）
+    val duet = remember(result) { result.lines.any { it.alignEnd } }
     // 在歌词页内部直接读取独立 StateFlow，播放状态变化会明确触发此页面重组。
     val playing = isPlaying.value
 
@@ -384,7 +388,9 @@ internal fun LyricsScreen(
                                 index = index,
                                 line = line,
                                 nextLineStartMs = lines.getOrNull(index + 1)?.timeMs,
+                                nextAlignEnd = lines.getOrNull(index + 1)?.alignEnd == true,
                                 synced = synced,
+                                duet = duet,
                                 showTranslation = showTranslation,
                                 activeIndex = activeIndex,
                                 focus = focus,
@@ -443,7 +449,9 @@ private fun LyricsLineItem(
     index: Int,
     line: LyricLine,
     nextLineStartMs: Long?,
+    nextAlignEnd: Boolean,
     synced: Boolean,
+    duet: Boolean,
     showTranslation: Boolean,
     activeIndex: State<Int>,
     focus: Animatable<Float, AnimationVector1D>,
@@ -535,7 +543,11 @@ private fun LyricsLineItem(
                 if (p > .01f) drawRoundRect(Color.White.copy(alpha = .11f * p), cornerRadius = CornerRadius(18.dp.toPx()))
             }
             .clickable(interactionSource = interaction, indication = null, enabled = synced, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 9.dp)
+            .padding(
+                start = 10.dp + if (duet && line.alignEnd) DUET_INDENT else 0.dp,
+                end = 10.dp + if (duet && !line.alignEnd) DUET_INDENT else 0.dp,
+                top = 9.dp, bottom = 9.dp,
+            )
     ) {
         if (wordSynced) {
             WordSyncedText(
@@ -620,6 +632,7 @@ private fun LyricsLineItem(
                 activeIndex = activeIndex,
                 smoothPos = smoothPos,
                 color = bright,
+                alignEnd = duet && nextAlignEnd,
             )
         }
     }

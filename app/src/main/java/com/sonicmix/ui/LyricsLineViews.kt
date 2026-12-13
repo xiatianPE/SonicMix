@@ -71,7 +71,8 @@ private fun buildWordSpecs(line: LyricLine, nextLineStartMs: Long?): List<WordSp
         val rawEnd = when {
             w.durationMs > 0L -> w.timeMs + w.durationMs
             next != null -> next.timeMs
-            else -> minOf(nextLineStartMs ?: Long.MAX_VALUE, w.timeMs + 1_000L)
+            // 文件没给时长：只是估算，取 900ms（低于长音阈值），免得每行末尾都被当成长音
+            else -> minOf(nextLineStartMs ?: Long.MAX_VALUE, w.timeMs + 900L)
         }
         val space = when {
             next == null -> false
@@ -87,8 +88,21 @@ private fun buildWordSpecs(line: LyricLine, nextLineStartMs: Long?): List<WordSp
 private fun canBreakAfter(specs: List<WordSpec>, i: Int): Boolean {
     val a = specs[i]
     val b = specs.getOrNull(i + 1) ?: return true
-    return a.spaceAfter || !(isLatinWordChar(a.text.last()) && isLatinWordChar(b.text.first()))
+    if (a.spaceAfter) return true
+    if (isLatinWordChar(a.text.last()) && isLatinWordChar(b.text.first())) return false
+    // 日文 / 中文禁则：标点、长音符、小假名不能出现在行首；开括号、开引号不能出现在行尾
+    if (b.text.first() in LINE_START_FORBIDDEN) return false
+    if (a.text.last() in LINE_END_FORBIDDEN) return false
+    return true
 }
+
+/** 不能出现在行首的字符（句读、闭括号、长音符“ー”、小假名、促音等）。 */
+private const val LINE_START_FORBIDDEN =
+    "、。，．,.！？!?：；:;…‥・）)]｝}」』】〕〉》〗”’々ーゝゞヽヾ〜～" +
+        "ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ"
+
+/** 不能出现在行尾的字符（开括号、开引号）。 */
+private const val LINE_END_FORBIDDEN = "（([｛{「『【〔〈《〖“‘"
 
 private fun easeOutCubic(x: Float): Float {
     val t = 1f - x.coerceIn(0f, 1f)
@@ -117,6 +131,11 @@ private class WordBlock(
     private var lastWidth = -1
     var runs: List<WordRun> = emptyList()
         private set
+    /**
+     * 唯一允许做“长音高光”（逐字符波浪 + 发光）的字：整行最后一个带文字的字 / 词。
+     * 行中间的字不管多长都只做普通扫光，画面不会到处都在发光。
+     */
+    private var emphasisIndex: Int = -1
     var height: Int = 0
         private set
     /** 单行模式下整行内容的总宽度（用于横向滚动）。 */
@@ -194,6 +213,7 @@ private class WordBlock(
             }
         }
         runs = out
+        emphasisIndex = specs.indexOfLast { sp -> sp.text.any { it.isLetterOrDigit() } }
         height = ceil((row + 1) * lineHeight).toInt()
         return height
     }
@@ -281,7 +301,7 @@ private class WordBlock(
         liftMax: Float,
         glowRadius: Float,
     ) {
-        runs.forEach { run ->
+        runs.forEachIndexed { runIndex, run ->
             val duration = (run.endMs - run.startMs).coerceAtLeast(1L)
             val p = ((now - run.startMs).toFloat() / duration).coerceIn(0f, 1f)
             // 普通字不再逐字上浮：每个字各自抬高会让一行的基线参差不齐（“断层”）。
@@ -295,7 +315,9 @@ private class WordBlock(
             val edge = (run.width * 0.38f).coerceIn(6.dp.toPx(), edgeMax)
 
             val chars = run.chars
-            if (chars != null && duration >= LYRIC_EMPHASIS_MIN_MS && chars.size in 1..LYRIC_EMPHASIS_MAX_CHARS) {
+            if (chars != null && runIndex == emphasisIndex &&
+                duration >= LYRIC_EMPHASIS_MIN_MS && chars.size in 1..LYRIC_EMPHASIS_MAX_CHARS
+            ) {
                 drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, edge, lift, liftMax, glowRadius)
             } else if (chars != null) {
                 // 连续扫光：每帧直接用原始单词进度定位扫光头，字符颜色按横向距离连续插值。
@@ -493,6 +515,8 @@ internal fun InterludeDots(
     activeIndex: State<Int>,
     smoothPos: () -> Long,
     color: Color,
+    /** 下一句是不是右侧歌手（对唱）：是的话圆点靠右，提示“接下来轮到右边唱”。 */
+    alignEnd: Boolean = false,
 ) {
     val show by remember(index, startMs, endMs) {
         derivedStateOf {
@@ -517,15 +541,18 @@ internal fun InterludeDots(
         val breath = 1f + .10f * sin(now / 1000f * (2f * PI.toFloat() / 3f))
         val scale = appear * (.7f + .3f * tail) * breath
         val r = 6.dp.toPx()
-        val gap = 22.dp.toPx()
+        val gap = 20.dp.toPx()
         val cy = size.height / 2f
-        val centerX = 10.dp.toPx() + r + gap
+        // 圆点组的左边缘和歌词文字的左边缘（对唱右侧则是右边缘）对齐，缩放 / 呼吸都以这条边为基准，
+        // 不再向两边“漂”。以前整体多缩进了 10dp，看起来和歌词对不上。
+        val groupW = (2f * gap + 2f * r) * scale
+        val left = if (alignEnd) size.width - groupW else 0f
         for (k in 0..2) {
             val lit = (p * 3f - k).coerceIn(0f, 1f)
             drawCircle(
                 color = color.copy(alpha = (.30f + .70f * lit) * appear * tail),
                 radius = r * scale,
-                center = Offset(centerX + (k - 1) * gap * scale, cy),
+                center = Offset(left + (r + k * gap) * scale, cy),
             )
         }
     }
