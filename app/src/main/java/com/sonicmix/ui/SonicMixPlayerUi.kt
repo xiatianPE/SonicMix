@@ -247,6 +247,7 @@ fun SonicMixPlayerUi(
         mutableStateOf(preferences.getString("mini_subtitle_mode", "artist") ?: "artist")
     }
     var showSubtitleOptions by rememberSaveable { mutableStateOf(false) }
+    var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
     var flowMotion by remember { mutableStateOf(preferences.getBoolean("flow_motion", true)) }
     var themeMode by remember { mutableStateOf(ThemeMode.fromName(preferences.getString("theme_mode", null))) }
     val audioPreferences = remember(context) {
@@ -1303,14 +1304,59 @@ fun SonicMixPlayerUi(
                             .padding(horizontal = 20.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GlassIconButton(Icons.Rounded.ArrowBack, "返回", { showSettings = false })
+                            GlassIconButton(
+                                if (settingsPage == null) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
+                                if (settingsPage == null) "关闭设置" else "返回设置",
+                                { if (settingsPage == null) showSettings = false else settingsPage = null }
+                            )
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("设置", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                                Text("SONICMIX PREFERENCES", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
+                                Text(
+                                    when (settingsPage) {
+                                        "library" -> "曲库管理"
+                                        "appearance" -> "外观与个性化"
+                                        "lyrics" -> "歌词与字幕"
+                                        "audio" -> "播放与音频"
+                                        "decoder" -> "解码与性能"
+                                        "diagnostics" -> "开发者与诊断"
+                                        else -> "设置"
+                                    },
+                                    color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold
+                                )
+                                Text(if (settingsPage == null) "SONICMIX PREFERENCES" else "PREFERENCES",
+                                    color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
                             }
                         }
                         Spacer(Modifier.height(10.dp))
+                        if (settingsPage == null) {
+                            val categories = listOf(
+                                Triple("library", "曲库管理", "扫描音乐、文件访问权限", Icons.Rounded.LibraryMusic),
+                                Triple("appearance", "外观与个性化", "主题、封面动画、流光背景", Icons.Rounded.Palette),
+                                Triple("lyrics", "歌词与字幕", "歌词显示、在线歌词来源", Icons.Rounded.Subtitles),
+                                Triple("audio", "播放与音频", "自动音量、输出设备与格式", Icons.Rounded.GraphicEq),
+                                Triple("decoder", "解码与性能", "解码器模式与设备能力", Icons.Rounded.Memory),
+                                Triple("diagnostics", "开发者与诊断", "调试工具、运行日志", Icons.Rounded.Terminal)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                categories.forEach { (key, title, description, icon) ->
+                                    SurfacePanel(
+                                        Modifier.fillMaxWidth(),
+                                        contentPadding = 16.dp,
+                                        onClick = { settingsPage = key }
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(icon, null, tint = DeckA, modifier = Modifier.size(24.dp))
+                                            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                                                Text(title, color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                                Text(description, color = Muted, fontSize = 11.sp)
+                                            }
+                                            Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+if (settingsPage == "library") {
                         Text("曲库与播放", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
@@ -1325,15 +1371,34 @@ fun SonicMixPlayerUi(
                             HorizontalDivider(color = Hairline)
                         }
                         Spacer(Modifier.height(24.dp))
+                        
+                        }
+                        if (settingsPage == "appearance") {
                         Text("主题", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            ThemeModeSelector(themeMode) {
-                                themeMode = it
-                                preferences.edit().putString("theme_mode", it.name).apply()
-                            }
+                            SettingsDropdownRow(
+                                title = "主题模式",
+                                selectedLabel = when (themeMode) {
+                                    ThemeMode.LIGHT -> "浅色"
+                                    ThemeMode.DARK -> "深色"
+                                    else -> "跟随系统"
+                                },
+                                options = listOf(
+                                    ThemeMode.SYSTEM to "跟随系统",
+                                    ThemeMode.LIGHT to "浅色",
+                                    ThemeMode.DARK to "深色"
+                                ),
+                                onSelected = {
+                                    themeMode = it
+                                    preferences.edit().putString("theme_mode", it.name).apply()
+                                }
+                            )
                         }
                         Spacer(Modifier.height(24.dp))
+                        
+                        }
+                        if (settingsPage == "lyrics") {
                         Text("歌词与副标题", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
@@ -1343,50 +1408,15 @@ fun SonicMixPlayerUi(
                                 "translation" to "显示翻译",
                                 "bilingual" to "显示双语",
                             )
-                            val selectedLabel = subtitleOptions.firstOrNull { it.first == miniSubtitleMode }?.second ?: "显示歌手"
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                    .clickable { showSubtitleOptions = !showSubtitleOptions }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Rounded.Subtitles, null, tint = DeckA, modifier = Modifier.size(22.dp))
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text("歌词显示方式", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text(selectedLabel, color = Muted, fontSize = 11.sp)
+                            SettingsDropdownRow(
+                                title = "歌词显示方式",
+                                selectedLabel = subtitleOptions.firstOrNull { it.first == miniSubtitleMode }?.second ?: "显示歌手",
+                                options = subtitleOptions,
+                                onSelected = { mode ->
+                                    miniSubtitleMode = mode
+                                    preferences.edit().putString("mini_subtitle_mode", mode).apply()
                                 }
-                                Icon(if (showSubtitleOptions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, "展开选择", tint = Muted)
-                            }
-                            AnimatedVisibility(
-                                visible = showSubtitleOptions,
-                                enter = androidx.compose.animation.expandVertically(tween(220)) + androidx.compose.animation.fadeIn(tween(180)),
-                                exit = androidx.compose.animation.shrinkVertically(tween(180)) + androidx.compose.animation.fadeOut(tween(120)),
-                            ) {
-                                Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                                    subtitleOptions.forEach { (mode, label) ->
-                                        Row(
-                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                                .clickable {
-                                                    miniSubtitleMode = mode
-                                                    preferences.edit().putString("mini_subtitle_mode", mode).apply()
-                                                    showSubtitleOptions = false
-                                                }
-                                                .padding(vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            RadioButton(
-                                                selected = miniSubtitleMode == mode,
-                                                onClick = {
-                                                    miniSubtitleMode = mode
-                                                    preferences.edit().putString("mini_subtitle_mode", mode).apply()
-                                                    showSubtitleOptions = false
-                                                },
-                                            )
-                                            Text(label, color = TextMain, fontSize = 13.sp)
-                                        }
-                                    }
-                                }
-                            }
+                            )
                             HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
                             SettingsSwitchRow(
                                 icon = Icons.Rounded.CloudDownload,
@@ -1399,39 +1429,19 @@ fun SonicMixPlayerUi(
                                 }
                             )
                             if (onlineLyricsEnabled) {
-                                Text(
-                                    "歌词来源", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp,
-                                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp)
-                                )
-                                LyricsSourceMode.values().forEach { option ->
-                                    Row(
-                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                if (lyricsSourceMode != option) {
-                                                    lyricsSourceMode = option
-                                                    preferences.edit().putString("lyrics_source_mode", option.key).apply()
-                                                    LyricsRepository.clearPreloaded()
-                                                }
-                                            }
-                                            .padding(vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        RadioButton(
-                                            selected = lyricsSourceMode == option,
-                                            onClick = {
-                                                if (lyricsSourceMode != option) {
-                                                    lyricsSourceMode = option
-                                                    preferences.edit().putString("lyrics_source_mode", option.key).apply()
-                                                    LyricsRepository.clearPreloaded()
-                                                }
-                                            },
-                                        )
-                                        Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                                            Text(option.label, color = TextMain, fontSize = 13.sp)
-                                            Text(option.hint, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+                                SettingsDropdownRow(
+                                    title = "歌词来源",
+                                    selectedLabel = lyricsSourceMode.label,
+                                    options = LyricsSourceMode.values().map { it to it.label },
+                                    onSelected = { option ->
+                                        if (lyricsSourceMode != option) {
+                                            lyricsSourceMode = option
+                                            preferences.edit().putString("lyrics_source_mode", option.key).apply()
+                                            LyricsRepository.clearPreloaded()
                                         }
                                     }
-                                }
+                                )
+                                Text(lyricsSourceMode.hint, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
                             }
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                 HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
@@ -1467,6 +1477,9 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(24.dp))
+                        
+                        }
+                        if (settingsPage == "appearance") {
                         Text("播放动效", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
@@ -1487,6 +1500,9 @@ fun SonicMixPlayerUi(
                             )
                         }
                         Spacer(Modifier.height(24.dp))
+                        
+                        }
+                        if (settingsPage == "audio") {
                         Text("音频输出", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
@@ -1517,28 +1533,23 @@ fun SonicMixPlayerUi(
                             Text("播放引擎", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Text("新引擎为唯一播放引擎；输出异常时会在后台自动恢复，并按需回退到 Oboe 后端。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
                             HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                            Text("输出后端", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                            listOf(
-                                "oboe" to "Oboe（低延迟回调）",
-                                "aaudio" to "AAudio（原生低延迟回调）",
-                                "audiotrack" to "AudioTrack（独立高优先级线程）"
-                            ).forEach { (value, label) ->
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            outputBackend = value
-                                            audioPreferences.edit().putString("new_output_backend", value).apply()
-                                        }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(selected = outputBackend == value, onClick = {
-                                        outputBackend = value
-                                        audioPreferences.edit().putString("new_output_backend", value).apply()
-                                    })
-                                    Text(label, color = TextMain, fontSize = 13.sp)
+                            SettingsDropdownRow(
+                                title = "输出后端",
+                                selectedLabel = when (outputBackend) {
+                                    "aaudio" -> "AAudio（原生低延迟回调）"
+                                    "audiotrack" -> "AudioTrack（独立高优先级线程）"
+                                    else -> "Oboe（低延迟回调）"
+                                },
+                                options = listOf(
+                                    "oboe" to "Oboe（低延迟回调）",
+                                    "aaudio" to "AAudio（原生低延迟回调）",
+                                    "audiotrack" to "AudioTrack（独立高优先级线程）"
+                                ),
+                                onSelected = { value ->
+                                    outputBackend = value
+                                    audioPreferences.edit().putString("new_output_backend", value).apply()
                                 }
-                            }
+                            )
                             Spacer(Modifier.height(6.dp))
                             Text("切换在暂停后恢复播放或切歌时生效，不会在播放过程中热切换。", color = DeckB, fontSize = 11.sp)
                         }
@@ -1567,18 +1578,18 @@ fun SonicMixPlayerUi(
                                 color = Muted, fontSize = 11.sp, lineHeight = 16.sp
                             )
                             Spacer(Modifier.height(10.dp))
-                            Text("采样率", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                            listOf(0 to "自动（48 kHz）", 44100 to "44.1 kHz", 48000 to "48 kHz", 96000 to "96 kHz", 192000 to "192 kHz").forEach { (value, label) ->
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                        .clickable { if (outRate != value) { outRate = value; applyOutput() } }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(selected = outRate == value, onClick = { if (outRate != value) { outRate = value; applyOutput() } })
-                                    Text(label, color = TextMain, fontSize = 13.sp)
-                                }
-                            }
+                            SettingsDropdownRow(
+                                title = "采样率",
+                                selectedLabel = when (outRate) {
+                                    44100 -> "44.1 kHz"
+                                    48000 -> "48 kHz"
+                                    96000 -> "96 kHz"
+                                    192000 -> "192 kHz"
+                                    else -> "自动（48 kHz）"
+                                },
+                                options = listOf(0 to "自动（48 kHz）", 44100 to "44.1 kHz", 48000 to "48 kHz", 96000 to "96 kHz", 192000 to "192 kHz"),
+                                onSelected = { value -> if (outRate != value) { outRate = value; applyOutput() } }
+                            )
                             if (!newEngineSelected) {
                                 HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
                                 Text("位深", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
@@ -1610,6 +1621,9 @@ fun SonicMixPlayerUi(
                             Text(outStatus, color = DeckB, fontWeight = FontWeight.Medium, fontSize = 12.sp)
                         }
                         Spacer(Modifier.height(18.dp))
+                        
+                        }
+                        if (settingsPage == "diagnostics") {
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp, onClick = { showDeveloper = true }) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Tune, null, tint = DeckA)
@@ -1657,33 +1671,23 @@ fun SonicMixPlayerUi(
                             )
                         }
                         Spacer(Modifier.height(18.dp))
+                        
+                        }
+                        if (settingsPage == "decoder") {
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Text("解码器选择", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Text("切换后对之后新启动的解码任务生效；已开始预解码的下一首不会中途切换。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
                             Spacer(Modifier.height(10.dp))
-                            DecoderCatalog.Mode.values().forEach { mode ->
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            decoderMode = mode
-                                            audioPreferences.edit().putString(DecoderCatalog.PREF_KEY, mode.name).apply()
-                                        }
-                                        .padding(vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = decoderMode == mode,
-                                        onClick = {
-                                            decoderMode = mode
-                                            audioPreferences.edit().putString(DecoderCatalog.PREF_KEY, mode.name).apply()
-                                        }
-                                    )
-                                    Column(Modifier.weight(1f)) {
-                                        Text(mode.title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                        Text(mode.description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
-                                    }
+                            SettingsDropdownRow(
+                                title = "解码器模式",
+                                selectedLabel = decoderMode.title,
+                                options = DecoderCatalog.Mode.values().map { it to it.title },
+                                onSelected = { mode ->
+                                    decoderMode = mode
+                                    audioPreferences.edit().putString(DecoderCatalog.PREF_KEY, mode.name).apply()
                                 }
-                            }
+                            )
+                            Text(decoderMode.description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
                             HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
                             Row(
                                 Modifier.fillMaxWidth().clickable { showDecoderList = !showDecoderList },
@@ -1718,6 +1722,8 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(24.dp))
+                        
+                        }
                         Text("预增益会在现有限幅器之前应用；遇到峰值过高的片段时，限幅器会自动控制峰值。", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
                         Spacer(Modifier.height(28.dp))
                     }
@@ -1739,4 +1745,50 @@ fun SonicMixPlayerUi(
     }
 }
 
+}
+
+@Composable
+private fun <T> SettingsDropdownRow(
+    title: String,
+    selectedLabel: String,
+    options: List<Pair<T, String>>,
+    onSelected: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = 4.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(selectedLabel, color = Muted, fontSize = 11.sp)
+            }
+            Icon(Icons.Rounded.ExpandMore, contentDescription = "展开选项", tint = Muted)
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier
+                    .background(Color(0xEF20232A), RoundedCornerShape(18.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+            ) {
+                options.forEach { (value, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label, color = TextMain, fontSize = 13.sp) },
+                        onClick = {
+                            onSelected(value)
+                            expanded = false
+                        },
+                        trailingIcon = {
+                            if (label == selectedLabel) Icon(Icons.Rounded.Check, null, tint = DeckA)
+                        }
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = Hairline.copy(alpha = 0.7f))
+    }
 }
