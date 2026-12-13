@@ -1395,50 +1395,15 @@ if (settingsPage == "library") {
                                 "translation" to "显示翻译",
                                 "bilingual" to "显示双语",
                             )
-                            val selectedLabel = subtitleOptions.firstOrNull { it.first == miniSubtitleMode }?.second ?: "显示歌手"
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                    .clickable { showSubtitleOptions = !showSubtitleOptions }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Rounded.Subtitles, null, tint = DeckA, modifier = Modifier.size(22.dp))
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text("歌词显示方式", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text(selectedLabel, color = Muted, fontSize = 11.sp)
+                            SettingsDropdownRow(
+                                title = "歌词显示方式",
+                                selectedLabel = subtitleOptions.firstOrNull { it.first == miniSubtitleMode }?.second ?: "显示歌手",
+                                options = subtitleOptions,
+                                onSelected = { mode ->
+                                    miniSubtitleMode = mode
+                                    preferences.edit().putString("mini_subtitle_mode", mode).apply()
                                 }
-                                Icon(if (showSubtitleOptions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, "展开选择", tint = Muted)
-                            }
-                            AnimatedVisibility(
-                                visible = showSubtitleOptions,
-                                enter = androidx.compose.animation.expandVertically(tween(220)) + androidx.compose.animation.fadeIn(tween(180)),
-                                exit = androidx.compose.animation.shrinkVertically(tween(180)) + androidx.compose.animation.fadeOut(tween(120)),
-                            ) {
-                                Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                                    subtitleOptions.forEach { (mode, label) ->
-                                        Row(
-                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                                .clickable {
-                                                    miniSubtitleMode = mode
-                                                    preferences.edit().putString("mini_subtitle_mode", mode).apply()
-                                                    showSubtitleOptions = false
-                                                }
-                                                .padding(vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            RadioButton(
-                                                selected = miniSubtitleMode == mode,
-                                                onClick = {
-                                                    miniSubtitleMode = mode
-                                                    preferences.edit().putString("mini_subtitle_mode", mode).apply()
-                                                    showSubtitleOptions = false
-                                                },
-                                            )
-                                            Text(label, color = TextMain, fontSize = 13.sp)
-                                        }
-                                    }
-                                }
-                            }
+                            )
                             HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
                             SettingsSwitchRow(
                                 icon = Icons.Rounded.CloudDownload,
@@ -1451,39 +1416,19 @@ if (settingsPage == "library") {
                                 }
                             )
                             if (onlineLyricsEnabled) {
-                                Text(
-                                    "歌词来源", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp,
-                                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp)
-                                )
-                                LyricsSourceMode.values().forEach { option ->
-                                    Row(
-                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                if (lyricsSourceMode != option) {
-                                                    lyricsSourceMode = option
-                                                    preferences.edit().putString("lyrics_source_mode", option.key).apply()
-                                                    LyricsRepository.clearPreloaded()
-                                                }
-                                            }
-                                            .padding(vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        RadioButton(
-                                            selected = lyricsSourceMode == option,
-                                            onClick = {
-                                                if (lyricsSourceMode != option) {
-                                                    lyricsSourceMode = option
-                                                    preferences.edit().putString("lyrics_source_mode", option.key).apply()
-                                                    LyricsRepository.clearPreloaded()
-                                                }
-                                            },
-                                        )
-                                        Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                                            Text(option.label, color = TextMain, fontSize = 13.sp)
-                                            Text(option.hint, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+                                SettingsDropdownRow(
+                                    title = "歌词来源",
+                                    selectedLabel = lyricsSourceMode.label,
+                                    options = LyricsSourceMode.values().map { it to it.label },
+                                    onSelected = { option ->
+                                        if (lyricsSourceMode != option) {
+                                            lyricsSourceMode = option
+                                            preferences.edit().putString("lyrics_source_mode", option.key).apply()
+                                            LyricsRepository.clearPreloaded()
                                         }
                                     }
-                                }
+                                )
+                                Text(lyricsSourceMode.hint, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
                             }
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                 HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
