@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
@@ -46,6 +47,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
@@ -81,6 +88,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -395,16 +403,24 @@ internal fun LyricsScreen(
                     }
                 }
 
-                LyricsTransportControls(
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                    hazeState = hazeState,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    trackId = trackId,
-                    isPlaying = playing,
-                    onSeek = onSeek,
-                    onTogglePlayback = onTogglePlayback
-                )
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    // 右下角：歌词来源（图标 + 名称），贴在操作台上方
+                    if (!loading && lines.isNotEmpty() && result.source.isNotBlank()) {
+                        Row(Modifier.fillMaxWidth().padding(end = 6.dp), horizontalArrangement = Arrangement.End) {
+                            LyricsSourceBadge(source = result.source, hazeState = hazeState)
+                        }
+                    }
+                    LyricsTransportControls(
+                        modifier = Modifier,
+                        hazeState = hazeState,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        trackId = trackId,
+                        isPlaying = playing,
+                        onSeek = onSeek,
+                        onTogglePlayback = onTogglePlayback
+                    )
+                }
                 // 播放/恢复输出的状态在歌词页也要看得到，否则点了播放没有任何反馈
                 if (status.isNotBlank() && status != "已暂停") {
                     Text(
@@ -604,6 +620,36 @@ private fun LyricsLineItem(
                 activeIndex = activeIndex,
                 smoothPos = smoothPos,
                 color = bright,
+            )
+        }
+    }
+}
+
+/** 歌词来源对应的图标：按来源文字里的关键字挑。 */
+private fun lyricsSourceIcon(source: String): ImageVector = when {
+    source.contains("AMLL", ignoreCase = true) -> Icons.Rounded.AutoAwesome
+    source.contains("网易云") -> Icons.Rounded.Cloud
+    source.contains("LRCLIB", ignoreCase = true) -> Icons.Rounded.Public
+    source.contains("内嵌") -> Icons.Rounded.AudioFile
+    source.contains("本地") || source.contains("同名") -> Icons.Rounded.Folder
+    else -> Icons.Rounded.MusicNote
+}
+
+/** 歌词页右下角的来源小胶囊：液态玻璃底 + 图标 + 来源名（如“AMLL TTML DB · 逐字”）。 */
+@Composable
+private fun LyricsSourceBadge(source: String, hazeState: HazeState) {
+    Box(Modifier.padding(bottom = 2.dp).liquidGlassFrame(CircleShape, elevation = 6.dp)) {
+        LiquidGlassBackdrop(hazeState, LyricsCapsuleHazeStyle)
+        Row(
+            Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(lyricsSourceIcon(source), null, tint = LyricTextColor.copy(alpha = .85f), modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(
+                source, color = LyricTextColor.copy(alpha = .85f), fontSize = 10.sp,
+                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 220.dp)
             )
         }
     }

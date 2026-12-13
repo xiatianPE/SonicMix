@@ -299,14 +299,17 @@ private class WordBlock(
                 drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, edge, lift, liftMax, glowRadius)
             } else if (chars != null) {
                 // 连续扫光：每帧直接用原始单词进度定位扫光头，字符颜色按横向距离连续插值。
-                // 过渡宽度约为一个字符，不再逐字定时跳变，避免顿挫和播放时间漂移。
-                val head = run.width * p
+                // 扫光头从 -soft/2 走到 width+soft/2：p=0 时一个字都不亮，p=1 时整词刚好全亮。
+                // （以前扫光头只走 0..width，单字词开唱前就已亮约 10%，唱完只亮到约 90%，
+                //   和实际演唱对不上。）
+                val soft = (chars.maxOf { it.layout.size.width.toFloat() } * 1.6f).coerceAtLeast(4.dp.toPx())
+                val head = -soft * 0.5f + (run.width + soft) * p
                 val preSung = dim
                 chars.forEach { ch ->
                     val charWidth = ch.layout.size.width.toFloat().coerceAtLeast(1f)
                     val charCenter = ch.x + charWidth * 0.5f
-                    val feather = (charWidth * 1.6f).coerceAtLeast(4.dp.toPx())
-                    val progress = ((head - charCenter + feather * 0.5f) / feather).coerceIn(0f, 1f)
+                    val progress = if (p <= 0f) 0f else if (p >= 1f) 1f
+                    else ((head - charCenter) / soft + 0.5f).coerceIn(0f, 1f)
                     val color = lerp(preSung, sung, smooth01(progress))
                     drawText(
                         ch.layout,
@@ -338,14 +341,16 @@ private class WordBlock(
         liftMax: Float,
         glowRadius: Float,
     ) {
-        val duration = (run.endMs - run.startMs).coerceAtLeast(1L).toFloat()
-        val n = chars.size.coerceAtLeast(1)
-        val charSpan = duration / n
-        val head = (run.width + edge) * p
+        val total = run.width + edge
+        val head = total * p
         chars.forEachIndexed { k, ch ->
-            // 每个字符只在自己的时间片内发光；时间片结束立即归零，不把上一字的高光拖到下一字。
-            val charStart = run.startMs + charSpan * k
-            val local = ((now - charStart) / charSpan.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            // 每个字符的发光窗口 = 扫光过渡带的中心扫过这个字符的左边缘→右边缘的那段时间。
+            // 以前按“字符个数平分时间”，而扫光是按横向距离走的，宽窄不一的字（i / m、中英混排）
+            // 高光会和扫光错开；现在两者用同一条进度，长音里高光始终跟着当前唱到的字。
+            val cw = ch.layout.size.width.toFloat().coerceAtLeast(1f)
+            val pStart = (ch.x + edge * 0.5f) / total
+            val pEnd = (ch.x + cw + edge * 0.5f) / total
+            val local = ((p - pStart) / (pEnd - pStart).coerceAtLeast(0.0001f)).coerceIn(0f, 1f)
             val pulse = sin(PI.toFloat() * local).coerceAtLeast(0f)
             val glow = pulse * activeness
             val extraLift = -LYRIC_EMPHASIS_LIFT_DP.dp.toPx() * glow
