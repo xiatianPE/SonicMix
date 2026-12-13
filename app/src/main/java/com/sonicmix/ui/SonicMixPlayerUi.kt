@@ -243,12 +243,37 @@ fun SonicMixPlayerUi(
         owner?.lifecycle?.addObserver(observer)
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
+    // 沉浸式：隐藏状态栏，从屏幕顶端下滑可临时唤出。回到前台时重新应用，避免被系统恢复。
+    DisposableEffect(context, immersiveStatusBar) {
+        val hostWindow = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<android.app.Activity>().firstOrNull()?.window
+        fun applyStatusBar() {
+            val w = hostWindow ?: return
+            val controller = androidx.core.view.WindowCompat.getInsetsController(w, w.decorView)
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (immersiveStatusBar) controller.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+            else controller.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+        }
+        applyStatusBar()
+        val owner = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<androidx.lifecycle.LifecycleOwner>().firstOrNull()
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) applyStatusBar()
+        }
+        owner?.lifecycle?.addObserver(observer)
+        onDispose { owner?.lifecycle?.removeObserver(observer) }
+    }
     var miniSubtitleMode by remember {
         mutableStateOf(preferences.getString("mini_subtitle_mode", "artist") ?: "artist")
     }
     var showSubtitleOptions by rememberSaveable { mutableStateOf(false) }
     var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
-    var flowMotion by remember { mutableStateOf(preferences.getBoolean("flow_motion", true)) }
+    var flowMode by remember { mutableStateOf(FlowMode.load(preferences)) }
+    // 曲库 / 设置 / 歌单等普通页面只在「总是」时流动；播放页与歌词页在「仅播放页」与「总是」时流动
+    val flowMotion = flowMode.animatesOnHome
+    val playerFlowMotion = flowMode.animatesOnPlayer
+    var immersiveStatusBar by remember { mutableStateOf(preferences.getBoolean("immersive_status_bar", false)) }
     var themeMode by remember { mutableStateOf(ThemeMode.fromName(preferences.getString("theme_mode", null))) }
     val audioPreferences = remember(context) {
         context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
@@ -444,7 +469,7 @@ fun SonicMixPlayerUi(
             )
             }
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val statusTop = TopSystemInsets.asPaddingValues().calculateTopPadding()
             // 不再给外层 Box 加 statusBarsPadding：那会让列表在状态栏下沿被硬裁断（产生一条“隔断线”）。
             // 改为让列表一直铺到屏幕顶端，顶部留出状态栏高度作为内边距，滚动内容在状态栏区域内渐隐。
             Box(Modifier.fillMaxSize()) {
@@ -565,7 +590,7 @@ fun SonicMixPlayerUi(
                             tintB = animatedSecondary,
                             tintC = animatedTertiary,
                             extras = animatedExtras,
-                            animate = flowMotion,
+                            animate = playerFlowMotion,
                             strength = 1.3f,
                             idle = current == null,
                         )
@@ -581,7 +606,7 @@ fun SonicMixPlayerUi(
                     Column(
                         Modifier.fillMaxSize().statusBarFade()
                             .verticalScroll(rememberScrollState())
-                            .statusBarsPadding().navigationBarsPadding()
+                            .topBarsPadding().navigationBarsPadding()
                             .padding(horizontal = 22.dp).padding(bottom = 18.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1086,7 +1111,7 @@ fun SonicMixPlayerUi(
                     tertiary = artworkColors.tertiary,
                     extras = animatedExtras,
                     showTranslation = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual",
-                    flowMotion = flowMotion,
+                    flowMotion = playerFlowMotion,
                     onToggleTranslation = {
                         val nextMode = if (miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual") "lyrics" else "bilingual"
                         miniSubtitleMode = nextMode
@@ -1109,7 +1134,7 @@ fun SonicMixPlayerUi(
                     playlists = updated
                     PlaylistStore.save(context, updated)
                 }
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null).statusBarsPadding().navigationBarsPadding()) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null).topBarsPadding().navigationBarsPadding()) {
                     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             GlassIconButton(Icons.Rounded.ArrowBack, "返回", {
@@ -1300,7 +1325,7 @@ fun SonicMixPlayerUi(
                     Column(
                         Modifier.fillMaxSize().statusBarFade()
                             .verticalScroll(rememberScrollState())
-                            .statusBarsPadding().navigationBarsPadding()
+                            .topBarsPadding().navigationBarsPadding()
                             .padding(horizontal = 20.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1331,22 +1356,23 @@ fun SonicMixPlayerUi(
                         if (settingsPage == null) {
                             val categories = listOf(
                                 "library" to Triple("曲库管理", "扫描音乐、文件访问权限", Icons.Rounded.LibraryMusic),
-                                "appearance" to Triple("外观与个性化", "主题、封面动画、流光背景", Icons.Rounded.Palette),
+                                "appearance" to Triple("外观与个性化", "主题、流光背景、沉浸式状态栏", Icons.Rounded.Palette),
                                 "lyrics" to Triple("歌词与字幕", "歌词显示、在线歌词来源", Icons.Rounded.Subtitles),
                                 "audio" to Triple("播放与音频", "自动音量、输出设备与格式", Icons.Rounded.GraphicEq),
                                 "decoder" to Triple("解码与性能", "解码器模式与设备能力", Icons.Rounded.Memory),
                                 "diagnostics" to Triple("开发者与诊断", "调试工具、运行日志", Icons.Rounded.Terminal)
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                categories.forEach { (key, details) ->
+                                categories.forEachIndexed { index, (key, details) ->
                                     val (title, description, icon) = details
+                                    val accent = if (index % 2 == 0) DeckA else DeckB
                                     SurfacePanel(
                                         Modifier.fillMaxWidth(),
                                         contentPadding = 16.dp,
                                         onClick = { settingsPage = key }
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(icon, null, tint = DeckA, modifier = Modifier.size(24.dp))
+                                            SettingsIconBadge(icon, accent, 38.dp)
                                             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                                                 Text(title, color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                                 Text(description, color = Muted, fontSize = 11.sp)
@@ -1358,8 +1384,7 @@ fun SonicMixPlayerUi(
                             }
                         }
 if (settingsPage == "library") {
-                        Text("曲库与播放", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Spacer(Modifier.height(10.dp))
+                        SettingsSectionLabel("曲库与播放", DeckA)
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Refresh, null, tint = DeckA)
@@ -1375,33 +1400,18 @@ if (settingsPage == "library") {
                         
                         }
                         if (settingsPage == "appearance") {
-                        Text("主题", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Spacer(Modifier.height(10.dp))
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            SettingsDropdownRow(
-                                title = "主题模式",
-                                selectedLabel = when (themeMode) {
-                                    ThemeMode.LIGHT -> "浅色"
-                                    ThemeMode.DARK -> "深色"
-                                    else -> "跟随系统"
-                                },
-                                options = listOf(
-                                    ThemeMode.SYSTEM to "跟随系统",
-                                    ThemeMode.LIGHT to "浅色",
-                                    ThemeMode.DARK to "深色"
-                                ),
-                                onSelected = {
-                                    themeMode = it
-                                    preferences.edit().putString("theme_mode", it.name).apply()
-                                }
-                            )
+                        SettingsSectionLabel("主题", DeckA, "选择界面的明暗风格")
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 14.dp) {
+                            ThemeModeSelector(themeMode) {
+                                themeMode = it
+                                preferences.edit().putString("theme_mode", it.name).apply()
+                            }
                         }
                         Spacer(Modifier.height(24.dp))
                         
                         }
                         if (settingsPage == "lyrics") {
-                        Text("歌词与副标题", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Spacer(Modifier.height(10.dp))
+                        SettingsSectionLabel("歌词与副标题", DeckA)
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             val subtitleOptions = listOf(
                                 "artist" to "显示歌手",
@@ -1481,8 +1491,42 @@ if (settingsPage == "library") {
                         
                         }
                         if (settingsPage == "appearance") {
-                        Text("播放动效", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Spacer(Modifier.height(10.dp))
+                        SettingsSectionLabel("流光背景", DeckA, "背景光晕随封面取色缓慢流动")
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 14.dp) {
+                            Box(
+                                Modifier.fillMaxWidth().height(88.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .ambientBackground(
+                                        animatedPrimary, animatedSecondary, animatedTertiary,
+                                        animate = flowMode.animatesOnPlayer, strength = 1.3f,
+                                        extras = animatedExtras, idle = current == null,
+                                    ),
+                                contentAlignment = Alignment.BottomStart,
+                            ) {
+                                Text(
+                                    "预览 · " + flowMode.caption,
+                                    color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(10.dp).clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = .34f))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            SettingsChoiceCards(
+                                options = listOf(
+                                    ChoiceOption(FlowMode.PLAYER_ONLY, FlowMode.PLAYER_ONLY.label, "播放页与歌词页", Icons.Rounded.PlayCircle),
+                                    ChoiceOption(FlowMode.ALWAYS, FlowMode.ALWAYS.label, "所有页面", Icons.Rounded.AutoAwesome),
+                                    ChoiceOption(FlowMode.OFF, FlowMode.OFF.label, "静态更省电", Icons.Rounded.Block),
+                                ),
+                                selected = flowMode,
+                                onSelect = {
+                                    flowMode = it
+                                    preferences.edit().putString("flow_mode", it.key).apply()
+                                },
+                            )
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        SettingsSectionLabel("播放页", DeckB)
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             SettingsSwitchRow(
                                 icon = Icons.Rounded.Album,
@@ -1491,21 +1535,23 @@ if (settingsPage == "library") {
                                 checked = coverMotion,
                                 onCheckedChange = { coverMotion = it; savePreference("cover_motion", it) }
                             )
-                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        SettingsSectionLabel("沉浸", DeckA)
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             SettingsSwitchRow(
-                                icon = Icons.Rounded.AutoAwesome,
-                                title = "流光背景动效",
-                                description = "背景光晕缓慢流动；关闭可省电",
-                                checked = flowMotion,
-                                onCheckedChange = { flowMotion = it; savePreference("flow_motion", it) }
+                                icon = Icons.Rounded.Fullscreen,
+                                title = "沉浸式状态栏",
+                                description = "隐藏顶部状态栏；从屏幕顶端下滑可临时唤出",
+                                checked = immersiveStatusBar,
+                                onCheckedChange = { immersiveStatusBar = it; savePreference("immersive_status_bar", it) }
                             )
                         }
                         Spacer(Modifier.height(24.dp))
                         
                         }
                         if (settingsPage == "audio") {
-                        Text("音频输出", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                        Spacer(Modifier.height(10.dp))
+                        SettingsSectionLabel("音频输出", DeckB)
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = DeckB)
@@ -1748,6 +1794,10 @@ if (settingsPage == "library") {
 
 }
 
+/**
+ * 设置项下拉：左标题、右当前值 + 上下箭头（iOS 选择器样式）；
+ * 弹出层使用主题的 menuSurface（浅/深色自适应）、大圆角、细描边与柔和阴影，选中项带强调色与对勾。
+ */
 @Composable
 private fun <T> SettingsDropdownRow(
     title: String,
@@ -1756,37 +1806,58 @@ private fun <T> SettingsDropdownRow(
     onSelected: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val palette = LocalSonicPalette.current
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .clickable { expanded = true }
-                .padding(horizontal = 4.dp, vertical = 11.dp),
+                .padding(horizontal = 4.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                Text(selectedLabel, color = Muted, fontSize = 11.sp)
-            }
-            Icon(Icons.Rounded.ExpandMore, contentDescription = "展开选项", tint = Muted)
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier
-                    .background(Color(0xEF20232A), RoundedCornerShape(18.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
-            ) {
-                options.forEach { (value, label) ->
-                    DropdownMenuItem(
-                        text = { Text(label, color = TextMain, fontSize = 13.sp) },
-                        onClick = {
-                            onSelected(value)
-                            expanded = false
-                        },
-                        trailingIcon = {
-                            if (label == selectedLabel) Icon(Icons.Rounded.Check, null, tint = DeckA)
+            Text(title, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Box {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(selectedLabel, color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Rounded.UnfoldMore, contentDescription = "展开选项", tint = Muted, modifier = Modifier.size(18.dp))
+                }
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    modifier = Modifier.widthIn(min = 172.dp),
+                    offset = androidx.compose.ui.unit.DpOffset(0.dp, 8.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = palette.menuSurface,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 16.dp,
+                    border = androidx.compose.foundation.BorderStroke(0.5.dp, palette.hairline),
+                ) {
+                    options.forEachIndexed { index, (value, label) ->
+                        val selected = label == selectedLabel
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    label,
+                                    color = if (selected) DeckA else TextMain,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                            onClick = {
+                                onSelected(value)
+                                expanded = false
+                            },
+                            trailingIcon = {
+                                if (selected) Icon(Icons.Rounded.Check, null, tint = DeckA, modifier = Modifier.size(18.dp))
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            modifier = Modifier.background(if (selected) DeckA.copy(alpha = .10f) else Color.Transparent),
+                        )
+                        if (index < options.lastIndex) {
+                            HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
                         }
-                    )
+                    }
                 }
             }
         }

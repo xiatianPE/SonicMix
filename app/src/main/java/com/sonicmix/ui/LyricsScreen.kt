@@ -285,7 +285,7 @@ internal fun LyricsScreen(
             )
         }
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)
+            Modifier.fillMaxSize().topBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)
         ) {
             Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
                 LiquidGlassIconButton(

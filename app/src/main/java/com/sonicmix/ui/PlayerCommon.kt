@@ -52,6 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.CornerRadius
@@ -94,7 +97,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal val PanelShape = RoundedCornerShape(24.dp)
+internal val PanelShape = RoundedCornerShape(20.dp)
 
 @Composable
 internal fun SurfacePanel(
@@ -114,6 +117,48 @@ internal fun SurfacePanel(
     )
 }
 
+/** iOS「设置」式图标块：纯色圆角方块 + 白色图标。 */
+@Composable
+internal fun SettingsIconBadge(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    color: Color,
+    size: androidx.compose.ui.unit.Dp = 34.dp,
+) {
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(size * .28f)).background(color),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(size * .58f))
+    }
+}
+
+/** iOS 样式开关：51×31 胶囊、白色圆形滑块、弹簧位移；开启色跟随主题强调色（Miuix 风格）。 */
+@Composable
+internal fun SonicSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val track by androidx.compose.animation.animateColorAsState(
+        if (checked) DeckA else TextMain.copy(alpha = .18f), tween(220), label = "switch-track"
+    )
+    val thumbX by animateDpAsState(
+        if (checked) 20.dp else 0.dp,
+        spring(dampingRatio = .72f, stiffness = Spring.StiffnessMedium), label = "switch-thumb"
+    )
+    Box(
+        modifier.size(width = 51.dp, height = 31.dp)
+            .alpha(if (enabled) 1f else .45f)
+            .clip(CircleShape)
+            .background(track)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(2.dp)
+    ) {
+        Box(Modifier.offset(x = thumbX).size(27.dp).shadow(3.dp, CircleShape).background(Color.White, CircleShape))
+    }
+}
+
 @Composable
 internal fun SettingsSwitchRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -123,14 +168,71 @@ internal fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(DeckB.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = DeckB, modifier = Modifier.size(20.dp))
-        }
+        SettingsIconBadge(icon, DeckB)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
-            Text(description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            Text(description, color = Muted, fontSize = 11.sp, lineHeight = 15.sp)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        SonicSwitch(checked, onCheckedChange)
+    }
+}
+
+/** 设置页分组标题（iOS 分组列表页眉风格）：小号灰字，位于圆角面板上方并略微缩进；color 参数保留以兼容旧调用。 */
+@Composable
+internal fun SettingsSectionLabel(text: String, color: Color = DeckA, caption: String? = null) {
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+        Text(text, color = Muted, fontWeight = FontWeight.Medium, fontSize = 12.sp, letterSpacing = .4.sp)
+        if (caption != null) {
+            Text(caption, color = Muted.copy(alpha = .8f), fontSize = 10.5.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
+}
+
+internal class ChoiceOption<T>(
+    val value: T,
+    val label: String,
+    val caption: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+)
+
+/** 并排的单选卡片：图标 + 标题 + 一行说明，选中项带强调色描边与底色。 */
+@Composable
+internal fun <T> SettingsChoiceCards(options: List<ChoiceOption<T>>, selected: T, onSelect: (T) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { option ->
+            val isSelected = option.value == selected
+            val shape = RoundedCornerShape(16.dp)
+            val borderColor by androidx.compose.animation.animateColorAsState(
+                if (isSelected) DeckA.copy(alpha = .60f) else Hairline, tween(200), label = "choice-border"
+            )
+            val fillColor by androidx.compose.animation.animateColorAsState(
+                if (isSelected) DeckA.copy(alpha = .14f) else ChipFill, tween(200), label = "choice-fill"
+            )
+            Column(
+                Modifier.weight(1f).fillMaxHeight()
+                    .clip(shape)
+                    .background(fillColor)
+                    .border(1.dp, borderColor, shape)
+                    .clickable { onSelect(option.value) }
+                    .padding(horizontal = 6.dp, vertical = 13.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(option.icon, null, tint = if (isSelected) DeckA else Muted, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    option.label,
+                    color = if (isSelected) DeckA else TextMain,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    option.caption,
+                    color = Muted, fontSize = 9.5.sp, lineHeight = 13.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        }
     }
 }
 

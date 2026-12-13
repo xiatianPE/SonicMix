@@ -16,6 +16,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,6 +92,28 @@ enum class ThemeMode {
 
     companion object {
         fun fromName(name: String?): ThemeMode = values().firstOrNull { it.name == name } ?: SYSTEM
+    }
+}
+
+/** 流光背景的播放范围：仅播放页（含歌词页）/ 总是 / 关闭。 */
+enum class FlowMode(val key: String, val label: String, val caption: String) {
+    PLAYER_ONLY("player", "仅播放页", "播放页与歌词页流动"),
+    ALWAYS("always", "总是", "所有页面都流动"),
+    OFF("off", "关闭", "静态背景，更省电");
+
+    /** 曲库、设置、歌单等普通页面是否让流光动起来。 */
+    val animatesOnHome: Boolean get() = this == ALWAYS
+    /** 播放页、歌词页是否让流光动起来。 */
+    val animatesOnPlayer: Boolean get() = this != OFF
+
+    companion object {
+        fun load(prefs: android.content.SharedPreferences): FlowMode {
+            prefs.getString("flow_mode", null)?.let { saved ->
+                values().firstOrNull { it.key == saved }?.let { return it }
+            }
+            // 兼容旧版本的开关：开 = 总是，关 = 关闭
+            return if (prefs.getBoolean("flow_motion", true)) ALWAYS else OFF
+        }
     }
 }
 
@@ -662,13 +689,25 @@ private fun DrawScope.drawIdleWhite(t: Float) {
 }
 
 /**
+ * 顶部系统区域 = 状态栏 ∪ 刘海/挖孔。
+ * 沉浸式隐藏状态栏后 statusBars 的高度为 0，若只用它，内容会顶进刘海里；取并集后，
+ * 状态栏可见时与原先完全一致，隐藏时仍会避开刘海。
+ */
+internal val TopSystemInsets: WindowInsets
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    @Composable get() = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
+
+@Composable
+internal fun Modifier.topBarsPadding(): Modifier = this.windowInsetsPadding(TopSystemInsets)
+
+/**
  * 让滚动内容在状态栏区域内渐隐，而不是在状态栏下沿被“一刀切”裁断。
  * 内容可以一直滚到屏幕顶端（真正的沉浸式），进入状态栏时逐渐透明，状态栏与页面背景浑然一体。
  * 必须放在 verticalScroll / LazyColumn 之前（外层），这样遮罩作用在视口而不是随内容滚动。
  */
 @Composable
 internal fun Modifier.statusBarFade(extra: Dp = 14.dp): Modifier {
-    val topPx = with(LocalDensity.current) { WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() }
+    val topPx = with(LocalDensity.current) { TopSystemInsets.asPaddingValues().calculateTopPadding().toPx() }
     val extraPx = with(LocalDensity.current) { extra.toPx() }
     if (topPx <= 0f) return this
     return this

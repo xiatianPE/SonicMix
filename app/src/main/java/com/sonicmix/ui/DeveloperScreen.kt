@@ -60,7 +60,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
     Column(
         modifier.fillMaxSize().statusBarFade()
             .verticalScroll(rememberScrollState())
-            .statusBarsPadding().navigationBarsPadding()
+            .topBarsPadding().navigationBarsPadding()
             .padding(horizontal = 20.dp)
     ) {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -128,7 +128,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                         color = Muted, fontSize = 10.sp, lineHeight = 14.sp
                     )
                 }
-                Switch(checked = v.peakAwareBoost, onCheckedChange = { set(v.copy(peakAwareBoost = it)) })
+                SonicSwitch(checked = v.peakAwareBoost, onCheckedChange = { set(v.copy(peakAwareBoost = it)) })
             }
             DevDivider()
             DevSlider("最大提升", "安静的歌最多被抬高多少 dB。",
@@ -167,7 +167,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                         color = Muted, fontSize = 10.sp, lineHeight = 14.sp
                     )
                 }
-                Switch(checked = v.limiterEnabled, onCheckedChange = { set(v.copy(limiterEnabled = it)) })
+                SonicSwitch(checked = v.limiterEnabled, onCheckedChange = { set(v.copy(limiterEnabled = it)) })
             }
             DevDivider()
             DevSlider("天花板", "输出峰值的上限。−1 dBFS 是行业常用值；调到 0 会更响但更容易削波。",
