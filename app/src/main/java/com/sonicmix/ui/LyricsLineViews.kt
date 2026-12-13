@@ -94,12 +94,6 @@ private fun easeOutCubic(x: Float): Float {
     return 1f - t * t * t
 }
 
-/** 长音判定：唱 ≥ 1 秒、字数不多（太长的单词逐字母拆开反而难看）。 */
-private fun isEmphasized(spec: WordSpec): Boolean {
-    val n = spec.text.length
-    return spec.endMs - spec.startMs >= LYRIC_EMPHASIS_MIN_MS && n in 1..LYRIC_EMPHASIS_MAX_CHARS
-}
-
 /**
  * 逐字行的排版与绘制。
  *
@@ -211,7 +205,7 @@ private class WordBlock(
             // 用整词布局里的位置，保留字距调整；单字再各自测量用来绘制
             val cx = whole.getHorizontalPosition(i, usePrimaryDirection = true)
             val layout = measurer.measure(text = c.toString(), style = style, softWrap = false, maxLines = 1)
-            result += CharRun(layout, cx, i)
+            result += CharRun(layout, cx, result.size)
         }
         return result
     }
@@ -298,7 +292,6 @@ private class WordBlock(
             // 扫光边缘宽度跟字宽成比例，并使用更柔和的过渡区，避免灰白交界像逐字切换一样生硬。
             val edgeMax = maxOf(run.layout.size.height * 0.34f, 7.dp.toPx())
             val edge = (run.width * 0.38f).coerceIn(6.dp.toPx(), edgeMax)
-            val colorProgress = smooth01(p)
 
             val chars = run.chars
             if (chars != null && duration >= LYRIC_EMPHASIS_MIN_MS && chars.size in 1..LYRIC_EMPHASIS_MAX_CHARS) {
