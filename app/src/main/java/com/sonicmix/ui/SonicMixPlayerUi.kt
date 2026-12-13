@@ -243,6 +243,7 @@ fun SonicMixPlayerUi(
         owner?.lifecycle?.addObserver(observer)
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
+    var immersiveStatusBar by remember { mutableStateOf(preferences.getBoolean("immersive_status_bar", false)) }
     // 沉浸式：隐藏状态栏，从屏幕顶端下滑可临时唤出。回到前台时重新应用，避免被系统恢复。
     DisposableEffect(context, immersiveStatusBar) {
         val hostWindow = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
@@ -273,7 +274,6 @@ fun SonicMixPlayerUi(
     // 曲库 / 设置 / 歌单等普通页面只在「总是」时流动；播放页与歌词页在「仅播放页」与「总是」时流动
     val flowMotion = flowMode.animatesOnHome
     val playerFlowMotion = flowMode.animatesOnPlayer
-    var immersiveStatusBar by remember { mutableStateOf(preferences.getBoolean("immersive_status_bar", false)) }
     var themeMode by remember { mutableStateOf(ThemeMode.fromName(preferences.getString("theme_mode", null))) }
     val audioPreferences = remember(context) {
         context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
