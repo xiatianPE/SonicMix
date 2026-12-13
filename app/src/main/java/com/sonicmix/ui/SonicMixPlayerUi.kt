@@ -1377,10 +1377,23 @@ if (settingsPage == "library") {
                         Text("主题", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            ThemeModeSelector(themeMode) {
-                                themeMode = it
-                                preferences.edit().putString("theme_mode", it.name).apply()
-                            }
+                            SettingsDropdownRow(
+                                title = "主题模式",
+                                selectedLabel = when (themeMode) {
+                                    ThemeMode.LIGHT -> "浅色"
+                                    ThemeMode.DARK -> "深色"
+                                    else -> "跟随系统"
+                                },
+                                options = listOf(
+                                    ThemeMode.SYSTEM to "跟随系统",
+                                    ThemeMode.LIGHT to "浅色",
+                                    ThemeMode.DARK to "深色"
+                                ),
+                                onSelected = {
+                                    themeMode = it
+                                    preferences.edit().putString("theme_mode", it.name).apply()
+                                }
+                            )
                         }
                         Spacer(Modifier.height(24.dp))
                         
