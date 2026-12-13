@@ -167,6 +167,7 @@ fun SonicMixPlayerUi(
     var trackChangeDirection by remember { mutableIntStateOf(1) }
     // HazeState 在页面生命周期内保持稳定，搜索展开/收起只改变覆盖层，不重建背景渲染树。
     val hazeState = remember { HazeState() }
+    val settingsHazeState = remember { HazeState() }
     val libraryListState = rememberLazyListState() // 提到 key 外面，重建列表时滚动位置不丢
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
@@ -430,7 +431,7 @@ fun SonicMixPlayerUi(
 
     // 没有音乐状态（还没有选中任何歌曲）时整套界面呈现「高级白」；用户在设置里显式选了深色则尊重选择。
     val idleWhite = current == null && themeMode != ThemeMode.DARK
-    SonicTheme(themeMode, forceLight = idleWhite, backdrop = null) {
+    SonicTheme(themeMode, forceLight = idleWhite, backdrop = null, flatBackground = flowMode == FlowMode.OFF) {
         SharedTransitionLayout {
         // 纯净 Haze：不叠加白色/黑色/专辑色 Tint，让胶囊中心只显示实时模糊背景。
         val capsuleHazeStyle = HazeStyle(
@@ -1321,7 +1322,32 @@ fun SonicMixPlayerUi(
                 enter = androidx.compose.animation.fadeIn(tween(240)),
                 exit = androidx.compose.animation.fadeOut(tween(180)),
             ) {
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null)) {
+                val glassPalette = LocalSonicPalette.current
+                val flatBackground = flowMode == FlowMode.OFF
+                // 设置页的面板与按钮复用主界面的液态玻璃；面板额外叠一层很淡的雾面，保证文字清晰。
+                val settingsGlass = remember(glassPalette.dark, flatBackground) {
+                    LiquidGlassSpec(
+                        settingsHazeState,
+                        HazeStyle(
+                            backgroundColor = Color.Transparent,
+                            tints = listOf(HazeTint(
+                                when {
+                                    flatBackground && glassPalette.dark -> Color.White.copy(alpha = .07f)
+                                    flatBackground -> Color(0xFF808090).copy(alpha = .09f)
+                                    glassPalette.dark -> Color.White.copy(alpha = .06f)
+                                    else -> Color.White.copy(alpha = .30f)
+                                }
+                            )),
+                            blurRadius = 14.dp,
+                            noiseFactor = 0f,
+                            fallbackTint = HazeTint(Color.Transparent),
+                        )
+                    )
+                }
+                Box(Modifier.fillMaxSize()) {
+                  // 背景必须与内容同级：Haze 的源和效果不能是父子关系
+                  Box(Modifier.fillMaxSize().hazeSource(settingsHazeState).ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null))
+                  CompositionLocalProvider(LocalLiquidGlass provides settingsGlass) {
                     Column(
                         Modifier.fillMaxSize().statusBarFade()
                             .verticalScroll(rememberScrollState())
@@ -1329,10 +1355,13 @@ fun SonicMixPlayerUi(
                             .padding(horizontal = 20.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GlassIconButton(
-                                if (settingsPage == null) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
-                                if (settingsPage == null) "关闭设置" else "返回设置",
-                                { if (settingsPage == null) showSettings = false else settingsPage = null }
+                            LiquidGlassIconButton(
+                                hazeState = settingsHazeState,
+                                hazeStyle = settingsGlass.style,
+                                icon = if (settingsPage == null) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
+                                contentDescription = if (settingsPage == null) "关闭设置" else "返回设置",
+                                onClick = { if (settingsPage == null) showSettings = false else settingsPage = null },
+                                size = 42.dp,
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
@@ -1362,23 +1391,26 @@ fun SonicMixPlayerUi(
                                 "decoder" to Triple("解码与性能", "解码器模式与设备能力", Icons.Rounded.Memory),
                                 "diagnostics" to Triple("开发者与诊断", "调试工具、运行日志", Icons.Rounded.Terminal)
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // 一体化分组：整块液态玻璃，行与行之间只用很淡的横线隔开（iOS 分组列表）
+                            SurfacePanel(Modifier.fillMaxWidth()) {
                                 categories.forEachIndexed { index, (key, details) ->
                                     val (title, description, icon) = details
                                     val accent = if (index % 2 == 0) DeckA else DeckB
-                                    SurfacePanel(
-                                        Modifier.fillMaxWidth(),
-                                        contentPadding = 16.dp,
-                                        onClick = { settingsPage = key }
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .clickable { settingsPage = key }
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            SettingsIconBadge(icon, accent, 38.dp)
-                                            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                                                Text(title, color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                                Text(description, color = Muted, fontSize = 11.sp)
-                                            }
-                                            Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
+                                        SettingsIconBadge(icon, accent, 36.dp)
+                                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                                            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                                            Text(description, color = Muted, fontSize = 11.sp)
                                         }
+                                        Icon(Icons.Rounded.ChevronRight, null, tint = Muted.copy(alpha = .7f))
+                                    }
+                                    if (index < categories.lastIndex) {
+                                        HorizontalDivider(color = Hairline.copy(alpha = .5f), thickness = .5.dp, modifier = Modifier.padding(start = 66.dp))
                                     }
                                 }
                             }
@@ -1516,7 +1548,7 @@ if (settingsPage == "library") {
                                 options = listOf(
                                     ChoiceOption(FlowMode.PLAYER_ONLY, FlowMode.PLAYER_ONLY.label, "播放页与歌词页", Icons.Rounded.PlayCircle),
                                     ChoiceOption(FlowMode.ALWAYS, FlowMode.ALWAYS.label, "所有页面", Icons.Rounded.AutoAwesome),
-                                    ChoiceOption(FlowMode.OFF, FlowMode.OFF.label, "静态更省电", Icons.Rounded.Block),
+                                    ChoiceOption(FlowMode.OFF, FlowMode.OFF.label, "纯白 / 深色底", Icons.Rounded.Block),
                                 ),
                                 selected = flowMode,
                                 onSelect = {
@@ -1771,9 +1803,12 @@ if (settingsPage == "library") {
                         Spacer(Modifier.height(24.dp))
                         
                         }
-                        Text("预增益会在现有限幅器之前应用；遇到峰值过高的片段时，限幅器会自动控制峰值。", color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
+                        if (settingsPage == "audio") {
+                            Text("预增益会在现有限幅器之前应用；遇到峰值过高的片段时，限幅器会自动控制峰值。", color = Muted, fontSize = 11.sp, lineHeight = 17.sp, modifier = Modifier.padding(horizontal = 16.dp))
+                        }
                         Spacer(Modifier.height(28.dp))
                     }
+                  }
                 }
             }
 

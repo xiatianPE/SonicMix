@@ -99,7 +99,7 @@ enum class ThemeMode {
 enum class FlowMode(val key: String, val label: String, val caption: String) {
     PLAYER_ONLY("player", "仅播放页", "播放页与歌词页流动"),
     ALWAYS("always", "总是", "所有页面都流动"),
-    OFF("off", "关闭", "静态背景，更省电");
+    OFF("off", "关闭", "纯色底：浅色为白，深色为深色");
 
     /** 曲库、设置、歌单等普通页面是否让流光动起来。 */
     val animatesOnHome: Boolean get() = this == ALWAYS
@@ -199,6 +199,9 @@ private val DarkPalette = SonicPalette(
 
 internal val LocalSonicPalette = staticCompositionLocalOf { DarkPalette }
 
+/** 流光「关闭」时为 true：所有页面只保留纯色底（浅色=白，深色=深色），不再绘制任何流光。 */
+internal val LocalFlatBackground = staticCompositionLocalOf { false }
+
 /** 当前歌曲的模糊封面底图；为 null 时回退到色块流光。 */
 internal val LocalArtworkBackdrop = staticCompositionLocalOf<ImageBitmap?> { null }
 
@@ -274,7 +277,7 @@ private fun SonicPalette.withSystemColors(system: ColorScheme): SonicPalette = c
  * @param forceLight 没有音乐状态（还没有选中任何歌曲）时为 true：整套界面（文字、状态栏图标、玻璃材质）
  *                   统一切到浅色，配合 [ambientBackground] 的 idle 模式呈现「高级白」。
  */
-internal fun SonicTheme(mode: ThemeMode, forceLight: Boolean = false, backdrop: ImageBitmap? = null, content: @Composable () -> Unit) {
+internal fun SonicTheme(mode: ThemeMode, forceLight: Boolean = false, backdrop: ImageBitmap? = null, flatBackground: Boolean = false, content: @Composable () -> Unit) {
     val dark = if (forceLight) false else when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
@@ -303,7 +306,7 @@ internal fun SonicTheme(mode: ThemeMode, forceLight: Boolean = false, backdrop: 
             }
         }
     }
-    CompositionLocalProvider(LocalSonicPalette provides palette) {
+    CompositionLocalProvider(LocalSonicPalette provides palette, LocalFlatBackground provides flatBackground) {
         MaterialTheme(colorScheme = palette.toColorScheme()) {
             CompositionLocalProvider(LocalContentColor provides palette.textMain, LocalArtworkBackdrop provides backdrop) {
                 content()
@@ -432,7 +435,8 @@ internal fun Modifier.ambientBackground(
     idle: Boolean = false,
 ): Modifier {
     val p = LocalSonicPalette.current
-    val phase = rememberFlowPhase(animate)
+    val flat = LocalFlatBackground.current
+    val phase = rememberFlowPhase(animate && !flat)
     val frozen = remember { floatArrayOf(flowClockPhase()) }
     // RuntimeShader is available from API 33. The existing DrawScope renderer remains
     // the API 29–32 fallback and is also used when a device cannot create the shader.
@@ -451,6 +455,10 @@ internal fun Modifier.ambientBackground(
     val slotB = remember { ArtShaderSlot() }
     val frozenSec = remember { floatArrayOf(flowClockSeconds()) }
     return drawBehind {
+        if (flat) {
+            drawRect(if (p.dark) p.background else Color.White)
+            return@drawBehind
+        }
         val t = if (phase != null) phase.value.also { frozen[0] = it } else frozen[0]
         val ts = if (phase != null) flowClockSeconds().also { frozenSec[0] = it } else frozenSec[0]
         if (idle) {

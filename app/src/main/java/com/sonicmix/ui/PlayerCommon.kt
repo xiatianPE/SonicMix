@@ -99,6 +99,10 @@ import kotlinx.coroutines.withContext
 
 internal val PanelShape = RoundedCornerShape(20.dp)
 
+/** 提供后，[SurfacePanel] 会使用与主界面相同的液态玻璃（Haze 模糊 + 折射 + 高光描边）。 */
+internal class LiquidGlassSpec(val state: dev.chrisbanes.haze.HazeState, val style: dev.chrisbanes.haze.HazeStyle)
+internal val LocalLiquidGlass = staticCompositionLocalOf<LiquidGlassSpec?> { null }
+
 @Composable
 internal fun SurfacePanel(
     modifier: Modifier = Modifier,
@@ -108,13 +112,26 @@ internal fun SurfacePanel(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(
-        modifier
-            .glass(shape, elevation = elevation)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(contentPadding),
-        content = content,
-    )
+    val liquid = LocalLiquidGlass.current
+    if (liquid == null) {
+        Column(
+            modifier
+                .glass(shape, elevation = elevation)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(contentPadding),
+            content = content,
+        )
+    } else {
+        Box(
+            modifier
+                .liquidGlassFrame(shape, elevation = 10.dp)
+                .border(0.5.dp, Hairline, shape)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        ) {
+            LiquidGlassBackdrop(liquid.state, liquid.style, cornerRadius = 20.dp, refraction = 5.dp)
+            Column(Modifier.padding(contentPadding), content = content)
+        }
+    }
 }
 
 /** iOS「设置」式图标块：纯色圆角方块 + 白色图标。 */
