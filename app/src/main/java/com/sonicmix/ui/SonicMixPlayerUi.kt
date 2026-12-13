@@ -1575,28 +1575,23 @@ if (settingsPage == "library") {
                             Text("播放引擎", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Text("新引擎为唯一播放引擎；输出异常时会在后台自动恢复，并按需回退到 Oboe 后端。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
                             HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                            Text("输出后端", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                            listOf(
-                                "oboe" to "Oboe（低延迟回调）",
-                                "aaudio" to "AAudio（原生低延迟回调）",
-                                "audiotrack" to "AudioTrack（独立高优先级线程）"
-                            ).forEach { (value, label) ->
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            outputBackend = value
-                                            audioPreferences.edit().putString("new_output_backend", value).apply()
-                                        }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(selected = outputBackend == value, onClick = {
-                                        outputBackend = value
-                                        audioPreferences.edit().putString("new_output_backend", value).apply()
-                                    })
-                                    Text(label, color = TextMain, fontSize = 13.sp)
+                            SettingsDropdownRow(
+                                title = "输出后端",
+                                selectedLabel = when (outputBackend) {
+                                    "aaudio" -> "AAudio（原生低延迟回调）"
+                                    "audiotrack" -> "AudioTrack（独立高优先级线程）"
+                                    else -> "Oboe（低延迟回调）"
+                                },
+                                options = listOf(
+                                    "oboe" to "Oboe（低延迟回调）",
+                                    "aaudio" to "AAudio（原生低延迟回调）",
+                                    "audiotrack" to "AudioTrack（独立高优先级线程）"
+                                ),
+                                onSelected = { value ->
+                                    outputBackend = value
+                                    audioPreferences.edit().putString("new_output_backend", value).apply()
                                 }
-                            }
+                            )
                             Spacer(Modifier.height(6.dp))
                             Text("切换在暂停后恢复播放或切歌时生效，不会在播放过程中热切换。", color = DeckB, fontSize = 11.sp)
                         }
@@ -1625,18 +1620,18 @@ if (settingsPage == "library") {
                                 color = Muted, fontSize = 11.sp, lineHeight = 16.sp
                             )
                             Spacer(Modifier.height(10.dp))
-                            Text("采样率", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                            listOf(0 to "自动（48 kHz）", 44100 to "44.1 kHz", 48000 to "48 kHz", 96000 to "96 kHz", 192000 to "192 kHz").forEach { (value, label) ->
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                        .clickable { if (outRate != value) { outRate = value; applyOutput() } }
-                                        .padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(selected = outRate == value, onClick = { if (outRate != value) { outRate = value; applyOutput() } })
-                                    Text(label, color = TextMain, fontSize = 13.sp)
-                                }
-                            }
+                            SettingsDropdownRow(
+                                title = "采样率",
+                                selectedLabel = when (outRate) {
+                                    44100 -> "44.1 kHz"
+                                    48000 -> "48 kHz"
+                                    96000 -> "96 kHz"
+                                    192000 -> "192 kHz"
+                                    else -> "自动（48 kHz）"
+                                },
+                                options = listOf(0 to "自动（48 kHz）", 44100 to "44.1 kHz", 48000 to "48 kHz", 96000 to "96 kHz", 192000 to "192 kHz"),
+                                onSelected = { value -> if (outRate != value) { outRate = value; applyOutput() } }
+                            )
                             if (!newEngineSelected) {
                                 HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
                                 Text("位深", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
@@ -1725,29 +1720,16 @@ if (settingsPage == "library") {
                             Text("解码器选择", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Text("切换后对之后新启动的解码任务生效；已开始预解码的下一首不会中途切换。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
                             Spacer(Modifier.height(10.dp))
-                            DecoderCatalog.Mode.values().forEach { mode ->
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            decoderMode = mode
-                                            audioPreferences.edit().putString(DecoderCatalog.PREF_KEY, mode.name).apply()
-                                        }
-                                        .padding(vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = decoderMode == mode,
-                                        onClick = {
-                                            decoderMode = mode
-                                            audioPreferences.edit().putString(DecoderCatalog.PREF_KEY, mode.name).apply()
-                                        }
-                                    )
-                                    Column(Modifier.weight(1f)) {
-                                        Text(mode.title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                        Text(mode.description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
-                                    }
+                            SettingsDropdownRow(
+                                title = "解码器模式",
+                                selectedLabel = decoderMode.title,
+                                options = DecoderCatalog.Mode.values().map { it to it.title },
+                                onSelected = { mode ->
+                                    decoderMode = mode
+                                    audioPreferences.edit().putString(DecoderCatalog.PREF_KEY, mode.name).apply()
                                 }
-                            }
+                            )
+                            Text(decoderMode.description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
                             HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
                             Row(
                                 Modifier.fillMaxWidth().clickable { showDecoderList = !showDecoderList },
@@ -1805,4 +1787,50 @@ if (settingsPage == "library") {
     }
 }
 
+}
+
+@Composable
+private fun <T> SettingsDropdownRow(
+    title: String,
+    selectedLabel: String,
+    options: List<Pair<T, String>>,
+    onSelected: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { expanded = true }
+                .padding(horizontal = 4.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(selectedLabel, color = Muted, fontSize = 11.sp)
+            }
+            Icon(Icons.Rounded.ExpandMore, contentDescription = "展开选项", tint = Muted)
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier
+                    .background(Color(0xEF20232A), RoundedCornerShape(18.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+            ) {
+                options.forEach { (value, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label, color = TextMain, fontSize = 13.sp) },
+                        onClick = {
+                            onSelected(value)
+                            expanded = false
+                        },
+                        trailingIcon = {
+                            if (label == selectedLabel) Icon(Icons.Rounded.Check, null, tint = DeckA)
+                        }
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = Hairline.copy(alpha = 0.7f))
+    }
 }
