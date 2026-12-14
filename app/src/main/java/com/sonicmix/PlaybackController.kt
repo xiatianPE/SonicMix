@@ -1419,7 +1419,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     AppLog.w("NewAudioEngine", "restarted Deck $activeDeck did not prebuffer before resume")
                 }
                 loadUpcoming()
-            } else if (isMixing || crossfadeValue > 0f) {
+            } else if (isMixing) {
+                // The scheduled native transition and its output-frame clock survive pause/resume.
+                // Do not replace it with a stale 200 ms UI progress snapshot.
+            } else if (crossfadeValue > 0f) {
                 audioEngine.setCrossfade(crossfadeValue, true)
                 audioEngine.setDeckGain(activeDeck, cos(crossfadeValue * PI / 2.0).toFloat())
                 audioEngine.setDeckGain(1 - activeDeck, sin(crossfadeValue * PI / 2.0).toFloat())
