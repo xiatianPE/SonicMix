@@ -710,7 +710,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     override fun scanMusic() {
-         scanJob?.cancel()
+        scanJob?.cancel()
         status = "正在扫描曲库…"
         scanJob = activityScope.launch {
             val scanStartedAt = SystemClock.elapsedRealtime()
@@ -840,7 +840,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         refreshBpmSnapshots()
         pumpBpmWorkers()
-        if (pendingBpmTracks.isEmpty()) bpmAnalysisRunning = false
+        if (pendingBpmTracks.isEmpty() && bpmWorkers == 0) bpmAnalysisRunning = false
         publishPlayerState()
     }
 
