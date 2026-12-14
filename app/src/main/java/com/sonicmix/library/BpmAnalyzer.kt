@@ -244,7 +244,7 @@ object BpmAnalyzer {
                 bestLag = lag.toDouble()
             } else if (normalized > secondScore) secondScore = normalized
         }
-        if (bestLag < 0.0 || bestScore < 0.18) return energyOnly(energyDrop)
+        if (bestLag < 0.0 || bestScore < 0.18) return energyOnly(energyDrop, introSilenceMs)
 
         // Parabolic interpolation around the autocorrelation maximum.
         fun correlation(lag: Int): Double {
@@ -271,7 +271,7 @@ object BpmAnalyzer {
         for (i in onset.indices) phaseEnergy[i % phaseEnergy.size] += onset[i]
         val phase = phaseEnergy.indices.maxByOrNull { phaseEnergy[it] } ?: 0
         val openingFit = fitGrid(onset, phase.toDouble(), initialPeriod, 0, (onset.size * 0.28).toInt())
-            ?: return energyOnly(energyDrop)
+            ?: return energyOnly(energyDrop, introSilenceMs)
         val lateFit = fitGrid(
             onset,
             openingFit.anchorMs / ENVELOPE_MS,
@@ -281,7 +281,7 @@ object BpmAnalyzer {
         ) ?: openingFit
         val averagePeriod = (openingFit.periodMs + lateFit.periodMs) / 2.0
         val bpm = 60_000.0 / averagePeriod
-        if (bpm !in MIN_BPM..MAX_BPM) return energyOnly(energyDrop)
+        if (bpm !in MIN_BPM..MAX_BPM) return energyOnly(energyDrop, introSilenceMs)
 
         // A bar line is selected by the strongest recurring beat phase modulo four.
         val beatPhaseEnergy = DoubleArray(4)
