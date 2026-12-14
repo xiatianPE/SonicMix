@@ -14,6 +14,7 @@ public:
  bool start(int32_t requestedSampleRate, int32_t deviceId = -1); bool startAAudio(int32_t requestedSampleRate, int32_t deviceId = -1); bool startAudioTrack(int32_t sampleRate); void stop();
  bool push(int deck,const float* pcm,uint32_t frames) noexcept; void clearDeck(int deck) noexcept;
  void setCrossfade(float p,bool active) noexcept {mixer_.setCrossfade(p,active);}
+ void setTransition(uint64_t startFrame,uint64_t durationFrames,int outgoingDeck,bool bassSwap) noexcept {mixer_.setTransition(startFrame,durationFrames,outgoingDeck,bassSwap);}
  void setActiveDeck(int d) noexcept {mixer_.setActiveDeck(d);}
  void setDeckGain(int d,float g) noexcept {mixer_.setDeckGain(d,g);}
  void setNormalizationGain(int d,float g) noexcept {mixer_.setNormalizationGain(d,g);}
