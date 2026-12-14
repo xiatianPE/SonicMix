@@ -526,9 +526,7 @@ fun SonicMixPlayerUi(
                                 Text(track.artist, color = Muted, fontSize = 12.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            val bpm = bpmById[track.id]
-                            Text(bpm?.let { "$it BPM" } ?: if (bpmAnalyzing[track.id] == true) "分析中" else time(track.durationMs),
-                                color = Muted, fontSize = 10.sp)
+                            Text(time(track.durationMs), color = Muted, fontSize = 10.sp)
                         }
                     }
                 }
