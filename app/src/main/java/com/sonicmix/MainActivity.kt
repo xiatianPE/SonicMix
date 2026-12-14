@@ -167,7 +167,7 @@ class MainActivity : ComponentActivity() {
         when (requestCode) {
             REQUEST_AUDIO -> {
                 if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                    c.scanMusic()
+                    if (!c.hasTracks()) c.scanMusic()
                     if (grantResults.getOrNull(1) == PackageManager.PERMISSION_GRANTED) c.onNotificationPermissionGranted()
                 } else {
                     c.setStatusText("没有音乐读取权限")
