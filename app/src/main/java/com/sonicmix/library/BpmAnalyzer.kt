@@ -223,77 +223,34 @@ object BpmAnalyzer {
             return energyOnly(energyDrop, introSilenceMs)
         }
 
-        var bestLag = -1.0
-        var bestScore = 0.0
-        var secondScore = 0.0
-        for (lag in 33..100) {
-            var score = 0.0
-            var normA = 0.0
-            var normB = 0.0
-            for (i in lag until onset.size) {
-                val a = onset[i]
-                val b = onset[i - lag]
-                score += a * b
-                normA += a * a
-                normB += b * b
-            }
-            val normalized = score / sqrt(normA * normB + 1e-18)
-            if (normalized > bestScore) {
-                secondScore = bestScore
-                bestScore = normalized
-                bestLag = lag.toDouble()
-            } else if (normalized > secondScore) secondScore = normalized
-        }
-        if (bestLag < 0.0 || bestScore < 0.18) return energyOnly(energyDrop, introSilenceMs)
-
-        // Parabolic interpolation around the autocorrelation maximum.
-        fun correlation(lag: Int): Double {
-            if (lag !in 1 until onset.size) return 0.0
-            var sum = 0.0
-            var aa = 0.0
-            var bb = 0.0
-            for (i in lag until onset.size) {
-                sum += onset[i] * onset[i - lag]
-                aa += onset[i] * onset[i]
-                bb += onset[i - lag] * onset[i - lag]
-            }
-            return sum / sqrt(aa * bb + 1e-18)
-        }
-        val strongestLag = bestLag.toInt()
-        // Prefer the shortest pulse period that retains at least 75% of the strongest
-        // autocorrelation peak. This resolves common half-time/double-time ambiguity
-        // toward the beat grid while the planner still evaluates both metrical levels.
-        var center = strongestLag
-        for (lag in 33 until strongestLag) {
-            if (correlation(lag) >= bestScore * 0.75) {
-                center = lag
-                break
-            }
-        }
-        val left = correlation(center - 1)
-        val middle = correlation(center)
-        val right = correlation(center + 1)
-        val denominator = left - 2.0 * middle + right
-        val fractional = if (abs(denominator) > 1e-9) 0.5 * (left - right) / denominator else 0.0
-        val initialPeriod = (center + fractional.coerceIn(-0.5, 0.5)).coerceIn(33.0, 100.0)
-
-        // Use the first significant onset as phase origin. A whole-track phase histogram
-        // smears when the tempo drifts and can select an arbitrary phase half-way through.
-        val firstOnsetIndex = onset.indices.firstOrNull { onset[it] >= onsetPeak * 0.12 }
+        val earlyEnd = (onset.size * 0.28).toInt().coerceAtLeast(1)
+        val lateStart = (onset.size * 0.72).toInt().coerceAtMost(onset.lastIndex)
+        val openingPeriod = estimatePeriod(onset, 0, earlyEnd)
             ?: return energyOnly(energyDrop, introSilenceMs)
-        val phase = firstOnsetIndex % max(1, initialPeriod.toInt())
-        val openingFit = fitGrid(onset, phase.toDouble(), initialPeriod, 0, (onset.size * 0.28).toInt())
+        val firstOnsetIndex = (0 until earlyEnd).firstOrNull { onset[it] >= onsetPeak * 0.12 }
             ?: return energyOnly(energyDrop, introSilenceMs)
-        val lateFit = fitGrid(
-            onset,
-            openingFit.anchorMs / ENVELOPE_MS,
-            openingFit.periodMs / ENVELOPE_MS,
-            (onset.size * 0.72).toInt(),
-            onset.lastIndex
-        ) ?: openingFit
-        val averagePeriod = (openingFit.periodMs + lateFit.periodMs) / 2.0
+        val openingPhase = firstOnsetIndex % max(1, openingPeriod.periodBuckets.toInt())
+        val openingFit = fitGrid(
+            onset, openingPhase.toDouble(), openingPeriod.periodBuckets, 0, earlyEnd - 1
+        ) ?: return energyOnly(energyDrop, introSilenceMs)
+
+        // Fit the tail independently; the opening grid is not extrapolated over a
+        // drifting tempo. The late anchor is then mapped back onto the opening beat index.
+        val latePeriod = estimatePeriod(onset, lateStart, onset.size)
+        val lateFirstOnset = (lateStart until onset.size).firstOrNull { onset[it] >= onsetPeak * 0.12 }
+        val lateFit = if (latePeriod != null && lateFirstOnset != null) {
+            val latePhase = lateFirstOnset % max(1, latePeriod.periodBuckets.toInt())
+            fitGrid(
+                onset, latePhase.toDouble(), latePeriod.periodBuckets, lateStart, onset.lastIndex
+            )
+        } else null
+        val effectiveLateFit = lateFit ?: openingFit
+        val effectiveLateScore = latePeriod?.confidence ?: openingPeriod.confidence * 0.8
+        val averagePeriod = (openingFit.periodMs + effectiveLateFit.periodMs) / 2.0
         val bpm = 60_000.0 / averagePeriod
         if (bpm !in MIN_BPM..MAX_BPM) return energyOnly(energyDrop, introSilenceMs)
+        val lateAnchorBeatIndex = ((effectiveLateFit.anchorMs - openingFit.anchorMs) / averagePeriod)
+            .let { kotlin.math.floor(it + 0.5).toInt() }.coerceAtLeast(0)
 
         // A bar line is selected by the strongest recurring beat phase modulo four.
         val beatPhaseEnergy = DoubleArray(4)
@@ -305,8 +262,8 @@ object BpmAnalyzer {
         }
         val barOffset = beatPhaseEnergy.indices.maxByOrNull { beatPhaseEnergy[it] } ?: 0
 
-        val confidence = ((bestScore - 0.12) / 0.72).coerceIn(0.0, 1.0)
-            .times((1.0 - secondScore * 0.35).coerceIn(0.35, 1.0))
+        val gridConfidence = minOf(openingPeriod.confidence, effectiveLateScore)
+        val confidence = ((gridConfidence - 0.12) / 0.72).coerceIn(0.0, 1.0)
             .toFloat()
             .let { if (it < 0.12f) 0f else it }
 
@@ -326,12 +283,63 @@ object BpmAnalyzer {
             outroStartMs = outro,
             energyDropStartMs = energyDrop,
             confidence = confidence,
-            lateBeatPeriodMs = lateFit.periodMs,
-            lateAnchorMs = lateFit.anchorMs,
-            lateAnchorBeatIndex = lateFit.anchorBeatIndex,
+            lateBeatPeriodMs = effectiveLateFit.periodMs,
+            lateAnchorMs = effectiveLateFit.anchorMs,
+            lateAnchorBeatIndex = lateAnchorBeatIndex,
             barOffsetBeats = barOffset,
             introSilenceMs = introSilenceMs,
         )
+    }
+
+    private data class PeriodEstimate(val periodBuckets: Double, val confidence: Double)
+
+    /** Estimate a local pulse period from one section of the track. */
+    private fun estimatePeriod(onset: DoubleArray, start: Int, end: Int): PeriodEstimate? {
+        if (end - start < 33 * 8) return null
+        fun correlation(lag: Int): Double {
+            if (lag !in 1..100 || start + lag >= end) return 0.0
+            var sum = 0.0
+            var normA = 0.0
+            var normB = 0.0
+            for (i in start + lag until end) {
+                val a = onset[i]
+                val b = onset[i - lag]
+                sum += a * b
+                normA += a * a
+                normB += b * b
+            }
+            return sum / sqrt(normA * normB + 1e-18)
+        }
+
+        var strongestLag = -1
+        var strongestScore = 0.0
+        for (lag in 33..100) {
+            val score = correlation(lag)
+            if (score > strongestScore) {
+                strongestScore = score
+                strongestLag = lag
+            }
+        }
+        if (strongestLag < 0 || strongestScore < 0.18) return null
+
+        // A strong 2-beat autocorrelation can hide the actual beat. Test both
+        // integer neighbors of half the strongest lag before accepting half-time.
+        val halfLow = strongestLag / 2
+        val halfHigh = (strongestLag + 1) / 2
+        val halfCandidate = if (correlation(halfLow) >= correlation(halfHigh)) halfLow else halfHigh
+        val center = if (halfCandidate in 33..100 &&
+            correlation(halfCandidate) >= strongestScore * 0.55
+        ) halfCandidate else strongestLag
+
+        val left = correlation(center - 1)
+        val middle = correlation(center)
+        val right = correlation(center + 1)
+        val denominator = left - 2.0 * middle + right
+        val fractional = if (abs(denominator) > 1e-9) {
+            0.5 * (left - right) / denominator
+        } else 0.0
+        val period = (center + fractional.coerceIn(-0.5, 0.5)).coerceIn(33.0, 100.0)
+        return PeriodEstimate(period, strongestScore)
     }
 
     private data class GridFit(val anchorMs: Double, val periodMs: Double, val anchorBeatIndex: Int)
