@@ -183,6 +183,42 @@ fun SonicMixPlayerUi(
         }
     }
     val uiScope = rememberCoroutineScope()
+    val libraryScanPreferences = remember(context) {
+        context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+    }
+    var scanFolders by remember(context) {
+        mutableStateOf(libraryScanPreferences.getStringSet("scan_folders", emptySet()).orEmpty().toSet())
+    }
+    var includeShortAudio by remember(context) {
+        mutableStateOf(libraryScanPreferences.getBoolean("include_short_audio", false))
+    }
+    val lastScanAt = remember(status) { libraryScanPreferences.getLong("last_scan_at", 0L) }
+    val lastScanDuration = remember(status) { libraryScanPreferences.getLong("last_scan_duration_ms", 0L) }
+    val lastScanCount = remember(status) { libraryScanPreferences.getInt("last_scan_count", tracks.size) }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                val documentId = DocumentsContract.getTreeDocumentId(treeUri)
+                val separator = documentId.indexOf(':')
+                val volume = if (separator >= 0) documentId.substring(0, separator) else "primary"
+                val relative = if (separator >= 0) documentId.substring(separator + 1) else documentId
+                val root = if (volume.equals("primary", true)) {
+                    "/storage/emulated/0"
+                } else {
+                    "/storage/$volume"
+                }
+                val path = (root + "/" + relative).replace('\\', '/').trimEnd('/') + "/"
+                scanFolders = scanFolders + path
+                libraryScanPreferences.edit().putStringSet("scan_folders", scanFolders).apply()
+                onRefresh()
+            }.onFailure {
+                android.util.Log.e("SonicMixLibrary", "Unable to add scan folder", it)
+            }
+        }
+    }
     var lyricsReload by remember { mutableIntStateOf(0) }
     // 点「刷新歌词」时置 true：跳过预载与本地缓存，重新走一遍所有来源
     var lyricsForceRefresh by remember { mutableStateOf(false) }
@@ -1414,20 +1450,91 @@ fun SonicMixPlayerUi(
                             }
                         }
 if (settingsPage == "library") {
-                        SettingsSectionLabel("曲库与播放", DeckA)
+                        SettingsSectionLabel("曲库扫描", DeckA, "管理扫描范围、扫描条件与最近一次结果")
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Refresh, null, tint = DeckA)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.LibraryMusic, null, tint = DeckA)
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text("重新扫描曲库", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text("启动时读取本地曲库缓存；仅在点击扫描时刷新文件变化", color = Muted, fontSize = 11.sp)
+                                    Text("曲库扫描结果", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                    Text("当前曲库 ${tracks.size} 首 · 上次扫描 ${lastScanCount} 首", color = Muted, fontSize = 11.sp)
+                                    Text(
+                                        if (lastScanAt > 0L) "时间：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(lastScanAt))} · 耗时：${lastScanDuration / 1000.0}s"
+                                        else "尚无扫描记录",
+                                        color = Muted,
+                                        fontSize = 10.sp
+                                    )
                                 }
-                                TextButton(onClick = onRefresh) { Text("扫描") }
+                                TextButton(onClick = onRefresh) { Text("立即扫描") }
                             }
-                            HorizontalDivider(color = Hairline)
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("扫描文件夹", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                    Text(
+                                        if (scanFolders.isEmpty()) "未限制目录 · 扫描所有音乐文件夹"
+                                        else "仅扫描以下文件夹及其子目录",
+                                        color = Muted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                TextButton(onClick = { folderPicker.launch(null) }) {
+                                    Icon(Icons.Rounded.CreateNewFolder, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("添加")
+                                }
+                            }
+                            if (scanFolders.isNotEmpty()) {
+                                scanFolders.sorted().forEach { folder ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.Folder, null, tint = DeckB, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            folder,
+                                            color = TextMain,
+                                            fontSize = 11.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                scanFolders = scanFolders - folder
+                                                libraryScanPreferences.edit().putStringSet("scan_folders", scanFolders).apply()
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Close, "移除文件夹", tint = Muted, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                                TextButton(
+                                    onClick = {
+                                        scanFolders = emptySet()
+                                        libraryScanPreferences.edit().putStringSet("scan_folders", emptySet()).apply()
+                                    }
+                                ) { Text("清除目录限制（扫描全部）") }
+                            }
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.Timer,
+                                title = "包含短音频",
+                                description = "关闭时过滤少于 45 秒的音频；开启后也会扫描短曲和片段",
+                                checked = includeShortAudio,
+                                onCheckedChange = {
+                                    includeShortAudio = it
+                                    libraryScanPreferences.edit().putBoolean("include_short_audio", it).apply()
+                                }
+                            )
+                            Text(
+                                "扫描范围或条件变更后，点击“立即扫描”使新设置生效。启动时仍优先读取上次扫描缓存。",
+                                color = Muted,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp
+                            )
                         }
                         Spacer(Modifier.height(24.dp))
-                        
                         }
                         if (settingsPage == "appearance") {
                         SettingsSectionLabel("主题", DeckA, "选择界面的明暗风格")
