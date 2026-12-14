@@ -90,8 +90,8 @@ for forbidden in ("lock_guard", "unique_lock", "std::mutex", "new ", "malloc(", 
     assert forbidden not in mixer_process, f"Mixer::process contains forbidden real-time operation: {forbidden}"
 assert "outputFrameStart + frame" in mixer_process
 assert "std::cos(p * kHalfPi)" in mixer_process and "std::sin(p * kHalfPi)" in mixer_process
-assert "outgoing == 0 ? outGain : inGain" in mixer_process
-assert "outgoing == 1 ? outGain : inGain" in mixer_process
+assert "fadeGainA = outgoing == 0 ? fadeOut : fadeIn" in mixer_process
+assert "fadeGainB = outgoing == 1 ? fadeOut : fadeIn" in mixer_process
 assert "bassSwap" in mixer_process and "lowpassAlpha_" in mixer_process
 assert "void setTransition(uint64_t startFrame" in mixer_h
 render_body = function_body(engine_cpp, "void AudioEngine::render")
