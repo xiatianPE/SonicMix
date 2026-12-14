@@ -139,6 +139,10 @@ fun SonicMixPlayerUi(
     status: String,
     bpmById: Map<Long, Int>,
     bpmAnalyzing: Map<Long, Boolean>,
+    bpmAnalysisDone: Int,
+    bpmAnalysisTotal: Int,
+    bpmAnalysisFound: Int,
+    bpmAnalysisRunning: Boolean,
     playbackMode: PlaybackMode,
     autoMixEnabled: Boolean,
     activeDeck: Int,
@@ -155,6 +159,7 @@ fun SonicMixPlayerUi(
     onAutoMixChange: (Boolean) -> Unit,
     onRetryAudioOutput: () -> Unit,
     onRefresh: () -> Unit,
+    onAnalyzeBpm: () -> Unit,
 ) {
     // 页面 / 覆盖层状态集中在 OverlayState；下面用属性委托保留原来的局部变量名，读写点无需改动。
     val ui = rememberOverlayState()
@@ -1536,6 +1541,55 @@ if (settingsPage == "library") {
                             )
                             Text(
                                 "扫描范围或条件变更后，点击“立即扫描”使新设置生效。启动时仍优先读取上次扫描缓存。",
+                                color = Muted,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("BPM / 节拍分析", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                    Text(
+                                        if (bpmAnalysisRunning) "正在后台分析曲库音乐"
+                                        else if (bpmAnalysisTotal > 0 && bpmAnalysisDone >= bpmAnalysisTotal) "本轮分析已完成"
+                                        else "手动启动全曲库 BPM 与节拍分析",
+                                        color = Muted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                TextButton(onClick = onAnalyzeBpm, enabled = !bpmAnalysisRunning && tracks.isNotEmpty()) {
+                                    Text(if (bpmAnalysisRunning) "分析中…" else "重新分析")
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            val bpmProgress = if (bpmAnalysisTotal > 0) {
+                                (bpmAnalysisDone.toFloat() / bpmAnalysisTotal.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            Box(
+                                Modifier.fillMaxWidth().height(5.dp)
+                                    .clip(CircleShape).background(Hairline)
+                            ) {
+                                Box(
+                                    Modifier.fillMaxWidth(bpmProgress).fillMaxHeight()
+                                        .background(DeckA)
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                if (bpmAnalysisTotal > 0) {
+                                    "已完成 ${bpmAnalysisDone} / ${bpmAnalysisTotal} 首 · 已识别 BPM ${bpmAnalysisFound} 首"
+                                } else {
+                                    "尚无 BPM 分析记录"
+                                },
+                                color = TextMain,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                if (bpmAnalysisRunning) "后台最多同时分析 2 首，不影响正常播放。"
+                                else if (bpmAnalysisTotal > 0) "未识别出有效 BPM：${(bpmAnalysisDone - bpmAnalysisFound).coerceAtLeast(0)} 首"
+                                else "点击“重新分析”可强制重新计算全部歌曲，不依赖旧 BPM 缓存。",
                                 color = Muted,
                                 fontSize = 10.sp,
                                 lineHeight = 14.sp
