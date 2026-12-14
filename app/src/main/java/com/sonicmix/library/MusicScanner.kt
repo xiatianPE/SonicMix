@@ -7,7 +7,17 @@ import android.provider.MediaStore
 import java.util.Locale
 
 object MusicScanner {
+    private const val SETTINGS = "sonicmix_library_settings"
+    private const val KEY_FOLDERS = "scan_folders"
+    private const val KEY_INCLUDE_SHORT = "include_short_audio"
+
     fun scan(context: Context): List<Track> {
+        val preferences = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
+        val includedFolders = preferences.getStringSet(KEY_FOLDERS, emptySet())
+            .orEmpty()
+            .map(::normalizeFolder)
+            .filter(String::isNotBlank)
+        val minimumDurationMs = if (preferences.getBoolean(KEY_INCLUDE_SHORT, false)) 0L else 45_000L
         val replayGainDatabase = ReplayGainDatabase(context)
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
@@ -26,7 +36,7 @@ object MusicScanner {
         val byFingerprint = LinkedHashMap<String, Track>()
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?"
         context.contentResolver.query(
-            collection, projection, selection, arrayOf("45000"),
+            collection, projection, selection, arrayOf(minimumDurationMs.toString()),
             "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
@@ -49,6 +59,9 @@ object MusicScanner {
                 val album = cursor.getString(albumCol)?.trim().orEmpty()
                 val uri = ContentUris.withAppendedId(collection, id)
                 val path = if (pathCol >= 0) cursor.getString(pathCol)?.takeIf { it.isNotBlank() } ?: uri.toString() else uri.toString()
+                if (includedFolders.isNotEmpty() && includedFolders.none { folder ->
+                    path.startsWith(folder, ignoreCase = true)
+                }) continue
                 val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
                 val bitrate = if (bitrateCol >= 0 && !cursor.isNull(bitrateCol)) cursor.getLong(bitrateCol) else 0L
                 val modified = if (modifiedCol >= 0 && !cursor.isNull(modifiedCol)) cursor.getLong(modifiedCol) else 0L
@@ -85,8 +98,13 @@ object MusicScanner {
                 }
             }
         }
-        // MediaStore already returns rows ordered by title; LinkedHashMap preserves that order.
         return byFingerprint.values.toList()
+    }
+
+    private fun normalizeFolder(folder: String): String {
+        val normalized = folder.replace('\\', '/').trim()
+        if (normalized.isBlank()) return ""
+        return normalized.trimEnd('/') + "/"
     }
 
     private fun betterQuality(candidate: Track, existing: Track): Boolean {
