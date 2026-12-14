@@ -234,9 +234,8 @@ object BpmAnalyzer {
             ?: return energyOnly(energyDrop, introSilenceMs)
         val firstOnsetIndex = (0 until earlyEnd).firstOrNull { onset[it] >= onsetPeak * 0.12 }
             ?: return energyOnly(energyDrop, introSilenceMs)
-        val openingPhase = firstOnsetIndex % max(1, openingPeriod.periodBuckets.toInt())
         val openingFit = fitGrid(
-            onset, openingPhase.toDouble(), openingPeriod.periodBuckets, 0, earlyEnd - 1
+            onset, firstOnsetIndex.toDouble(), openingPeriod.periodBuckets, 0, earlyEnd - 1
         ) ?: return energyOnly(energyDrop, introSilenceMs)
 
         // Fit the tail independently; the opening grid is not extrapolated over a
@@ -244,9 +243,8 @@ object BpmAnalyzer {
         val latePeriod = estimatePeriod(onset, lateStart, onset.size)
         val lateFirstOnset = (lateStart until onset.size).firstOrNull { onset[it] >= onsetPeak * 0.12 }
         val lateFit = if (latePeriod != null && lateFirstOnset != null) {
-            val latePhase = lateFirstOnset % max(1, latePeriod.periodBuckets.toInt())
             fitGrid(
-                onset, latePhase.toDouble(), latePeriod.periodBuckets, lateStart, onset.lastIndex
+                onset, lateFirstOnset.toDouble(), latePeriod.periodBuckets, lateStart, onset.lastIndex
             )
         } else null
         val effectiveLateFit = lateFit ?: openingFit
