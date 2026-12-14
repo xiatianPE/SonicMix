@@ -281,7 +281,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 val current = tracks[currentIndex]
                 val remaining = current.durationMs - positionMs
                 if (isMixing) {
-                    val fraction = ((positionMs - mixStartPosition) / mixDurationMs.toFloat()).coerceIn(0f, 1f)
+                    val outputRate = audioEngine.outputSampleRate().coerceAtLeast(1)
+                    val elapsedMixFrames = (audioEngine.outputFrames() - mixTargetAnchorFrames).coerceAtLeast(0L)
+                    val fraction = (elapsedMixFrames.toDouble() * 1_000.0 /
+                        (outputRate.toDouble() * mixDurationMs.coerceAtLeast(1L))).toFloat().coerceIn(0f, 1f)
                     // Native DSP evaluates the equal-power curve per output sample.
                     // Only the decoder's WSOLA ratio is updated here, with a smoothstep ramp.
                     val eased = fraction * fraction * (3f - 2f * fraction)
@@ -309,7 +312,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         else buildStandardTransitionPlan(current)
                     }
                     if (plan != null && now >= mixRetryAfterElapsedMs &&
-                        positionMs >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)
+                        deck(activeDeck).estimatedPlaybackPositionMs() >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)
                     ) {
                         beginMix(false)
                     } else if (remaining <= 0L) {
@@ -1801,10 +1804,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 // The Deck is prepared several seconds before the scheduled fade.
                 // Keep the planned start so preparation latency cannot push the
                 // transition beyond the outgoing track's end.
-                mixStartPosition = max(plan.startPositionMs, positionMs)
+                val outgoingTimelinePosition = deck(activeDeck).estimatedPlaybackPositionMs()
+                    .coerceIn(0L, current.durationMs)
+                mixStartPosition = max(plan.startPositionMs, outgoingTimelinePosition)
                 mixTargetBaseMs = actualTargetStartMs
                 mixRetryAfterElapsedMs = 0L
-                mixDurationMs = plan.durationMs.coerceAtMost((current.durationMs - mixStartPosition).coerceAtLeast(500L)).coerceAtLeast(500L)
+                mixDurationMs = plan.durationMs.coerceAtMost((current.durationMs - mixStartPosition).coerceAtLeast(1L)).coerceAtLeast(1L)
                 Log.i(
                     "SonicMixMix",
                     "prepared track=${current.title} positionMs=$positionMs scheduledStartMs=${plan.startPositionMs} " +
@@ -1812,7 +1817,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 )
                 mixTempoSpeed = plan.tempoSpeed
                 val outputRate = audioEngine.outputSampleRate().coerceAtLeast(1)
-                val framesUntilFade = ((mixStartPosition - positionMs).coerceAtLeast(0L) * outputRate / 1_000L)
+                val framesUntilFade = ((mixStartPosition - outgoingTimelinePosition).coerceAtLeast(0L) * outputRate / 1_000L)
                 val scheduledStartFrame = audioEngine.outputFrames() + framesUntilFade
                 mixTargetAnchorFrames = scheduledStartFrame
                 deckBPositionMs = mixTargetBaseMs
@@ -1898,8 +1903,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val latencyFrames = audioEngine.outputLatencyFrames()
         val sampleRate = audioEngine.outputSampleRate().coerceAtLeast(1)
         val outputElapsedMs = ((outputFrames - mixTargetAnchorFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
-        val mixFraction = ((positionMs - mixStartPosition) / mixDurationMs.toFloat()).coerceIn(0f, 1f)
-        val averageTempoSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * (mixFraction / 2f)
+        val mixFraction = (((outputFrames - mixTargetAnchorFrames).coerceAtLeast(0L) * 1_000.0) /
+            (sampleRate.toDouble() * mixDurationMs.coerceAtLeast(1L))).toFloat().coerceIn(0f, 1f)
+        val rampAverage = mixFraction * mixFraction - 0.5f * mixFraction * mixFraction * mixFraction
+        val averageTempoSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * rampAverage
         val incomingPositionMs = mixTargetBaseMs + (outputElapsedMs * averageTempoSpeed).toLong()
         positionAnchorFrames = (outputFrames - latencyFrames).coerceAtLeast(0L)
         positionBaseMs = incomingPositionMs
@@ -1977,8 +1984,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         playbackViewModel.updateProgress(positionMs)
         deckBPositionMs = if (isMixing) {
             val elapsedOutputMs = ((frames - mixTargetAnchorFrames).coerceAtLeast(0L) * 1_000L) / rate
-            val fraction = ((positionMs - mixStartPosition) / mixDurationMs.toFloat()).coerceIn(0f, 1f)
-            val averageSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * (fraction / 2f)
+            val fraction = (((frames - mixTargetAnchorFrames).coerceAtLeast(0L) * 1_000.0) /
+                (rate.toDouble() * mixDurationMs.coerceAtLeast(1L))).toFloat().coerceIn(0f, 1f)
+            val rampAverage = fraction * fraction - 0.5f * fraction * fraction * fraction
+            val averageSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * rampAverage
             mixTargetBaseMs + (elapsedOutputMs * averageSpeed).toLong()
         } else 0L
     }
