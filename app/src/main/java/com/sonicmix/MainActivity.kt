@@ -123,6 +123,10 @@ class MainActivity : ComponentActivity() {
                 status = state.status,
                 bpmById = state.bpmById,
                 bpmAnalyzing = state.bpmAnalyzing,
+                bpmAnalysisDone = state.bpmAnalysisDone,
+                bpmAnalysisTotal = state.bpmAnalysisTotal,
+                bpmAnalysisFound = state.bpmAnalysisFound,
+                bpmAnalysisRunning = state.bpmAnalysisRunning,
                 playbackMode = state.playbackMode,
                 autoMixEnabled = state.autoMixEnabled,
                 activeDeck = state.activeDeck,
@@ -140,6 +144,7 @@ class MainActivity : ComponentActivity() {
                 onAutoMixChange = c::setAutoMix,
                 onRetryAudioOutput = c::retryAudioOutput,
                 onRefresh = c::scanMusic,
+                onAnalyzeBpm = c::analyzeBpm,
             )
         }
     }
