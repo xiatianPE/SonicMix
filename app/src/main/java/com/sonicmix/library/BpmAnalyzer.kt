@@ -253,12 +253,31 @@ object BpmAnalyzer {
             .let { kotlin.math.floor(it + 0.5).toInt() }.coerceAtLeast(0)
 
         // A bar line is selected by the strongest recurring beat phase modulo four.
+        // Use the two fitted periods here as well, rather than extending one average
+        // period across the whole track and reintroducing the drift we just corrected.
         val beatPhaseEnergy = DoubleArray(4)
-        val beatCount = ((onset.size * ENVELOPE_MS) / averagePeriod).toInt()
+        val beatCount = ((durationMs - openingFit.anchorMs).coerceAtLeast(0.0) / averagePeriod).toInt()
         for (beat in 0 until beatCount) {
-            val at = (openingFit.anchorMs / ENVELOPE_MS + beat * averagePeriod / ENVELOPE_MS).toInt()
-                .coerceIn(0, onset.lastIndex)
-            beatPhaseEnergy[beat % 4] += onset[at]
+            val openingTime = openingFit.anchorMs + beat * openingFit.periodMs
+            val lateTime = effectiveLateFit.anchorMs +
+                (beat - lateAnchorBeatIndex) * effectiveLateFit.periodMs
+            val blendStart = lateAnchorBeatIndex - 8
+            val blendEnd = lateAnchorBeatIndex + 8
+            val beatTime = when {
+                beat <= blendStart -> openingTime
+                beat >= blendEnd -> lateTime
+                else -> {
+                    val x = (beat - blendStart).toDouble() / (blendEnd - blendStart)
+                    val smooth = x * x * (3.0 - 2.0 * x)
+                    openingTime * (1.0 - smooth) + lateTime * smooth
+                }
+            }
+            val bucket = (beatTime / ENVELOPE_MS).toInt().coerceIn(0, onset.lastIndex)
+            val lo = (bucket - 1).coerceAtLeast(0)
+            val hi = (bucket + 1).coerceAtMost(onset.lastIndex)
+            var beatEnergy = 0.0
+            for (i in lo..hi) beatEnergy = max(beatEnergy, onset[i])
+            beatPhaseEnergy[beat % 4] += beatEnergy
         }
         val barOffset = beatPhaseEnergy.indices.maxByOrNull { beatPhaseEnergy[it] } ?: 0
 
