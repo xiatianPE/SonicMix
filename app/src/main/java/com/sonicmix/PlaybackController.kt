@@ -44,6 +44,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.roundToInt
 
 /**
  * 播放引擎 + MediaSession + 通知 的唯一持有者。
@@ -693,7 +694,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
-    private fun beatCacheKey(track: Track) = "beat:${track.filePath}:${track.modifiedTimeSec}"
+    private fun beatCacheKey(track: Track) = "beat2:${track.filePath}:${track.modifiedTimeSec}"
 
     private fun encodeBeatAnalysis(value: TrackBeatAnalysis): String =
         listOf(
@@ -702,23 +703,36 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             value.firstBeatMs,
             value.outroStartMs ?: -1L,
             value.energyDropStartMs ?: -1L,
-            (value.confidence * 10_000f).toInt()
+            (value.confidence * 10_000f).toInt(),
+            value.lateBeatPeriodMs,
+            value.lateAnchorMs,
+            value.lateAnchorBeatIndex,
+            value.barOffsetBeats,
+            value.introSilenceMs
         ).joinToString(",")
 
     private fun decodeBeatAnalysis(value: String?): TrackBeatAnalysis? {
         return runCatching {
             val fields = value?.split(",") ?: return@runCatching null
-            if (fields.size != 6) return@runCatching null
-            val bpm = fields[0].toInt()
-            val period = fields[1].toLong()
-            val firstBeat = fields[2].toLong()
+            if (fields.size != 11) return@runCatching null
+            val bpm = fields[0].toDouble()
+            val period = fields[1].toDouble()
+            val firstBeat = fields[2].toDouble()
             val outro = fields[3].toLong().takeIf { it >= 0L }
             val energyDrop = fields[4].toLong().takeIf { it >= 0L }
             val confidence = fields[5].toInt() / 10_000f
-            val hasBeatGrid = bpm in 60..180 && period > 0L
-            val energyOnly = bpm == 0 && period == 0L
-            if ((!hasBeatGrid && !energyOnly) || firstBeat < 0L) return@runCatching null
-            TrackBeatAnalysis(bpm, period, firstBeat, outro, energyDrop, confidence.coerceIn(0f, 1f))
+            val latePeriod = fields[6].toDouble()
+            val lateAnchor = fields[7].toDouble()
+            val lateIndex = fields[8].toInt()
+            val barOffset = fields[9].toInt().coerceIn(0, 3)
+            val introSilence = fields[10].toLong().coerceAtLeast(0L)
+            val hasBeatGrid = bpm in 60.0..180.0 && period > 0.0 && latePeriod > 0.0
+            val energyOnly = bpm == 0.0 && period == 0.0
+            if ((!hasBeatGrid && !energyOnly) || firstBeat < 0.0 || !firstBeat.isFinite()) return@runCatching null
+            TrackBeatAnalysis(
+                bpm, period, firstBeat, outro, energyDrop, confidence.coerceIn(0f, 1f),
+                latePeriod, lateAnchor, lateIndex, barOffset, introSilence
+            )
         }.getOrNull()
     }
 
@@ -731,13 +745,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         pendingBpmTracks.clear()
         beatAnalysisById.clear()
         items.forEach { track ->
-            val oldKey = "bpm:${track.filePath}:${track.modifiedTimeSec}"
-            val oldBpm = if (bpmPrefs.contains(oldKey)) bpmPrefs.getInt(oldKey, -1) else -1
-            if (oldBpm > 0) bpmById[track.id] = oldBpm
             val cachedAnalysis = decodeBeatAnalysis(bpmPrefs.getString(beatCacheKey(track), null))
             if (cachedAnalysis != null) {
                 beatAnalysisById[track.id] = cachedAnalysis
-                if (cachedAnalysis.bpm in 60..180 && cachedAnalysis.confidence >= 0.10f) bpmById[track.id] = cachedAnalysis.bpm
+                if (cachedAnalysis.bpm in 60.0..180.0 && cachedAnalysis.confidence >= 0.10f) bpmById[track.id] = cachedAnalysis.bpm.roundToInt()
                 else bpmById.remove(track.id)
                 bpmAnalyzing[track.id] = false
             } else {
@@ -1033,10 +1044,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         bpmAnalyzing[track.id] = false
                         if (analysis != null) {
                             beatAnalysisById[track.id] = analysis
-                            if (analysis.bpm in 60..180 && analysis.confidence >= 0.10f) bpmById[track.id] = analysis.bpm
+                            if (analysis.bpm in 60.0..180.0 && analysis.confidence >= 0.10f) bpmById[track.id] = analysis.bpm.roundToInt()
                             else bpmById.remove(track.id)
                             bpmPrefs.edit()
-                                .putInt("bpm:${track.filePath}:${track.modifiedTimeSec}", analysis.bpm)
+                                .putInt("bpm2:${track.filePath}:${track.modifiedTimeSec}", analysis.bpm.roundToInt())
                                 .putString(beatCacheKey(track), encodeBeatAnalysis(analysis))
                                 .apply()
                         }
@@ -1690,37 +1701,45 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun buildAutoMixPlan(current: Track, next: Track): AutoMixPlan {
         val outgoingAnalysis = beatAnalysisById[current.id]
-        val outgoing = outgoingAnalysis?.takeIf { it.confidence >= 0.20f && it.bpm in 60..180 && it.beatPeriodMs > 0L }
-        val incoming = beatAnalysisById[next.id]?.takeIf { it.confidence >= 0.20f && it.bpm in 60..180 }
+        val incomingAnalysis = beatAnalysisById[next.id]
+        val outgoing = outgoingAnalysis?.takeIf {
+            it.confidence >= 0.20f && it.bpm in 60.0..180.0 && it.beatPeriodMs > 0.0
+        }
+        val incoming = incomingAnalysis?.takeIf {
+            it.confidence >= 0.20f && it.bpm in 60.0..180.0 && it.beatPeriodMs > 0.0
+        }
         val limitMs = transitionSeconds.coerceIn(2, 16) * 1_000L
-        val tempoCompatible = outgoing != null && incoming != null &&
-            kotlin.math.abs(outgoing.bpm - incoming.bpm).toFloat() / outgoing.bpm <= 0.06f
-
-        // Choose a beat-aligned transition length from the outgoing track even
-        // when the next track is BPM-incompatible (it simply won't be stretched).
         val beatCount = outgoing?.let { analysis ->
             listOf(16, 8, 4).firstOrNull { count -> analysis.beatPeriodMs * count <= limitMs } ?: 0
         } ?: 0
-        val beatDuration = if (beatCount > 0 && outgoing != null) outgoing.beatPeriodMs * beatCount else limitMs
-        val fallbackStart = (current.durationMs - beatDuration).coerceAtLeast(0L)
-
-        // Energy detection remains usable even when no reliable beat grid exists.
-        // Only snap to a beat boundary when the outgoing BPM/phase is trustworthy.
+        val beatDurationMs = if (beatCount > 0 && outgoing != null) {
+            (outgoing.beatPeriodMs * beatCount).toLong()
+        } else limitMs
         val detectedDrop = outgoingAnalysis?.energyDropStartMs
-        val rawStart = detectedDrop ?: fallbackStart
-        val startMs = if (detectedDrop != null && outgoing != null) {
-            val beatsFromFirst = ((rawStart - outgoing.firstBeatMs) / outgoing.beatPeriodMs)
-            (outgoing.firstBeatMs + beatsFromFirst * outgoing.beatPeriodMs)
-                .coerceIn(0L, current.durationMs)
-        } else rawStart.coerceIn(0L, current.durationMs)
-        val durationMs = beatDuration.coerceAtMost(limitMs).coerceAtLeast(500L)
-        val tempoSpeed = if (tempoCompatible && outgoing != null && incoming != null) {
-            (outgoing.bpm.toFloat() / incoming.bpm).coerceIn(0.94f, 1.06f)
-        } else 1f
-        val targetStartMs = if (tempoCompatible && incoming != null) {
-            incoming.firstBeatMs.coerceIn(0L, next.durationMs)
-        } else 0L
-        return AutoMixPlan(startMs, durationMs, targetStartMs, tempoSpeed, beatCount)
+        val rawStart = detectedDrop?.toDouble()
+            ?: (current.durationMs - beatDurationMs).coerceAtLeast(0L).toDouble()
+        // Reliable grids start on a bar line; unreliable/ambient material uses the
+        // energy-derived point and never receives tempo correction.
+        val startMs = outgoing?.nextBarTimeMs(rawStart)?.toLong()
+            ?: rawStart.toLong()
+        val durationMs = beatDurationMs.coerceAtMost(limitMs).coerceAtLeast(500L)
+
+        // Compare normal, half-time and double-time interpretations. Only apply
+        // WSOLA when the selected metrical interpretation is within +/-6%.
+        val equivalentIncomingBpm = if (outgoing != null && incoming != null) {
+            listOf(incoming.bpm * 0.5, incoming.bpm, incoming.bpm * 2.0)
+                .filter { it in 60.0..180.0 }
+                .minByOrNull { kotlin.math.abs(outgoing.bpm - it) }
+        } else null
+        val rawSpeed = if (outgoing != null && equivalentIncomingBpm != null) {
+            outgoing.bpm / equivalentIncomingBpm
+        } else 1.0
+        val tempoSpeed = if (rawSpeed in 0.94..1.06) rawSpeed.toFloat() else 1f
+        val targetStartMs = incoming?.nextBarTimeMs(
+            max(incoming.introSilenceMs.toDouble(), incoming.firstBeatMs)
+        )?.toLong()?.coerceIn(0L, next.durationMs)
+            ?: (incomingAnalysis?.introSilenceMs ?: 0L).coerceIn(0L, next.durationMs)
+        return AutoMixPlan(startMs.coerceIn(0L, current.durationMs), durationMs, targetStartMs, tempoSpeed, beatCount)
     }
 
     private fun beginMix(manual: Boolean) {
