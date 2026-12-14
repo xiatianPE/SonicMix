@@ -433,9 +433,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             beatAnalysisById.clear()
             refreshBpmSnapshots()
             if (cachedTracks.isNotEmpty()) {
-                restoreSessionAfterScan()
                 scheduleBpmAnalysis(cachedTracks)
                 scheduleLoudnessAnalysis(cachedTracks)
+                restoreSessionAfterScan()
                 status = "已加载本地曲库缓存 · ${cachedTracks.size} 首"
             } else {
                 status = "曲库缓存为空 · 点击扫描导入音乐"
