@@ -26,8 +26,7 @@ void Mixer::setTransition(uint64_t startFrame, uint64_t durationFrames, int outg
  bassSwap_.store(bassSwap, std::memory_order_relaxed);
  scheduled_.store(true, std::memory_order_release);
  active_.store(true, std::memory_order_release);
- lowpassA_[0] = lowpassA_[1] = 0.0f;
- lowpassB_[0] = lowpassB_[1] = 0.0f;
+ resetFilterState_.store(true, std::memory_order_release);
 }
 void Mixer::setActiveDeck(int deck) noexcept {
  if (deck == 0 || deck == 1) deck_.store(deck, std::memory_order_release);
@@ -65,6 +64,10 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
  const uint64_t start = transitionStartFrame_.load(std::memory_order_relaxed);
  const uint64_t duration = std::max<uint64_t>(1, transitionDurationFrames_.load(std::memory_order_relaxed));
  const bool bassSwap = scheduled && bassSwap_.load(std::memory_order_relaxed);
+ if (resetFilterState_.exchange(false, std::memory_order_acq_rel)) {
+  lowpassA_[0] = lowpassA_[1] = 0.0f;
+  lowpassB_[0] = lowpassB_[1] = 0.0f;
+ }
 
  for (uint32_t frame = 0; frame < frames; ++frame) {
   float p = fixedProgress;
@@ -90,8 +93,10 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
     lowpassB_[channel] += lowpassAlpha_ * (sampleB - lowpassB_[channel]);
     const float highA = sampleA - lowpassA_[channel];
     const float highB = sampleB - lowpassB_[channel];
-    const float bassA = 1.0f - bassProgress;
-    const float bassB = bassProgress;
+    const float bassOut = 1.0f - bassProgress;
+    const float bassIn = bassProgress;
+    const float bassA = outgoing == 0 ? bassOut : bassIn;
+    const float bassB = outgoing == 1 ? bassOut : bassIn;
     mixed = (highA * (outgoing == 0 ? fadeOut : fadeIn) +
              highB * (outgoing == 1 ? fadeOut : fadeIn) +
              lowpassA_[channel] * bassA +
