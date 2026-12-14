@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.sonicmix.audio.AudioTuning
 import com.sonicmix.audio.PlaybackAudioRouter
 import com.sonicmix.library.MusicScanner
+import com.sonicmix.library.MusicLibraryStore
 import com.sonicmix.library.Track
 import com.sonicmix.library.TrackBeatAnalysis
 import com.sonicmix.playback.MediaCodecDeck
@@ -146,6 +147,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val sessionStore by lazy { SessionStore(ctx) }
     private var lastSessionSaveAt = 0L
     private var scanJob: Job? = null
+    private val libraryStore by lazy { MusicLibraryStore(ctx) }
     private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
     private val audioEngine by lazy { PlaybackAudioRouter(ctx, audioPrefs) }
@@ -412,6 +414,34 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         noisyReceiverRegistered = true
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, handler)
         handler.post(tick)
+
+        // Restore the last successful library snapshot instead of querying MediaStore on every launch.
+        val hasCachedSnapshot = runCatching { libraryStore.hasSnapshot() }.getOrDefault(false)
+        if (hasCachedSnapshot) {
+            val cachedTracks = runCatching { libraryStore.load() }
+                .onFailure { Log.e("SonicMixLibrary", "Unable to load cached library", it) }
+                .getOrDefault(emptyList())
+            tracks.clear()
+            tracks.addAll(cachedTracks)
+            tracksSnapshot = cachedTracks.toList()
+            queueOrder.clear()
+            queueOrder.addAll(cachedTracks.indices)
+            playlistQueueSource.clear()
+            refreshQueueSnapshots()
+            bpmById.clear()
+            bpmAnalyzing.clear()
+            beatAnalysisById.clear()
+            refreshBpmSnapshots()
+            if (cachedTracks.isNotEmpty()) {
+                restoreSessionAfterScan()
+                scheduleBpmAnalysis(cachedTracks)
+                scheduleLoudnessAnalysis(cachedTracks)
+                status = "已加载本地曲库缓存 · ${cachedTracks.size} 首"
+            } else {
+                status = "曲库缓存为空 · 点击扫描导入音乐"
+            }
+            publishPlayerState()
+        }
     }
 
 
@@ -665,6 +695,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         scanJob = activityScope.launch {
             try {
                 val found = withContext(Dispatchers.IO) { MusicScanner.scan(ctx) }
+                currentCoroutineContext().ensureActive()
+                // Persist only a completed, current scan. A failed scan never replaces the last good snapshot.
+                withContext(Dispatchers.IO) {
+                    runCatching { libraryStore.replace(found) }
+                        .onFailure { Log.e("SonicMixLibrary", "Unable to persist library snapshot", it) }
+                }
                 currentCoroutineContext().ensureActive()
 
                 // Publish one complete scan result only after the latest scan succeeds.
@@ -2407,7 +2443,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun setStatusText(text: String) { status = text }
 
-    override fun hasTracks(): Boolean = tracks.isNotEmpty()
+    override fun hasTracks(): Boolean = tracks.isNotEmpty() || runCatching { libraryStore.hasSnapshot() }.getOrDefault(false)
 
     override fun setTransitionSeconds(seconds: Int) {
         transitionSeconds = seconds.coerceIn(2, 16).let { value -> (value / 2) * 2 }
