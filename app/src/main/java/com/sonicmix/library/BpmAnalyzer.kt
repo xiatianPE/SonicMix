@@ -248,7 +248,8 @@ object BpmAnalyzer {
             )
         } else null
         val effectiveLateFit = lateFit ?: openingFit
-        val effectiveLateScore = latePeriod?.confidence ?: openingPeriod.confidence * 0.8
+        val effectiveLateScore = if (lateFit != null && latePeriod != null) latePeriod.confidence
+            else openingPeriod.confidence * 0.8
         val averagePeriod = (openingFit.periodMs + effectiveLateFit.periodMs) / 2.0
         val bpm = 60_000.0 / averagePeriod
         if (bpm !in MIN_BPM..MAX_BPM) return energyOnly(energyDrop, introSilenceMs)
