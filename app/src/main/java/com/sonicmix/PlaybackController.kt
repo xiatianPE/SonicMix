@@ -1914,12 +1914,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val outputFrames = audioEngine.outputFrames()
         val latencyFrames = audioEngine.outputLatencyFrames()
         val sampleRate = audioEngine.outputSampleRate().coerceAtLeast(1)
-        val outputElapsedMs = ((outputFrames - mixTargetAnchorFrames).coerceAtLeast(0L) * 1_000L) / sampleRate
-        val mixFraction = (((outputFrames - mixTargetAnchorFrames).coerceAtLeast(0L) * 1_000.0) /
-            (sampleRate.toDouble() * mixDurationMs.coerceAtLeast(1L))).toFloat().coerceIn(0f, 1f)
+        val outputElapsedMs = (outputFrames - mixTargetAnchorFrames).coerceAtLeast(0L) *
+            1_000.0 / sampleRate.toDouble()
+        val fadeElapsedMs = outputElapsedMs.coerceAtMost(mixDurationMs.toDouble())
+        val mixFraction = (fadeElapsedMs / mixDurationMs.coerceAtLeast(1L)).toFloat().coerceIn(0f, 1f)
         val rampAverage = mixFraction * mixFraction - 0.5f * mixFraction * mixFraction * mixFraction
         val averageTempoSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * rampAverage
-        val incomingPositionMs = mixTargetBaseMs + (outputElapsedMs * averageTempoSpeed).toLong()
+        val mediaDuringFadeMs = fadeElapsedMs * averageTempoSpeed
+        val mediaAfterFadeMs = (outputElapsedMs - fadeElapsedMs).coerceAtLeast(0.0)
+        val incomingPositionMs = mixTargetBaseMs + (mediaDuringFadeMs + mediaAfterFadeMs).toLong()
         positionAnchorFrames = (outputFrames - latencyFrames).coerceAtLeast(0L)
         positionBaseMs = incomingPositionMs
         positionMs = incomingPositionMs
@@ -1995,12 +1998,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         positionMs = (positionBaseMs + elapsedFrames * 1_000L / rate).coerceIn(0L, tracks[currentIndex].durationMs)
         playbackViewModel.updateProgress(positionMs)
         deckBPositionMs = if (isMixing) {
-            val elapsedOutputMs = ((frames - mixTargetAnchorFrames).coerceAtLeast(0L) * 1_000L) / rate
-            val fraction = (((frames - mixTargetAnchorFrames).coerceAtLeast(0L) * 1_000.0) /
-                (rate.toDouble() * mixDurationMs.coerceAtLeast(1L))).toFloat().coerceIn(0f, 1f)
+            val elapsedOutputMs = (frames - mixTargetAnchorFrames).coerceAtLeast(0L) *
+                1_000.0 / rate.toDouble()
+            val fadeElapsedMs = elapsedOutputMs.coerceAtMost(mixDurationMs.toDouble())
+            val fraction = (fadeElapsedMs / mixDurationMs.coerceAtLeast(1L)).toFloat().coerceIn(0f, 1f)
             val rampAverage = fraction * fraction - 0.5f * fraction * fraction * fraction
             val averageSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * rampAverage
-            mixTargetBaseMs + (elapsedOutputMs * averageSpeed).toLong()
+            val mediaElapsedMs = fadeElapsedMs * averageSpeed +
+                (elapsedOutputMs - fadeElapsedMs).coerceAtLeast(0.0)
+            mixTargetBaseMs + mediaElapsedMs.toLong()
         } else 0L
     }
 
