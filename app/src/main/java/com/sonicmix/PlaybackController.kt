@@ -287,7 +287,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         (outputRate.toDouble() * mixDurationMs.coerceAtLeast(1L))).toFloat().coerceIn(0f, 1f)
                     // Native DSP evaluates the equal-power curve per output sample.
                     // Only the decoder's WSOLA ratio is updated here, with a smoothstep ramp.
-                    val eased = fraction * fraction * (3f - 2f * fraction)
+                    val queuedLeadMs = if (audioEngine.outputFrames() >= mixTargetAnchorFrames) {
+                        audioEngine.bufferedFrames(mixTargetDeck).coerceAtLeast(0).toDouble() *
+                            1_000.0 / outputRate
+                    } else 0.0
+                    val elapsedMixMs = elapsedMixFrames.toDouble() * 1_000.0 / outputRate
+                    val stretchProgress = ((elapsedMixMs + queuedLeadMs) /
+                        mixDurationMs.coerceAtLeast(1L)).toFloat().coerceIn(0f, 1f)
+                    val eased = stretchProgress * stretchProgress * (3f - 2f * stretchProgress)
                     deck(mixTargetDeck).setTimeStretchRatio(
                         (mixTempoSpeed + (1f - mixTempoSpeed) * eased).coerceIn(0.94f, 1.06f)
                     )
@@ -1913,16 +1920,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         audioEngine.setCrossfade(0f, false)
         val outputFrames = audioEngine.outputFrames()
         val latencyFrames = audioEngine.outputLatencyFrames()
-        val sampleRate = audioEngine.outputSampleRate().coerceAtLeast(1)
-        val outputElapsedMs = (outputFrames - mixTargetAnchorFrames).coerceAtLeast(0L) *
-            1_000.0 / sampleRate.toDouble()
-        val fadeElapsedMs = outputElapsedMs.coerceAtMost(mixDurationMs.toDouble())
-        val mixFraction = (fadeElapsedMs / mixDurationMs.coerceAtLeast(1L)).toFloat().coerceIn(0f, 1f)
-        val rampAverage = mixFraction * mixFraction - 0.5f * mixFraction * mixFraction * mixFraction
-        val averageTempoSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * rampAverage
-        val mediaDuringFadeMs = fadeElapsedMs * averageTempoSpeed
-        val mediaAfterFadeMs = (outputElapsedMs - fadeElapsedMs).coerceAtLeast(0.0)
-        val incomingPositionMs = mixTargetBaseMs + (mediaDuringFadeMs + mediaAfterFadeMs).toLong()
+        // The decoder timeline includes PCM still queued for output. Subtracting that
+        // remainder gives the incoming deck's consumed media position at the handoff.
+        deck(activeDeck).setTimeStretchRatio(1f)
+        val incomingPositionMs = deck(activeDeck).estimatedPlaybackPositionMs()
         positionAnchorFrames = (outputFrames - latencyFrames).coerceAtLeast(0L)
         positionBaseMs = incomingPositionMs
         positionMs = incomingPositionMs
@@ -1998,15 +1999,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         positionMs = (positionBaseMs + elapsedFrames * 1_000L / rate).coerceIn(0L, tracks[currentIndex].durationMs)
         playbackViewModel.updateProgress(positionMs)
         deckBPositionMs = if (isMixing) {
-            val elapsedOutputMs = (frames - mixTargetAnchorFrames).coerceAtLeast(0L) *
-                1_000.0 / rate.toDouble()
-            val fadeElapsedMs = elapsedOutputMs.coerceAtMost(mixDurationMs.toDouble())
-            val fraction = (fadeElapsedMs / mixDurationMs.coerceAtLeast(1L)).toFloat().coerceIn(0f, 1f)
-            val rampAverage = fraction * fraction - 0.5f * fraction * fraction * fraction
-            val averageSpeed = mixTempoSpeed + (1f - mixTempoSpeed) * rampAverage
-            val mediaElapsedMs = fadeElapsedMs * averageSpeed +
-                (elapsedOutputMs - fadeElapsedMs).coerceAtLeast(0.0)
-            mixTargetBaseMs + mediaElapsedMs.toLong()
+            deck(mixTargetDeck).estimatedPlaybackPositionMs()
         } else 0L
     }
 
