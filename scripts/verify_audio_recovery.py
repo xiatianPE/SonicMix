@@ -100,6 +100,9 @@ paused_end = render_body.index("const uint64_t callbackFrameStart", paused_start
 assert "outputFrames_.fetch_add" not in render_body[paused_start:paused_end], "Paused output must freeze the media frame clock"
 assert "transitionStartFrame()" in render_body and "incomingOffset" in render_body
 assert "rate*7u/10u" in engine_cpp, "Deck prebuffer must be bounded to approximately 700 ms"
+assert "configuredRate>0?configuredRate:48'000" in engine_cpp
+assert "mixer_.setSampleRate(output_->actualFormat().sampleRate)" in engine_cpp
+assert "mixer_.setSampleRate(rate)" in engine_cpp
 assert "NewAudioEngineNative_setTransition" in bridge
 
 # Beat analysis uses 10 ms envelopes, fractional tempo and dual-segment fitted grids.
