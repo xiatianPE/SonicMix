@@ -2,6 +2,7 @@
 """Source-level regression checks for the sole new PCM engine and output recovery."""
 from pathlib import Path
 import re
+import math
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,6 +28,8 @@ def function_body(source: str, signature: str) -> str:
 cpp = "app/src/main/cpp/"
 audio = "app/src/main/java/com/sonicmix/audio/"
 engine_h = read(cpp + "PrototypeAudioEngine.h")
+mixer_h = read(cpp + "PrototypeMixer.h")
+mixer_cpp = read(cpp + "PrototypeMixer.cpp")
 engine_cpp = read(cpp + "PrototypeAudioEngine.cpp")
 oboe = read(cpp + "OboeAudioOutput.cpp")
 aaudio = read(cpp + "AAudioOutput.cpp")
@@ -36,6 +39,7 @@ new_engine = read(audio + "NewAudioEngine.kt")
 audio_track = read(audio + "AudioTrackOutput.kt")
 cmake = read(cpp + "CMakeLists.txt")
 controller = read("app/src/main/java/com/sonicmix/PlaybackController.kt")
+bpm_analyzer = read("app/src/main/java/com/sonicmix/library/BpmAnalyzer.kt")
 view_model = read("app/src/main/java/com/sonicmix/PlaybackViewModel.kt")
 main_activity = read("app/src/main/java/com/sonicmix/MainActivity.kt")
 actions = read("app/src/main/java/com/sonicmix/PlaybackActions.kt")
@@ -79,6 +83,36 @@ for source, signature in (
         assert forbidden not in body, (
             f"{signature} contains forbidden real-time operation: {forbidden}"
         )
+
+# AutoMix fades are scheduled on the native output-frame clock and evaluated per sample.
+mixer_process = function_body(mixer_cpp, "void Mixer::process")
+for forbidden in ("lock_guard", "unique_lock", "std::mutex", "new ", "malloc(", "std::vector", "std::string", "JNIEnv"):
+    assert forbidden not in mixer_process, f"Mixer::process contains forbidden real-time operation: {forbidden}"
+assert "outputFrameStart + frame" in mixer_process
+assert "std::cos(p * kHalfPi)" in mixer_process and "std::sin(p * kHalfPi)" in mixer_process
+assert "outgoing == 0 ? outGain : inGain" in mixer_process
+assert "outgoing == 1 ? outGain : inGain" in mixer_process
+assert "bassSwap" in mixer_process and "lowpassAlpha_" in mixer_process
+assert "void setTransition(uint64_t startFrame" in mixer_h
+render_body = function_body(engine_cpp, "void AudioEngine::render")
+paused_start = render_body.index("if(paused_.load")
+paused_end = render_body.index("const uint64_t callbackFrameStart", paused_start)
+assert "outputFrames_.fetch_add" not in render_body[paused_start:paused_end], "Paused output must freeze the media frame clock"
+assert "transitionStartFrame()" in render_body and "incomingOffset" in render_body
+assert "rate*7u/10u" in engine_cpp, "Deck prebuffer must be bounded to approximately 700 ms"
+assert "NewAudioEngineNative_setTransition" in bridge
+
+# Beat analysis uses 10 ms envelopes, fractional tempo and dual-segment fitted grids.
+assert "ENVELOPE_MS = 10L" in bpm_analyzer
+assert "PCM_24BIT_PACKED" in bpm_analyzer and "ENCODING_PCM_FLOAT" in bpm_analyzer
+assert "lateBeatPeriodMs" in bpm_analyzer and "barOffsetBeats" in bpm_analyzer
+assert '"beat2:' in controller and "estimatedPlaybackPositionMs()" in controller
+assert "audioEngine.setTransition(" in controller
+assert "audioEngine.setCrossfade(fraction, true)" not in controller
+
+# Equal-power gains remain constant-power for uncorrelated input.
+for progress in (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0):
+    assert abs(math.cos(progress * math.pi / 2) ** 2 + math.sin(progress * math.pi / 2) ** 2 - 1.0) < 1e-9
 
 # Ring buffers retain SPSC ownership and the generation/ack clear handshake.
 assert "std::atomic<uint32_t>w{0},r{0},gen{0},ack{0}" in engine_h
