@@ -1920,10 +1920,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         audioEngine.setCrossfade(0f, false)
         val outputFrames = audioEngine.outputFrames()
         val latencyFrames = audioEngine.outputLatencyFrames()
-        // The decoder timeline includes PCM still queued for output. Subtracting that
-        // remainder gives the incoming deck's consumed media position at the handoff.
+        val sampleRate = audioEngine.outputSampleRate().coerceAtLeast(1)
+        // The decoder timeline includes PCM still queued for output. Subtract that
+        // remainder and hardware latency to preserve the audible position at handoff.
         deck(activeDeck).setTimeStretchRatio(1f)
-        val incomingPositionMs = deck(activeDeck).estimatedPlaybackPositionMs()
+        val consumedPositionMs = deck(activeDeck).estimatedPlaybackPositionMs()
+        val incomingPositionMs = (consumedPositionMs - latencyFrames * 1_000L / sampleRate).coerceAtLeast(0L)
         positionAnchorFrames = (outputFrames - latencyFrames).coerceAtLeast(0L)
         positionBaseMs = incomingPositionMs
         positionMs = incomingPositionMs
@@ -1999,7 +2001,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         positionMs = (positionBaseMs + elapsedFrames * 1_000L / rate).coerceIn(0L, tracks[currentIndex].durationMs)
         playbackViewModel.updateProgress(positionMs)
         deckBPositionMs = if (isMixing) {
-            deck(mixTargetDeck).estimatedPlaybackPositionMs()
+            (deck(mixTargetDeck).estimatedPlaybackPositionMs() -
+                audioEngine.outputLatencyFrames().coerceAtLeast(0) * 1_000L / rate).coerceAtLeast(0L)
         } else 0L
     }
 
