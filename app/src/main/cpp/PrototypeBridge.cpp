@@ -1,6 +1,7 @@
 #include <jni.h>
 #include "PrototypeAudioEngine.h"
 #include <cstdint>
+#include <algorithm>
 static sonicmix::prototype::AudioEngine engine;
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -38,6 +39,10 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_clearDeck(JNIEnv*,jobject,jint deck){engine.clearDeck(deck);}
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setCrossfade(JNIEnv*,jobject,jfloat p,jboolean active){engine.setCrossfade(p,active==JNI_TRUE);}
+extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NewAudioEngineNative_setTransition(JNIEnv*,jobject,jlong startFrame,jlong durationFrames,jint outgoingDeck,jboolean bassSwap){
+ engine.setTransition(static_cast<uint64_t>(std::max<jlong>(0,startFrame)),static_cast<uint64_t>(std::max<jlong>(1,durationFrames)),outgoingDeck,bassSwap==JNI_TRUE);
+}
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setActiveDeck(JNIEnv*,jobject,jint deck){engine.setActiveDeck(deck);}
 extern "C" JNIEXPORT void JNICALL
