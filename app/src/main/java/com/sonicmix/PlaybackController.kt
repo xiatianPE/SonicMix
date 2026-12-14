@@ -309,7 +309,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     val nextTrack = nextIndex?.let { tracks.getOrNull(it) }
                     val plan = nextTrack?.let {
                         if (playbackMode == PlaybackMode.SMART_DJ) buildAutoMixPlan(current, it)
-                        else buildStandardTransitionPlan(current)
+                        else buildStandardTransitionPlan(current, it)
                     }
                     if (plan != null && now >= mixRetryAfterElapsedMs &&
                         deck(activeDeck).estimatedPlaybackPositionMs() >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)
@@ -1686,18 +1686,27 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         target.start(nextTrack.uri)
     }
 
-    private fun buildStandardTransitionPlan(current: Track): AutoMixPlan {
-        // Sequential and shuffle modes use a predictable end-of-track crossfade.
-        // Smart DJ alone performs BPM/beat alignment in buildAutoMixPlan().
-        val durationMs = (transitionSeconds.coerceIn(2, 16) * 1_000L)
+    private fun buildStandardTransitionPlan(current: Track, next: Track): AutoMixPlan {
+        val requestedDurationMs = (transitionSeconds.coerceIn(2, 16) * 1_000L)
             .coerceAtMost(current.durationMs.coerceAtLeast(500L))
             .coerceAtLeast(500L)
+        val outgoing = beatAnalysisById[current.id]?.takeIf {
+            it.confidence >= 0.20f && it.bpm in 60.0..180.0 && it.beatPeriodMs > 0.0
+        }
+        val incoming = beatAnalysisById[next.id]
+        val nominalStart = (current.durationMs - requestedDurationMs).coerceAtLeast(0L)
+        val start = outgoing?.nextBarTimeMs(nominalStart.toDouble())?.toLong() ?: nominalStart
+        val duration = requestedDurationMs.coerceAtMost((current.durationMs - start).coerceAtLeast(1L))
+        val targetStart = incoming?.takeIf {
+            it.confidence >= 0.20f && it.beatPeriodMs > 0.0
+        }?.nextBarTimeMs(max(it.introSilenceMs.toDouble(), it.firstBeatMs))?.toLong()
+            ?: (incoming?.introSilenceMs ?: 0L)
         return AutoMixPlan(
-            startPositionMs = (current.durationMs - durationMs).coerceAtLeast(0L),
-            durationMs = durationMs,
-            targetStartMs = 0L,
+            startPositionMs = start.coerceIn(0L, current.durationMs),
+            durationMs = duration.coerceAtLeast(1L),
+            targetStartMs = targetStart.coerceIn(0L, next.durationMs),
             tempoSpeed = 1f,
-            beatCount = 0
+            beatCount = if (outgoing != null) 4 else 0
         )
     }
 
@@ -1755,7 +1764,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val plan = if (playbackMode == PlaybackMode.SMART_DJ) {
             buildAutoMixPlan(current, next)
         } else {
-            buildStandardTransitionPlan(current)
+            buildStandardTransitionPlan(current, next)
         }
         mixPreparing = true
         mixPreparationJob?.cancel()
