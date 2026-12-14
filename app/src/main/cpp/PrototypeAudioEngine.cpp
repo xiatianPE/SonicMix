@@ -89,7 +89,8 @@ void AudioEngine::stop(){
 }
 bool AudioEngine::push(int deck,const float* pcm,uint32_t frames) noexcept{
  if(deck<0||deck>1||!pcm||!frames)return false;
- const uint32_t rate=static_cast<uint32_t>(sampleRate());
+ const int32_t configuredRate=sampleRate();
+ const uint32_t rate=static_cast<uint32_t>(configuredRate>0?configuredRate:48'000);
  if(rate>0){
   const uint32_t limit=std::min<uint32_t>(CAP,rate*7u/10u);
   const uint32_t available=std::min<uint32_t>(limit,decks_[deck].available());
