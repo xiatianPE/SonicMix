@@ -693,9 +693,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         scanJob?.cancel()
         status = "正在扫描曲库…"
         scanJob = activityScope.launch {
+            val scanStartedAt = SystemClock.elapsedRealtime()
             try {
                 val found = withContext(Dispatchers.IO) { MusicScanner.scan(ctx) }
                 currentCoroutineContext().ensureActive()
+                val scanDurationMs = (SystemClock.elapsedRealtime() - scanStartedAt).coerceAtLeast(0L)
+                ctx.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE).edit()
+                    .putLong("last_scan_at", System.currentTimeMillis())
+                    .putLong("last_scan_duration_ms", scanDurationMs)
+                    .putInt("last_scan_count", found.size)
+                    .apply()
                 // Persist only a completed, current scan. A failed scan never replaces the last good snapshot.
                 withContext(Dispatchers.IO) {
                     runCatching { libraryStore.replace(found) }
@@ -719,7 +726,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 scheduleLoudnessAnalysis(found)
                 restoreSessionAfterScan()
                 status = if (found.isEmpty()) {
-                    "没有找到时长达到 45 秒的音乐"
+                    "当前扫描条件下没有找到音乐"
                 } else {
                     "找到 ${found.size} 首歌曲（已去重）" +
                         if (loudnessTotal > 0) "，正在分析 $loudnessTotal 首的音量" else "，音量已就绪"
