@@ -1748,7 +1748,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         // Compare normal, half-time and double-time interpretations. Only apply
         // WSOLA when both grids are reliable and the selected ratio is within +/-6%.
         val equivalentIncomingBpm = if (beatAligned) {
-            listOf(incoming!!.bpm * 0.5, incoming.bpm, incoming.bpm * 2.0)
+            listOf(incoming!!.bpm * 0.5, incoming!!.bpm, incoming!!.bpm * 2.0)
                 .filter { it in 60.0..180.0 }
                 .minByOrNull { kotlin.math.abs(outgoing!!.bpm - it) }
         } else null
@@ -1757,7 +1757,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         } else 1.0
         val tempoSpeed = if (rawSpeed in 0.94..1.06) rawSpeed.toFloat() else 1f
         val targetStartMs = if (beatAligned) {
-            incoming!!.nextBarTimeMs(max(incoming.introSilenceMs.toDouble(), incoming.firstBeatMs)).toLong()
+            incoming!!.nextBarTimeMs(max(incoming!!.introSilenceMs.toDouble(), incoming!!.firstBeatMs)).toLong()
         } else {
             incomingAnalysis?.introSilenceMs ?: 0L
         }.coerceIn(0L, next.durationMs)
