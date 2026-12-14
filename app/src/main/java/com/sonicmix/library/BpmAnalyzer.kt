@@ -37,14 +37,18 @@ data class TrackBeatAnalysis(
 ) {
     fun beatTimeMs(index: Int): Double {
         val opening = firstBeatMs + index * beatPeriodMs
-        val late = lateAnchorMs + (index - lateAnchorBeatIndex) * lateBeatPeriodMs
-        val blendStart = lateAnchorBeatIndex - 8
-        val blendEnd = lateAnchorBeatIndex + 8
-        if (index <= blendStart) return opening
-        if (index >= blendEnd) return late
-        val x = (index - blendStart).toDouble() / (blendEnd - blendStart)
+        if (lateAnchorBeatIndex <= 0) {
+            return lateAnchorMs + (index - lateAnchorBeatIndex) * lateBeatPeriodMs
+        }
+        if (index >= lateAnchorBeatIndex) {
+            return lateAnchorMs + (index - lateAnchorBeatIndex) * lateBeatPeriodMs
+        }
+        // Interpolate the two fitted grids over the full track, not only the final bars.
+        // This distributes tempo drift correction instead of allowing it to accumulate.
+        val lateExtrapolated = lateAnchorMs + (index - lateAnchorBeatIndex) * lateBeatPeriodMs
+        val x = index.toDouble() / lateAnchorBeatIndex
         val smooth = x * x * (3.0 - 2.0 * x)
-        return opening * (1.0 - smooth) + late * smooth
+        return opening * (1.0 - smooth) + lateExtrapolated * smooth
     }
 
     fun nearestBeatIndex(timeMs: Double): Int {
@@ -261,16 +265,12 @@ object BpmAnalyzer {
             val openingTime = openingFit.anchorMs + beat * openingFit.periodMs
             val lateTime = effectiveLateFit.anchorMs +
                 (beat - lateAnchorBeatIndex) * effectiveLateFit.periodMs
-            val blendStart = lateAnchorBeatIndex - 8
-            val blendEnd = lateAnchorBeatIndex + 8
-            val beatTime = when {
-                beat <= blendStart -> openingTime
-                beat >= blendEnd -> lateTime
-                else -> {
-                    val x = (beat - blendStart).toDouble() / (blendEnd - blendStart)
-                    val smooth = x * x * (3.0 - 2.0 * x)
-                    openingTime * (1.0 - smooth) + lateTime * smooth
-                }
+            val beatTime = if (lateAnchorBeatIndex <= 0 || beat >= lateAnchorBeatIndex) {
+                lateTime
+            } else {
+                val x = beat.toDouble() / lateAnchorBeatIndex
+                val smooth = x * x * (3.0 - 2.0 * x)
+                openingTime * (1.0 - smooth) + lateTime * smooth
             }
             val bucket = (beatTime / ENVELOPE_MS).toInt().coerceIn(0, onset.lastIndex)
             val lo = (bucket - 1).coerceAtLeast(0)
