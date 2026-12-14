@@ -1709,7 +1709,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val start = if (beatAligned) outgoing!!.nextBarTimeMs(energyStart.toDouble()).toLong() else energyStart
         val duration = requestedDurationMs.coerceAtMost((current.durationMs - start).coerceAtLeast(1L))
         val targetStart = if (beatAligned) {
-            incoming!!.nextBarTimeMs(max(incoming.introSilenceMs.toDouble(), incoming.firstBeatMs)).toLong()
+            incoming!!.nextBarTimeMs(max(incoming!!.introSilenceMs.toDouble(), incoming!!.firstBeatMs)).toLong()
         } else incoming?.introSilenceMs ?: beatAnalysisById[next.id]?.introSilenceMs ?: 0L
         return AutoMixPlan(
             startPositionMs = start.coerceIn(0L, current.durationMs),
