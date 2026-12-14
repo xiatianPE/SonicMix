@@ -56,8 +56,8 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
  const int outgoing = scheduled ? outgoingDeck_.load(std::memory_order_relaxed) : selectedDeck;
  const float gainA = mix ? 1.0f : (selectedDeck == 0 ? 1.0f : 0.0f);
  const float gainB = mix ? 1.0f : (selectedDeck == 1 ? 1.0f : 0.0f);
- const float normA = normalizationA_.load(std::memory_order_relaxed) * deckGainA_.load(std::memory_order_relaxed);
- const float normB = normalizationB_.load(std::memory_order_relaxed) * deckGainB_.load(std::memory_order_relaxed);
+ const float normA = normalizationA_.load(std::memory_order_relaxed) * (mix ? 1.0f : deckGainA_.load(std::memory_order_relaxed));
+ const float normB = normalizationB_.load(std::memory_order_relaxed) * (mix ? 1.0f : deckGainB_.load(std::memory_order_relaxed));
  const float master = masterGain_.load(std::memory_order_relaxed) *
                       routeGain_.load(std::memory_order_relaxed) *
                       globalGain_.load(std::memory_order_relaxed);
@@ -93,8 +93,8 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
     lowpassB_[channel] += lowpassAlpha_ * (sampleB - lowpassB_[channel]);
     const float highA = sampleA - lowpassA_[channel];
     const float highB = sampleB - lowpassB_[channel];
-    const float bassOut = 1.0f - bassProgress;
-    const float bassIn = bassProgress;
+    const float bassOut = 1.0f - smoothstep((p - 0.46f) / 0.04f);
+    const float bassIn = smoothstep((p - 0.50f) / 0.04f);
     const float bassA = outgoing == 0 ? bassOut : bassIn;
     const float bassB = outgoing == 1 ? bassOut : bassIn;
     mixed = (highA * (outgoing == 0 ? fadeOut : fadeIn) +
