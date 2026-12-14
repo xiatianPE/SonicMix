@@ -250,6 +250,8 @@ object BpmAnalyzer {
         val effectiveLateFit = lateFit ?: openingFit
         val effectiveLateScore = if (lateFit != null && latePeriod != null) latePeriod.confidence
             else openingPeriod.confidence * 0.8
+        val effectiveLateContrast = if (lateFit != null && latePeriod != null) latePeriod.contrast
+            else openingPeriod.contrast * 0.8
         val averagePeriod = (openingFit.periodMs + effectiveLateFit.periodMs) / 2.0
         val bpm = 60_000.0 / averagePeriod
         if (bpm !in MIN_BPM..MAX_BPM) return energyOnly(energyDrop, introSilenceMs)
@@ -287,9 +289,11 @@ object BpmAnalyzer {
         val barOffset = beatPhaseEnergy.indices.maxByOrNull { beatPhaseEnergy[it] } ?: 0
 
         val gridConfidence = minOf(openingPeriod.confidence, effectiveLateScore)
-        val confidence = ((gridConfidence - 0.12) / 0.72).coerceIn(0.0, 1.0)
-            .toFloat()
-            .let { if (it < 0.12f) 0f else it }
+        val gridContrast = minOf(openingPeriod.contrast, effectiveLateContrast)
+        val confidence = (
+            ((gridConfidence - 0.12) / 0.72).coerceIn(0.0, 1.0) *
+                (gridContrast / 0.20).coerceIn(0.0, 1.0)
+            ).toFloat().let { if (it < 0.12f) 0f else it }
 
         val tailThreshold = max(0.0005, max(peak * 0.14, mean * 0.10))
         var tailStart = envelope.size
@@ -315,7 +319,7 @@ object BpmAnalyzer {
         )
     }
 
-    private data class PeriodEstimate(val periodBuckets: Double, val confidence: Double)
+    private data class PeriodEstimate(val periodBuckets: Double, val confidence: Double, val contrast: Double)
 
     /** Estimate a local pulse period from one section of the track. */
     private fun estimatePeriod(onset: DoubleArray, start: Int, end: Int): PeriodEstimate? {
@@ -337,11 +341,15 @@ object BpmAnalyzer {
 
         var strongestLag = -1
         var strongestScore = 0.0
+        var secondScore = 0.0
         for (lag in 33..100) {
             val score = correlation(lag)
             if (score > strongestScore) {
+                secondScore = strongestScore
                 strongestScore = score
                 strongestLag = lag
+            } else if (score > secondScore) {
+                secondScore = score
             }
         }
         if (strongestLag < 0 || strongestScore < 0.18) return null
@@ -363,7 +371,8 @@ object BpmAnalyzer {
             0.5 * (left - right) / denominator
         } else 0.0
         val period = (center + fractional.coerceIn(-0.5, 0.5)).coerceIn(33.0, 100.0)
-        return PeriodEstimate(period, strongestScore)
+        val contrast = ((strongestScore - secondScore) / strongestScore.coerceAtLeast(1e-9)).coerceIn(0.0, 1.0)
+        return PeriodEstimate(period, strongestScore, contrast)
     }
 
     private data class GridFit(val anchorMs: Double, val periodMs: Double, val anchorBeatIndex: Int)
