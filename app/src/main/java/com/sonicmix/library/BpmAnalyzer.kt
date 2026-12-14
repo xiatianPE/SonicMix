@@ -341,15 +341,11 @@ object BpmAnalyzer {
 
         var strongestLag = -1
         var strongestScore = 0.0
-        var secondScore = 0.0
         for (lag in 33..100) {
             val score = correlation(lag)
             if (score > strongestScore) {
-                secondScore = strongestScore
                 strongestScore = score
                 strongestLag = lag
-            } else if (score > secondScore) {
-                secondScore = score
             }
         }
         if (strongestLag < 0 || strongestScore < 0.18) return null
@@ -371,7 +367,13 @@ object BpmAnalyzer {
             0.5 * (left - right) / denominator
         } else 0.0
         val period = (center + fractional.coerceIn(-0.5, 0.5)).coerceIn(33.0, 100.0)
-        val contrast = ((strongestScore - secondScore) / strongestScore.coerceAtLeast(1e-9)).coerceIn(0.0, 1.0)
+        // Compare the chosen local peak with its neighboring lags, not the global
+        // runner-up: half/double-time peaks are valid harmonics, not ambiguity noise.
+        val neighborPeak = max(
+            max(correlation(center - 2), left),
+            max(right, correlation(center + 2))
+        )
+        val contrast = ((middle - neighborPeak) / middle.coerceAtLeast(1e-9)).coerceIn(0.0, 1.0)
         return PeriodEstimate(period, strongestScore, contrast)
     }
 
