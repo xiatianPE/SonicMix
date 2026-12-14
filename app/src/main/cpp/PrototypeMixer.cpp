@@ -82,8 +82,7 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
   const float inGain = outgoing == 0 ? fadeIn : fadeOut;
   const float inA = (outgoing == 0 ? outGain : inGain) * normA * gainA;
   const float inB = (outgoing == 1 ? outGain : inGain) * normB * gainB;
-  const float bassProgress = smoothstep((p - 0.34f) / 0.32f);
-  for (int channel = 0; channel < 2; ++channel) {
+   for (int channel = 0; channel < 2; ++channel) {
    const uint32_t index = frame * 2u + static_cast<uint32_t>(channel);
    const float sampleA = a[index];
    const float sampleB = b[index];
@@ -93,8 +92,8 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
     lowpassB_[channel] += lowpassAlpha_ * (sampleB - lowpassB_[channel]);
     const float highA = sampleA - lowpassA_[channel];
     const float highB = sampleB - lowpassB_[channel];
-    const float bassOut = 1.0f - smoothstep((p - 0.46f) / 0.04f);
-    const float bassIn = smoothstep((p - 0.50f) / 0.04f);
+    const float bassOut = 1.0f - smoothstep((p - 0.495f) / 0.005f);
+    const float bassIn = smoothstep((p - 0.500f) / 0.005f);
     const float bassA = outgoing == 0 ? bassOut : bassIn;
     const float bassB = outgoing == 1 ? bassOut : bassIn;
     mixed = (highA * (outgoing == 0 ? fadeOut : fadeIn) +
