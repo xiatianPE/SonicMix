@@ -77,7 +77,7 @@ class MusicLibraryStore(context: Context) : SQLiteOpenHelper(
                     artist = cursor.getString(cursor.getColumnIndexOrThrow("artist")),
                     uri = Uri.parse(cursor.getString(cursor.getColumnIndexOrThrow("uri"))),
                     durationMs = cursor.getLong(cursor.getColumnIndexOrThrow("duration_ms")),
-                    albumArtUri = cursor.getString(cursor.getColumnIndexOrThrow("album_art_uri"))?.let(Uri::parse),
+                    albumArtUri = cursor.getString(cursor.getColumnIndexOrThrow("album_art_uri"))?.let { Uri.parse(it) },
                     filePath = cursor.getString(cursor.getColumnIndexOrThrow("file_path")),
                     fileSizeBytes = cursor.getLong(cursor.getColumnIndexOrThrow("file_size_bytes")),
                     bitrate = cursor.getLong(cursor.getColumnIndexOrThrow("bitrate")),
