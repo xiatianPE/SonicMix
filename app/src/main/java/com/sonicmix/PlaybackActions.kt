@@ -6,6 +6,7 @@ package com.sonicmix
  */
 interface PlaybackActions {
     fun scanMusic()
+    fun analyzeBpm()
     fun selectTrack(index: Int)
     fun playPlaylist(indices: List<Int>)
     fun setPlaybackMode(mode: PlaybackMode)
