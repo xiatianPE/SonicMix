@@ -259,7 +259,17 @@ object BpmAnalyzer {
             }
             return sum / sqrt(aa * bb + 1e-18)
         }
-        val center = bestLag.toInt()
+        val strongestLag = bestLag.toInt()
+        // Prefer the shortest pulse period that retains at least 75% of the strongest
+        // autocorrelation peak. This resolves common half-time/double-time ambiguity
+        // toward the beat grid while the planner still evaluates both metrical levels.
+        var center = strongestLag
+        for (lag in 33 until strongestLag) {
+            if (correlation(lag) >= bestScore * 0.75) {
+                center = lag
+                break
+            }
+        }
         val left = correlation(center - 1)
         val middle = correlation(center)
         val right = correlation(center + 1)
@@ -267,9 +277,11 @@ object BpmAnalyzer {
         val fractional = if (abs(denominator) > 1e-9) 0.5 * (left - right) / denominator else 0.0
         val initialPeriod = (center + fractional.coerceIn(-0.5, 0.5)).coerceIn(33.0, 100.0)
 
-        val phaseEnergy = DoubleArray(max(1, initialPeriod.toInt()))
-        for (i in onset.indices) phaseEnergy[i % phaseEnergy.size] += onset[i]
-        val phase = phaseEnergy.indices.maxByOrNull { phaseEnergy[it] } ?: 0
+        // Use the first significant onset as phase origin. A whole-track phase histogram
+        // smears when the tempo drifts and can select an arbitrary phase half-way through.
+        val firstOnsetIndex = onset.indices.firstOrNull { onset[it] >= onsetPeak * 0.12 }
+            ?: return energyOnly(energyDrop, introSilenceMs)
+        val phase = firstOnsetIndex % max(1, initialPeriod.toInt())
         val openingFit = fitGrid(onset, phase.toDouble(), initialPeriod, 0, (onset.size * 0.28).toInt())
             ?: return energyOnly(energyDrop, introSilenceMs)
         val lateFit = fitGrid(
