@@ -297,6 +297,13 @@ class PlaybackAudioRouter(
         }
     }
 
+    fun setTransition(startOutputFrame: Long, durationFrames: Long, outgoingDeck: Int, bassSwap: Boolean) {
+        if (usingNewEngine) {
+            mixerCrossfadeActive = true
+            newEngine.setTransition(startOutputFrame, durationFrames, outgoingDeck, bassSwap)
+        }
+    }
+
     fun hasPendingSelection(): Boolean =
         !usingNewEngine || activeSelectionBackend != requestedBackend ||
             activeSelectionDeviceId != requestedDeviceId
