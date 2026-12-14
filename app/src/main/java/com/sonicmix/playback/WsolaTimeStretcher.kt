@@ -23,12 +23,14 @@ internal class WsolaTimeStretcher(sampleRate: Int) {
     private var lastOutputEndFrame = 0
     private val tail = FloatArray(overlapFrames * CHANNELS)
     private var hasTail = false
+    private var currentSpeed = 1f
 
     fun reset() {
         inputFrames = 0
         expectedFrame = 0
         lastOutputEndFrame = 0
         hasTail = false
+        currentSpeed = 1f
     }
 
     /**
@@ -40,7 +42,7 @@ internal class WsolaTimeStretcher(sampleRate: Int) {
         if (safeCount == 0) return FloatArray(0)
         val speed = speedRatio.coerceIn(0.94f, 1.06f)
 
-        if (abs(speed - 1f) < 0.001f) {
+        if (abs(speed - 1f) < 0.001f && abs(currentSpeed - 1f) < 0.001f) {
             if (!hasTail) return samples.copyOf(safeCount)
             val pendingStart = max(expectedFrame, lastOutputEndFrame).coerceAtMost(inputFrames)
             val pendingFrames = (inputFrames - pendingStart).coerceAtLeast(0)
@@ -99,7 +101,11 @@ internal class WsolaTimeStretcher(sampleRate: Int) {
             System.arraycopy(input, (best + overlapFrames) * CHANNELS, tail, 0, tail.size)
             outputFrames += overlapFrames
             lastOutputEndFrame = best + windowFrames
-            expectedFrame = best + (overlapFrames * speed).roundToInt().coerceAtLeast(1)
+            // Smooth WSOLA's analysis-hop correction across overlap windows instead of
+            // applying a new 200 ms controller target as an abrupt hop-size step.
+            currentSpeed += (speed - currentSpeed) * 0.25f
+            if (abs(speed - currentSpeed) < 0.0005f) currentSpeed = speed
+            expectedFrame = best + (overlapFrames * currentSpeed).roundToInt().coerceAtLeast(1)
         }
 
         compactIfNeeded()
