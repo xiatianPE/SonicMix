@@ -105,6 +105,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val beatAnalysisById = HashMap<Long, TrackBeatAnalysis>()
     private var bpmWorkers = 0
     private var bpmGeneration = 0
+    private var bpmAnalysisDone = 0
+    private var bpmAnalysisTotal = 0
+    private var bpmAnalysisFound = 0
+    private var bpmAnalysisRunning = false
     private var smartQueueGeneration = 0
     private var smartQueueDebounceJob: Job? = null
     private val bpmWorkerJobs = mutableSetOf<Job>()
@@ -689,8 +693,24 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
+    override fun analyzeBpm() {
+        val snapshot = tracksSnapshot.ifEmpty { tracks.toList() }
+        if (snapshot.isEmpty()) {
+            status = "曲库为空 · 请先扫描音乐"
+            publishPlayerState()
+            return
+        }
+        if (bpmAnalysisRunning) {
+            status = "BPM 分析正在进行"
+            publishPlayerState()
+            return
+        }
+        status = "正在重新分析 ${snapshot.size} 首歌曲的 BPM…"
+        scheduleBpmAnalysis(snapshot, forceReanalyze = true)
+    }
+
     override fun scanMusic() {
-        scanJob?.cancel()
+         scanJob?.cancel()
         status = "正在扫描曲库…"
         scanJob = activityScope.launch {
             val scanStartedAt = SystemClock.elapsedRealtime()
@@ -785,21 +805,34 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }.getOrNull()
     }
 
-    private fun scheduleBpmAnalysis(items: List<Track>) {
+    private fun scheduleBpmAnalysis(items: List<Track>, forceReanalyze: Boolean = false) {
         bpmGeneration++
         smartQueueGeneration++
         smartQueueDebounceJob?.cancel()
         smartQueueDebounceJob = null
         bpmWorkerJobs.toList().forEach { it.cancel() }
+        bpmWorkerJobs.clear()
+        // Workers from the previous generation must not consume slots in this batch.
+        bpmWorkers = 0
         pendingBpmTracks.clear()
         beatAnalysisById.clear()
+        bpmById.clear()
+        bpmAnalyzing.clear()
+        bpmAnalysisDone = 0
+        bpmAnalysisTotal = items.size
+        bpmAnalysisFound = 0
+        bpmAnalysisRunning = items.isNotEmpty()
         items.forEach { track ->
-            val cachedAnalysis = decodeBeatAnalysis(bpmPrefs.getString(beatCacheKey(track), null))
+            val cachedAnalysis = if (forceReanalyze) null
+                else decodeBeatAnalysis(bpmPrefs.getString(beatCacheKey(track), null))
             if (cachedAnalysis != null) {
                 beatAnalysisById[track.id] = cachedAnalysis
-                if (cachedAnalysis.bpm in 60.0..180.0 && cachedAnalysis.confidence >= 0.10f) bpmById[track.id] = cachedAnalysis.bpm.roundToInt()
-                else bpmById.remove(track.id)
+                if (cachedAnalysis.bpm in 60.0..180.0 && cachedAnalysis.confidence >= 0.10f) {
+                    bpmById[track.id] = cachedAnalysis.bpm.roundToInt()
+                    bpmAnalysisFound++
+                }
                 bpmAnalyzing[track.id] = false
+                bpmAnalysisDone++
             } else {
                 bpmAnalyzing[track.id] = true
                 pendingBpmTracks.addLast(track)
@@ -807,6 +840,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         refreshBpmSnapshots()
         pumpBpmWorkers()
+        if (pendingBpmTracks.isEmpty()) bpmAnalysisRunning = false
+        publishPlayerState()
     }
 
     /**
@@ -1091,24 +1126,38 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     }
                     if (generation == bpmGeneration) {
                         bpmAnalyzing[track.id] = false
+                        bpmAnalysisDone = (bpmAnalysisDone + 1).coerceAtMost(bpmAnalysisTotal)
                         if (analysis != null) {
                             beatAnalysisById[track.id] = analysis
-                            if (analysis.bpm in 60.0..180.0 && analysis.confidence >= 0.10f) bpmById[track.id] = analysis.bpm.roundToInt()
-                            else bpmById.remove(track.id)
+                            if (analysis.bpm in 60.0..180.0 && analysis.confidence >= 0.10f) {
+                                bpmById[track.id] = analysis.bpm.roundToInt()
+                                bpmAnalysisFound++
+                            } else {
+                                bpmById.remove(track.id)
+                            }
                             bpmPrefs.edit()
                                 .putInt("bpm2:${track.filePath}:${track.modifiedTimeSec}", analysis.bpm.roundToInt())
                                 .putString(beatCacheKey(track), encodeBeatAnalysis(analysis))
                                 .apply()
+                        } else {
+                            bpmById.remove(track.id)
                         }
                         refreshBpmSnapshots()
                         if (playbackMode == PlaybackMode.SMART_DJ && currentIndex in tracks.indices && !isMixing) {
                             rebuildSmartQueue(currentIndex, debounceMs = 800L)
                         }
+                        publishPlayerState()
                     }
                 } finally {
-                    bpmWorkers = (bpmWorkers - 1).coerceAtLeast(0)
                     bpmWorkerJobs.remove(currentCoroutineContext()[Job])
-                    pumpBpmWorkers()
+                    if (generation == bpmGeneration) {
+                        bpmWorkers = (bpmWorkers - 1).coerceAtLeast(0)
+                        if (pendingBpmTracks.isEmpty() && bpmWorkers == 0) {
+                            bpmAnalysisRunning = false
+                        }
+                        publishPlayerState()
+                        pumpBpmWorkers()
+                    }
                 }
             }
             bpmWorkerJobs.add(worker)
@@ -2413,6 +2462,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.status == status &&
             previous.bpmById === bpmByIdSnapshot &&
             previous.bpmAnalyzing === bpmAnalyzingSnapshot &&
+            previous.bpmAnalysisDone == bpmAnalysisDone &&
+            previous.bpmAnalysisTotal == bpmAnalysisTotal &&
+            previous.bpmAnalysisFound == bpmAnalysisFound &&
+            previous.bpmAnalysisRunning == bpmAnalysisRunning &&
             previous.playbackMode == playbackMode &&
             previous.autoMixEnabled == autoMixEnabled &&
             previous.activeDeck == activeDeck &&
@@ -2438,6 +2491,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             status = status,
             bpmById = bpmByIdSnapshot,
             bpmAnalyzing = bpmAnalyzingSnapshot,
+            bpmAnalysisDone = bpmAnalysisDone,
+            bpmAnalysisTotal = bpmAnalysisTotal,
+            bpmAnalysisFound = bpmAnalysisFound,
+            bpmAnalysisRunning = bpmAnalysisRunning,
             playbackMode = playbackMode,
             autoMixEnabled = autoMixEnabled,
             activeDeck = activeDeck,
