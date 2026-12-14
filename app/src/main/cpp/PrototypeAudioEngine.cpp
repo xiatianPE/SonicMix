@@ -87,7 +87,16 @@ void AudioEngine::stop(){
  paused_.store(true,std::memory_order_release);sampleRate_.store(0,std::memory_order_release);
  if(output_){output_->stop();output_->close();output_.reset();}
 }
-bool AudioEngine::push(int deck,const float* pcm,uint32_t frames) noexcept{return deck>=0&&deck<2&&decks_[deck].write(pcm,frames);}
+bool AudioEngine::push(int deck,const float* pcm,uint32_t frames) noexcept{
+ if(deck<0||deck>1||!pcm||!frames)return false;
+ const uint32_t rate=static_cast<uint32_t>(sampleRate());
+ if(rate>0){
+  const uint32_t limit=std::min<uint32_t>(CAP,rate*7u/10u);
+  const uint32_t available=std::min<uint32_t>(limit,decks_[deck].available());
+  if(frames>limit-available)return false;
+ }
+ return decks_[deck].write(pcm,frames);
+}
 void AudioEngine::clearDeck(int deck) noexcept{if(deck>=0&&deck<2)decks_[deck].clear();}
 int32_t AudioEngine::sampleRate() const noexcept{return sampleRate_.load(std::memory_order_acquire);}
 bool AudioEngine::isStarted() const noexcept {
