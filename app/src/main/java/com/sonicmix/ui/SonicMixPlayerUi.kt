@@ -1420,7 +1420,7 @@ if (settingsPage == "library") {
                                 Icon(Icons.Rounded.Refresh, null, tint = DeckA)
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                     Text("重新扫描曲库", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text("刷新本机音乐文件", color = Muted, fontSize = 11.sp)
+                                    Text("启动时读取本地曲库缓存；仅在点击扫描时刷新文件变化", color = Muted, fontSize = 11.sp)
                                 }
                                 TextButton(onClick = onRefresh) { Text("扫描") }
                             }
