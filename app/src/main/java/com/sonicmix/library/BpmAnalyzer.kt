@@ -36,19 +36,20 @@ data class TrackBeatAnalysis(
     val introSilenceMs: Long = firstBeatMs.toLong().coerceAtLeast(0L),
 ) {
     fun beatTimeMs(index: Int): Double {
-        val opening = firstBeatMs + index * beatPeriodMs
-        if (lateAnchorBeatIndex <= 0) {
+        if (lateAnchorBeatIndex <= 0 || index >= lateAnchorBeatIndex) {
             return lateAnchorMs + (index - lateAnchorBeatIndex) * lateBeatPeriodMs
         }
-        if (index >= lateAnchorBeatIndex) {
-            return lateAnchorMs + (index - lateAnchorBeatIndex) * lateBeatPeriodMs
-        }
-        // Interpolate the two fitted grids over the full track, not only the final bars.
-        // This distributes tempo drift correction instead of allowing it to accumulate.
-        val lateExtrapolated = lateAnchorMs + (index - lateAnchorBeatIndex) * lateBeatPeriodMs
-        val x = index.toDouble() / lateAnchorBeatIndex
-        val smooth = x * x * (3.0 - 2.0 * x)
-        return opening * (1.0 - smooth) + lateExtrapolated * smooth
+        // Assume a linear period drift between the opening and closing fits and
+        // integrate it per beat. A small endpoint correction absorbs fit residuals.
+        val n = index.toDouble()
+        val totalBeats = lateAnchorBeatIndex.toDouble()
+        val periodDelta = lateBeatPeriodMs - beatPeriodMs
+        val integrated = n * beatPeriodMs +
+            periodDelta * n * (n - 1.0) / (2.0 * totalBeats)
+        val predictedAtLate = firstBeatMs + totalBeats * beatPeriodMs +
+            periodDelta * totalBeats * (totalBeats - 1.0) / (2.0 * totalBeats)
+        val endpointCorrection = lateAnchorMs - predictedAtLate
+        return firstBeatMs + integrated + endpointCorrection * (n / totalBeats)
     }
 
     fun nearestBeatIndex(timeMs: Double): Int {
@@ -262,15 +263,20 @@ object BpmAnalyzer {
         val beatPhaseEnergy = DoubleArray(4)
         val beatCount = ((durationMs - openingFit.anchorMs).coerceAtLeast(0.0) / averagePeriod).toInt()
         for (beat in 0 until beatCount) {
-            val openingTime = openingFit.anchorMs + beat * openingFit.periodMs
+            val n = beat.toDouble()
             val lateTime = effectiveLateFit.anchorMs +
                 (beat - lateAnchorBeatIndex) * effectiveLateFit.periodMs
             val beatTime = if (lateAnchorBeatIndex <= 0 || beat >= lateAnchorBeatIndex) {
                 lateTime
             } else {
-                val x = beat.toDouble() / lateAnchorBeatIndex
-                val smooth = x * x * (3.0 - 2.0 * x)
-                openingTime * (1.0 - smooth) + lateTime * smooth
+                val totalBeats = lateAnchorBeatIndex.toDouble()
+                val periodDelta = effectiveLateFit.periodMs - openingFit.periodMs
+                val integrated = n * openingFit.periodMs +
+                    periodDelta * n * (n - 1.0) / (2.0 * totalBeats)
+                val predictedAtLate = openingFit.anchorMs + totalBeats * openingFit.periodMs +
+                    periodDelta * totalBeats * (totalBeats - 1.0) / (2.0 * totalBeats)
+                val correction = effectiveLateFit.anchorMs - predictedAtLate
+                openingFit.anchorMs + integrated + correction * (n / totalBeats)
             }
             val bucket = (beatTime / ENVELOPE_MS).toInt().coerceIn(0, onset.lastIndex)
             val lo = (bucket - 1).coerceAtLeast(0)
