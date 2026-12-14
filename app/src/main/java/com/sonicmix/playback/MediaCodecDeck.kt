@@ -14,6 +14,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CompletableDeferred
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.*
 
 /**
@@ -38,6 +39,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
     private var decodePushWindowNs = 0L
     private var decodePushWindowFrames = 0L
     @Volatile private var timeStretchRatio = 1f
+    private val decodedEndPositionMs = AtomicLong(0L)
     var currentUri: Uri? = null
         private set
     val isWorkerRunning: Boolean
@@ -64,6 +66,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
     ) {
         worker?.cancel()
         currentUri = uri
+        decodedEndPositionMs.set(startPositionMs.coerceAtLeast(0L))
         worker = scope.launch {
             mutex.withLock {
                 var error: String? = null
@@ -107,7 +110,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
         timeStretchRatio = ratio.coerceIn(0.94f, 1.06f)
     }
 
-    fun stop() { worker?.cancel(); worker = null; currentUri = null; timeStretchRatio = 1f }
+    fun stop() { worker?.cancel(); worker = null; currentUri = null; timeStretchRatio = 1f; decodedEndPositionMs.set(0L) }
 
     /** Cancel and join the decoder producer before its PCM ring is cleared/reused. */
     suspend fun stopAndJoin() {
@@ -116,6 +119,18 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
         if (worker === active) worker = null
         currentUri = null
         timeStretchRatio = 1f
+        decodedEndPositionMs.set(0L)
+    }
+
+    /**
+     * Estimate the outgoing decoder's consumed media timeline. MediaCodec's end PTS
+     * is ahead by PCM still queued in the deck ring, so subtract that pending output.
+     */
+    fun estimatedPlaybackPositionMs(): Long {
+        val rate = pcmOutput.sampleRate.coerceAtLeast(1)
+        val queuedFrames = pcmOutput.bufferedFrames(deck).coerceAtLeast(0)
+        val queuedMediaMs = queuedFrames.toDouble() * 1_000.0 / rate * timeStretchRatio
+        return (decodedEndPositionMs.get() - queuedMediaMs.toLong()).coerceAtLeast(0L)
     }
 
     fun release() { stop(); scope.cancel(); decodeDispatcher.close() }
@@ -198,6 +213,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                 // required after flush() in asynchronous (callback) mode and can throw here.
                 codecState = "EXECUTING"
                 targetUs = command.positionMs * 1_000L
+                decodedEndPositionMs.set(command.positionMs)
                 Log.i("SonicMixSeek", "restart-after-flush id=${command.requestId} deck=$deck codecState=$codecState codecName=${activeCodec.name}")
                 clearOutputDeck()
                 resampler = SincResampler(rate, outputRate)
@@ -286,6 +302,11 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                                     timeStretchRatio
                                 )
                                 seekAfterRelease = pushAll(stretched, stretched.size)
+                                if (seekAfterRelease == null) {
+                                    decodedEndPositionMs.set(
+                                        (info.presentationTimeUs + decodedFrames * 1_000_000L / rate) / 1_000L
+                                    )
+                                }
                             }
                             if (seekAfterRelease == null) {
                                 outputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
