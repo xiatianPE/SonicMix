@@ -210,6 +210,9 @@ object BpmAnalyzer {
         val mean = envelope.average()
         val peak = envelope.maxOrNull() ?: return null
         val energyDrop = detectSustainedEnergyDrop(envelope, durationMs)
+        val introThreshold = max(peak * 0.025, mean * 0.08)
+        val introBucket = envelope.indexOfFirst { it >= introThreshold }.let { if (it < 0) 0 else it }
+        val introSilenceMs = introBucket * ENVELOPE_MS
         val onset = DoubleArray(envelope.size)
         for (i in 1 until envelope.size) onset[i] = (envelope[i] - envelope[i - 1]).coerceAtLeast(0.0)
         val onsetMean = onset.average()
@@ -217,7 +220,7 @@ object BpmAnalyzer {
         val onsetPeak = onset.maxOrNull() ?: 0.0
         val onsetPower = onset.sumOf { it * it }
         if (mean < 0.0005 || onsetPeak < 0.0001 || onsetPower < 1e-8) {
-            return energyOnly(energyDrop)
+            return energyOnly(energyDrop, introSilenceMs)
         }
 
         var bestLag = -1.0
@@ -290,9 +293,6 @@ object BpmAnalyzer {
         }
         val barOffset = beatPhaseEnergy.indices.maxByOrNull { beatPhaseEnergy[it] } ?: 0
 
-        val introThreshold = max(peak * 0.025, mean * 0.08)
-        val introBucket = envelope.indexOfFirst { it >= introThreshold }.let { if (it < 0) 0 else it }
-        val introSilenceMs = introBucket * ENVELOPE_MS
         val confidence = ((bestScore - 0.12) / 0.72).coerceIn(0.0, 1.0)
             .times((1.0 - secondScore * 0.35).coerceIn(0.35, 1.0))
             .toFloat()
@@ -334,6 +334,7 @@ object BpmAnalyzer {
         if (rangeEnd <= rangeStart + periodBuckets * 4.0) return null
         val pointsX = ArrayList<Double>()
         val pointsY = ArrayList<Double>()
+        val onsetThreshold = (onset.maxOrNull() ?: 0.0) * 0.025
         val firstIndex = kotlin.math.ceil((rangeStart - anchorBucket) / periodBuckets).toInt()
         val lastIndex = kotlin.math.floor((rangeEnd - anchorBucket) / periodBuckets).toInt()
         for (beatIndex in firstIndex..lastIndex) {
@@ -344,7 +345,7 @@ object BpmAnalyzer {
             if (hi <= lo) continue
             var best = lo
             for (i in lo..hi) if (onset[i] > onset[best]) best = i
-            if (onset[best] >= (onset.maxOrNull() ?: 0.0) * 0.025) {
+            if (onset[best] >= onsetThreshold) {
                 pointsX.add(beatIndex.toDouble())
                 pointsY.add(best.toDouble())
             }
@@ -370,14 +371,14 @@ object BpmAnalyzer {
         )
     }
 
-    private fun energyOnly(energyDrop: Long?) = TrackBeatAnalysis(
+    private fun energyOnly(energyDrop: Long?, introSilenceMs: Long) = TrackBeatAnalysis(
         bpm = 0.0,
         beatPeriodMs = 0.0,
         firstBeatMs = 0.0,
         outroStartMs = null,
         energyDropStartMs = energyDrop,
         confidence = 0f,
-        introSilenceMs = 0L,
+        introSilenceMs = introSilenceMs,
     )
 
     private fun detectSustainedEnergyDrop(envelope: List<Double>, durationMs: Long): Long? {
