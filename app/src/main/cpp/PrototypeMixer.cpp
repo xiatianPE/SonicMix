@@ -54,8 +54,8 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
  const float fixedProgress = progress_.load(std::memory_order_relaxed);
  const int selectedDeck = deck_.load(std::memory_order_acquire);
  const int outgoing = scheduled ? outgoingDeck_.load(std::memory_order_relaxed) : selectedDeck;
- const float gainA = mix ? 1.0f : (selectedDeck == 0 ? 1.0f : 0.0f);
- const float gainB = mix ? 1.0f : (selectedDeck == 1 ? 1.0f : 0.0f);
+ const float deckEnabledA = mix ? 1.0f : (selectedDeck == 0 ? 1.0f : 0.0f);
+ const float deckEnabledB = mix ? 1.0f : (selectedDeck == 1 ? 1.0f : 0.0f);
  const float normA = normalizationA_.load(std::memory_order_relaxed) * (mix ? 1.0f : deckGainA_.load(std::memory_order_relaxed));
  const float normB = normalizationB_.load(std::memory_order_relaxed) * (mix ? 1.0f : deckGainB_.load(std::memory_order_relaxed));
  const float master = masterGain_.load(std::memory_order_relaxed) *
@@ -78,10 +78,10 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
   }
   const float fadeOut = mix ? std::cos(p * kHalfPi) : 1.0f;
   const float fadeIn = mix ? std::sin(p * kHalfPi) : 0.0f;
-  const float outGain = outgoing == 0 ? fadeOut : fadeIn;
-  const float inGain = outgoing == 0 ? fadeIn : fadeOut;
-  const float inA = (outgoing == 0 ? outGain : inGain) * normA * gainA;
-  const float inB = (outgoing == 1 ? outGain : inGain) * normB * gainB;
+  const float fadeGainA = outgoing == 0 ? fadeOut : fadeIn;
+  const float fadeGainB = outgoing == 1 ? fadeOut : fadeIn;
+  const float inA = fadeGainA * normA * deckEnabledA;
+  const float inB = fadeGainB * normB * deckEnabledB;
    for (int channel = 0; channel < 2; ++channel) {
    const uint32_t index = frame * 2u + static_cast<uint32_t>(channel);
    const float sampleA = a[index];
@@ -96,8 +96,8 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
     const float bassIn = smoothstep((p - 0.500f) / 0.005f);
     const float bassA = outgoing == 0 ? bassOut : bassIn;
     const float bassB = outgoing == 1 ? bassOut : bassIn;
-    mixed = (highA * (outgoing == 0 ? fadeOut : fadeIn) +
-             highB * (outgoing == 1 ? fadeOut : fadeIn) +
+    mixed = (highA * fadeGainA +
+             highB * fadeGainB +
              lowpassA_[channel] * bassA +
              lowpassB_[channel] * bassB) * master;
    } else {
