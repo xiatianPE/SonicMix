@@ -143,7 +143,47 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
     private val bpmPrefs by lazy { ctx.getSharedPreferences("sonicmix_bpm_cache", Context.MODE_PRIVATE) }
     private val sessionStore by lazy { SessionStore(ctx) }
-    private var lastSessionSaveAt = 0L
+    private val sessionRestorer by lazy {
+        SessionRestorer(
+            store = sessionStore,
+            tracks = { tracks.toList() },
+            queueOrder = queueOrder,
+            playlistQueueSource = playlistQueueSource,
+            refreshQueueSnapshots = ::refreshQueueSnapshots,
+            applySessionSettings = { session ->
+                playbackMode = runCatching { PlaybackMode.valueOf(session.playbackMode) }
+                    .getOrDefault(PlaybackMode.SEQUENTIAL)
+                autoMixEnabled = session.autoMixEnabled
+                transitionSeconds = session.transitionSeconds.coerceIn(2, 16)
+                    .let { value -> (value / 2) * 2 }
+                isPlaylistQueue = session.isPlaylistQueue
+            },
+            restorePausedTrack = { index, savedPositionMs ->
+                playIndex(
+                    index,
+                    "session-restore",
+                    startPaused = true,
+                    persistTrackChange = false,
+                    startPositionMs = savedPositionMs
+                )
+            },
+            clearCurrentTrack = {
+                currentIndex = -1
+                positionMs = 0L
+                positionBaseMs = 0L
+            },
+            updatePlaybackPosition = ::updatePlaybackPosition,
+            isPlaying = { isPlaying },
+            currentIndex = { currentIndex },
+            positionMs = { positionMs },
+            currentTrackId = { tracks.getOrNull(currentIndex)?.id ?: -1L },
+            queueTrackIds = { queueOrder.mapNotNull { tracks.getOrNull(it)?.id } },
+            playbackMode = { playbackMode },
+            isPlaylistQueue = { isPlaylistQueue },
+            autoMixEnabled = { autoMixEnabled },
+            transitionSeconds = { transitionSeconds }
+        )
+    }
     private var scanJob: Job? = null
     private val libraryStore by lazy { MusicLibraryStore(ctx) }
     private val deckTrackIds = arrayOfNulls<Long>(2)
@@ -317,9 +357,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 }
                 updatePlaybackPosition()
                 lastClock = now
-                if (now - lastSessionSaveAt >= SESSION_SAVE_INTERVAL_MS) {
+                if (sessionRestorer.isSaveDue(now)) {
                     saveSession()
-                    lastSessionSaveAt = now
+                    sessionRestorer.markSaved(now)
                 }
                 val current = tracks[currentIndex]
                 val remaining = current.durationMs - positionMs
@@ -476,7 +516,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             if (cachedTracks.isNotEmpty()) {
                 analysisCoordinator.scheduleBpmAnalysis(cachedTracks)
                 analysisCoordinator.scheduleLoudnessAnalysis(cachedTracks)
-                restoreSessionAfterScan()
+                sessionRestorer.restoreSessionAfterScan()
                 status = "已加载本地曲库缓存 · ${cachedTracks.size} 首"
             } else {
                 status = "曲库缓存为空 · 点击扫描导入音乐"
@@ -781,7 +821,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 analysisCoordinator.refreshBpmSnapshots()
                 analysisCoordinator.scheduleBpmAnalysis(found)
                 analysisCoordinator.scheduleLoudnessAnalysis(found)
-                restoreSessionAfterScan()
+                sessionRestorer.restoreSessionAfterScan()
                 status = if (found.isEmpty()) {
                     "当前扫描条件下没有找到音乐"
                 } else {
@@ -956,68 +996,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         queueTracksSnapshot = queueSnapshot.mapNotNull { tracksSnapshot.getOrNull(it) }
     }
 
-    private fun restoreSessionAfterScan() {
-        val session = sessionStore.load() ?: return
-        playbackMode = runCatching { PlaybackMode.valueOf(session.playbackMode) }.getOrDefault(PlaybackMode.SEQUENTIAL)
-        autoMixEnabled = session.autoMixEnabled
-        transitionSeconds = session.transitionSeconds.coerceIn(2, 16).let { value -> (value / 2) * 2 }
-
-        val indexById = tracks.indices.associateBy { tracks[it].id }
-        isPlaylistQueue = session.isPlaylistQueue
-        val restoredQueue = session.queueOrder.mapNotNull(indexById::get).distinct()
-        val restoredIndex = indexById[session.currentTrackId]
-        val baseQueue = if (isPlaylistQueue) restoredQueue else {
-            (restoredQueue + tracks.indices.filterNot { it in restoredQueue }).distinct()
-        }
-        val normalizedQueue = if (restoredIndex != null && restoredIndex !in baseQueue) {
-            listOf(restoredIndex) + baseQueue
-        } else baseQueue
-        queueOrder.clear()
-        queueOrder.addAll(if (normalizedQueue.isEmpty()) tracks.indices.toList() else normalizedQueue)
-        playlistQueueSource.clear()
-        if (isPlaylistQueue) playlistQueueSource.addAll(queueOrder)
-        refreshQueueSnapshots()
-        if (restoredIndex != null) {
-            restorePaused(restoredIndex, session.positionMs)
-        } else {
-            currentIndex = -1
-            positionMs = 0L
-            positionBaseMs = 0L
-        }
-    }
-
-    /** Restore a saved position while keeping the output paused throughout decoder startup. */
-    private fun restorePaused(index: Int, positionMs: Long) {
-        if (index !in tracks.indices) return
-        val durationMs = tracks[index].durationMs.coerceAtLeast(0L)
-        val requestedPositionMs = positionMs.coerceIn(0L, durationMs)
-        val safePositionMs = if (
-            requestedPositionMs < 3_000L ||
-            durationMs - requestedPositionMs < 2_000L
-        ) 0L else requestedPositionMs
-        playIndex(
-            index,
-            "session-restore",
-            startPaused = true,
-            persistTrackChange = false,
-            startPositionMs = safePositionMs
-        )
-    }
-
     fun saveSession() {
-        if (isPlaying && currentIndex in tracks.indices) updatePlaybackPosition()
-        val currentTrackId = tracks.getOrNull(currentIndex)?.id ?: -1L
-        sessionStore.save(
-            SessionStore.Session(
-                currentTrackId = currentTrackId,
-                positionMs = positionMs.coerceAtLeast(0L),
-                queueOrder = queueOrder.mapNotNull { tracks.getOrNull(it)?.id },
-                playbackMode = playbackMode.name,
-                isPlaylistQueue = isPlaylistQueue,
-                autoMixEnabled = autoMixEnabled,
-                transitionSeconds = transitionSeconds
-            )
-        )
+        sessionRestorer.saveSession()
     }
 
     override fun selectTrack(index: Int) {
@@ -2344,7 +2324,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private const val REPLAY_GAIN_REFERENCE_LUFS = -18f // ReplayGain 2.0 tag reference level
         private const val MIN_GAIN_DB = -30f
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
-        private const val SESSION_SAVE_INTERVAL_MS = 10_000L
         // Prepare/seek the incoming Deck before the energy-drop-aligned fade point.
         private const val MIX_PREP_LEAD_MS = 4_000L
         private const val MIX_PREP_RETRY_DELAY_MS = 1_000L
