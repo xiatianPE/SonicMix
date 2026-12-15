@@ -137,6 +137,7 @@ internal object TtmlLyricsParser {
         val stack = ArrayList<Node>()
         var root: Node? = null
         var tickRate = 1.0
+        var frameRate = 30.0
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
@@ -145,12 +146,39 @@ internal object TtmlLyricsParser {
                     for (i in 0 until parser.attributeCount) {
                         attrs[parser.getAttributeName(i)] = parser.getAttributeValue(i)
                     }
-                    if (root == null) tickRate = attrs["tickRate"]?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
-                    // 把 “12345t”（tick）统一换成毫秒写法，后面只需处理一种
+                    if (root == null) {
+                        tickRate = attrs["tickRate"]?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
+                        val baseFrameRate = attrs["frameRate"]?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 30.0
+                        val multiplier = attrs["frameRateMultiplier"]?.trim()?.split(Regex("\\s+"))
+                        val scale = if (multiplier?.size == 2) {
+                            val numerator = multiplier[0].toDoubleOrNull()
+                            val denominator = multiplier[1].toDoubleOrNull()
+                            if (numerator != null && denominator != null && numerator > 0.0 && denominator > 0.0) numerator / denominator else 1.0
+                        } else 1.0
+                        frameRate = baseFrameRate * scale
+                    }
+                    // 将 TTML 的 tick、frame offset 和四段式帧时钟统一换成毫秒。
                     for (key in TIME_ATTRS) {
                         val v = attrs[key]?.trim() ?: continue
-                        if (v.endsWith("t")) {
-                            v.dropLast(1).toDoubleOrNull()?.let { attrs[key] = "${(it / tickRate * 1000.0).toLong()}ms" }
+                        val converted = when {
+                            v.endsWith("t") -> v.dropLast(1).toDoubleOrNull()?.let { it / tickRate * 1000.0 }
+                            v.endsWith("f") -> v.dropLast(1).toDoubleOrNull()?.let { it / frameRate * 1000.0 }
+                            v.count { it == ':' } == 3 -> {
+                                val parts = v.split(':')
+                                if (parts.size == 4) {
+                                    val hours = parts[0].toDoubleOrNull()
+                                    val minutes = parts[1].toDoubleOrNull()
+                                    val seconds = parts[2].toDoubleOrNull()
+                                    val frames = parts[3].toDoubleOrNull()
+                                    if (hours != null && minutes != null && seconds != null && frames != null) {
+                                        (hours * 3600.0 + minutes * 60.0 + seconds + frames / frameRate) * 1000.0
+                                    } else null
+                                } else null
+                            }
+                            else -> null
+                        }
+                        if (converted != null && converted.isFinite() && converted >= 0.0) {
+                            attrs[key] = "${converted.toLong()}ms"
                         }
                     }
                     val node = Node(parser.name, attrs)
