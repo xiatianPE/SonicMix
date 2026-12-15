@@ -35,31 +35,13 @@ import java.net.URLEncoder
  * AudioTrack, Oboe stream, or playback clock.
  */
 @Composable
-internal fun DynamicCoverArt(
-    track: Track,
-    modifier: Modifier = Modifier,
-    cornerRadius: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Unspecified,
-) {
+internal fun DynamicCoverArt(track: Track, modifier: Modifier = Modifier, enabled: Boolean) {
     val context = LocalContext.current
-    val enabled = remember(context) {
-        context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
-            .getBoolean("dynamic_cover_enabled", false)
-    }
     var videoUrl by remember(track.id, enabled) { mutableStateOf<String?>(null) }
     LaunchedEffect(track.id, track.title, track.artist, enabled) {
-        videoUrl = if (enabled) withContext(Dispatchers.IO) {
-            AppleMusicMotionArtwork.resolve(context, track)
-        } else null
+        videoUrl = if (enabled) withContext(Dispatchers.IO) { AppleMusicMotionArtwork.resolve(context, track) } else null
     }
-    Box(modifier.background(Color.Transparent)) {
-        if (videoUrl != null) {
-            MutedArtworkVideo(videoUrl!!)
-        } else {
-            androidx.compose.runtime.CompositionLocalProvider {
-                // The caller retains the static poster underneath this layer.
-            }
-        }
-    }
+    if (videoUrl != null) Box(modifier.background(Color.Transparent)) { MutedArtworkVideo(videoUrl!!) }
 }
 
 @Composable
@@ -149,11 +131,11 @@ private object AppleMusicMotionArtwork {
 
     private fun fetchWebToken(): String? {
         val html = getText("https://music.apple.com/us/browse")
-        val scriptPath = Regex("""src="([^"]*/assets/index[^"]+\\.js)"""")
+        val scriptPath = Regex("""src="([^"]*/assets/index[^"]+\.js)""")
             .findAll(html).lastOrNull()?.groupValues?.get(1) ?: return null
         val scriptUrl = if (scriptPath.startsWith("http")) scriptPath else "https://music.apple.com$scriptPath"
         val js = getText(scriptUrl)
-        val token = Regex("""eyJ[A-Za-z0-9_-]{20,}\\.eyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}""")
+        val token = Regex("""eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}""")
             .find(js)?.value ?: return null
         return token
     }
