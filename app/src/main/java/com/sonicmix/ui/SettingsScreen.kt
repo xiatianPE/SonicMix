@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonicmix.library.Track
 import com.sonicmix.library.LyricsRepository
+import com.sonicmix.library.LyricsSourceMode
 import com.sonicmix.playback.DecoderCatalog
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
