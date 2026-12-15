@@ -27,7 +27,7 @@ private:
  std::atomic<int> deck_{0}, outgoingDeck_{0};
  std::atomic<uint64_t> transitionStartFrame_{0}, transitionDurationFrames_{1};
  std::atomic<bool> resetFilterState_{false};
- float lowpassAlpha_{0.0f};
+ std::atomic<float> lowpassAlpha_{0.0f};
  float lowpassA_[2]{0.0f, 0.0f};
  float lowpassB_[2]{0.0f, 0.0f};
 };

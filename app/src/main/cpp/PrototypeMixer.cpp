@@ -46,7 +46,7 @@ void Mixer::setRouteGain(float gain) noexcept { routeGain_.store(std::clamp(gain
 void Mixer::setGlobalGain(float gain) noexcept { globalGain_.store(std::clamp(gain, 0.0f, 8.0f), std::memory_order_relaxed); }
 void Mixer::setSampleRate(int32_t sampleRate) noexcept {
  const float rate = static_cast<float>(std::max(1, sampleRate));
- lowpassAlpha_ = 1.0f - std::exp(-2.0f * kPi * 200.0f / rate);
+ lowpassAlpha_.store(1.0f - std::exp(-2.0f * kPi * 200.0f / rate), std::memory_order_relaxed);
 }
 void Mixer::process(const float* a, const float* b, float* out, uint32_t frames, uint64_t outputFrameStart) noexcept {
  const bool mix = active_.load(std::memory_order_acquire);
@@ -64,6 +64,7 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
  const uint64_t start = transitionStartFrame_.load(std::memory_order_relaxed);
  const uint64_t duration = std::max<uint64_t>(1, transitionDurationFrames_.load(std::memory_order_relaxed));
  const bool bassSwap = scheduled && bassSwap_.load(std::memory_order_relaxed);
+ const float lowpassAlpha = lowpassAlpha_.load(std::memory_order_relaxed);
  if (resetFilterState_.exchange(false, std::memory_order_acq_rel)) {
   lowpassA_[0] = lowpassA_[1] = 0.0f;
   lowpassB_[0] = lowpassB_[1] = 0.0f;
@@ -88,18 +89,18 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
    const float sampleB = b[index];
    float mixed;
    if (bassSwap) {
-    lowpassA_[channel] += lowpassAlpha_ * (sampleA - lowpassA_[channel]);
-    lowpassB_[channel] += lowpassAlpha_ * (sampleB - lowpassB_[channel]);
+    lowpassA_[channel] += lowpassAlpha * (sampleA - lowpassA_[channel]);
+    lowpassB_[channel] += lowpassAlpha * (sampleB - lowpassB_[channel]);
     const float highA = sampleA - lowpassA_[channel];
     const float highB = sampleB - lowpassB_[channel];
     const float bassOut = 1.0f - smoothstep((p - 0.495f) / 0.005f);
     const float bassIn = smoothstep((p - 0.500f) / 0.005f);
     const float bassA = outgoing == 0 ? bassOut : bassIn;
     const float bassB = outgoing == 1 ? bassOut : bassIn;
-    mixed = (highA * fadeGainA +
-             highB * fadeGainB +
-             lowpassA_[channel] * bassA +
-             lowpassB_[channel] * bassB) * master;
+    const float gainA = normA * deckEnabledA;
+    const float gainB = normB * deckEnabledB;
+    mixed = ((highA * fadeGainA + lowpassA_[channel] * bassA) * gainA +
+             (highB * fadeGainB + lowpassB_[channel] * bassB) * gainB) * master;
    } else {
     mixed = (sampleA * inA + sampleB * inB) * master;
    }
