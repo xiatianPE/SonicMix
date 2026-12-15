@@ -101,7 +101,15 @@ assert "outputFrames_.fetch_add" not in render_body[paused_start:paused_end], "P
 assert "transitionStartFrame()" in render_body and "incomingOffset" in render_body
 assert "rate*7u/10u" in engine_cpp, "Deck prebuffer must be bounded to approximately 700 ms"
 assert "configuredRate>0?configuredRate:48'000" in engine_cpp
-assert "mixer_.setSampleRate(output_->actualFormat().sampleRate)" in engine_cpp
+for signature in ("bool AudioEngine::start(", "bool AudioEngine::startAAudio("):
+    startup = function_body(engine_cpp, signature)
+    actual_rate = startup.index("const int32_t actualRate=output_->actualFormat().sampleRate")
+    mixer_rate = startup.index("mixer_.setSampleRate(actualRate)", actual_rate)
+    limiter_rate = startup.index("limiter_.setSampleRate(actualRate)", mixer_rate)
+    output_start = startup.index("output_->start()", limiter_rate)
+    assert actual_rate < mixer_rate < limiter_rate < output_start, (
+        f"{signature} must configure Mixer and limiter before starting output"
+    )
 assert "mixer_.setSampleRate(rate)" in engine_cpp
 assert "NewAudioEngineNative_setTransition" in bridge
 
