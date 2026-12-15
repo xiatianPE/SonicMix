@@ -275,13 +275,12 @@ fun SonicMixPlayerUi(
     val preferences = remember(context) {
         context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
     }
-    var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
-    var dynamicCoverEnabled by remember { mutableStateOf(preferences.getBoolean("dynamic_cover_enabled", false)) }
-    var showTranslation by remember { mutableStateOf(preferences.getBoolean("lyrics_translation", true)) }
-    var onlineLyricsEnabled by remember { mutableStateOf(preferences.getBoolean("lyrics_online_enabled", true)) }
-    var lyricsSourceMode by remember {
-        mutableStateOf(LyricsSourceMode.fromKey(preferences.getString("lyrics_source_mode", null)))
-    }
+    val settingsUiState = remember(context) { SettingsUiState(preferences) }
+    val coverMotion = settingsUiState.coverMotion
+    val dynamicCoverEnabled = settingsUiState.dynamicCoverEnabled
+    val showTranslation = settingsUiState.showTranslation
+    val onlineLyricsEnabled = settingsUiState.onlineLyricsEnabled
+    val lyricsSourceMode = settingsUiState.lyricsSourceMode
     // 「所有文件访问权限」：Android 11+ 不授予就读不到同目录的 .lrc / .ttml 文件
     var allFilesAccess by remember { mutableStateOf(hasAllFilesAccess()) }
     DisposableEffect(context) {
@@ -293,7 +292,7 @@ fun SonicMixPlayerUi(
         owner?.lifecycle?.addObserver(observer)
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
-    var immersiveStatusBar by remember { mutableStateOf(preferences.getBoolean("immersive_status_bar", false)) }
+    val immersiveStatusBar = settingsUiState.immersiveStatusBar
     // 沉浸式：隐藏状态栏，从屏幕顶端下滑可临时唤出。回到前台时重新应用，避免被系统恢复。
     DisposableEffect(context, immersiveStatusBar) {
         val hostWindow = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
@@ -315,22 +314,14 @@ fun SonicMixPlayerUi(
         owner?.lifecycle?.addObserver(observer)
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
-    var miniSubtitleMode by remember {
-        mutableStateOf(preferences.getString("mini_subtitle_mode", "artist") ?: "artist")
-    }
+    val miniSubtitleMode = settingsUiState.miniSubtitleMode
     var showSubtitleOptions by rememberSaveable { mutableStateOf(false) }
     var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
-    var flowMode by remember { mutableStateOf(FlowMode.load(preferences)) }
+    val flowMode = settingsUiState.flowMode
     // 曲库 / 设置 / 歌单等普通页面只在「总是」时流动；播放页与歌词页在「仅播放页」与「总是」时流动
     val flowMotion = flowMode.animatesOnHome
     val playerFlowMotion = flowMode.animatesOnPlayer
-    var themeMode by remember { mutableStateOf(ThemeMode.fromName(preferences.getString("theme_mode", null))) }
-    val audioPreferences = remember(context) {
-        context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
-    }
-    var decoderMode by remember(context) { mutableStateOf(DecoderCatalog.readMode(context)) }
-    val availableAudioDecoders = remember { DecoderCatalog.listAudioDecoders() }
-    var showDecoderList by rememberSaveable { mutableStateOf(false) }
+    val themeMode = settingsUiState.themeMode
     var transitionSecondsUi by remember(transitionSeconds) { mutableFloatStateOf(transitionSeconds.toFloat()) }
     val current = currentSong
     LaunchedEffect(current?.id) { com.sonicmix.AppLog.i("界面", "收到的当前曲目 = ${current?.title}") }
@@ -474,10 +465,6 @@ fun SonicMixPlayerUi(
         trackChangeDirection = -1
         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         onPrevious()
-    }
-
-    fun savePreference(key: String, value: Boolean) {
-        preferences.edit().putBoolean(key, value).apply()
     }
 
     // 没有音乐状态（还没有选中任何歌曲）时整套界面呈现「高级白」；用户在设置里显式选了深色则尊重选择。
@@ -1165,8 +1152,7 @@ fun SonicMixPlayerUi(
                     flowMotion = playerFlowMotion,
                     onToggleTranslation = {
                         val nextMode = if (miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual") "lyrics" else "bilingual"
-                        miniSubtitleMode = nextMode
-                        preferences.edit().putString("mini_subtitle_mode", nextMode).apply()
+                        settingsUiState.setMiniSubtitleMode(nextMode)
                     },
                     onBack = { showLyrics = false },
                     onReload = { lyricsForceRefresh = true; lyricsReload++ },
@@ -1367,633 +1353,50 @@ fun SonicMixPlayerUi(
                 }
             }
 
-            AnimatedVisibility(
-                visible = showSettings,
-                enter = androidx.compose.animation.fadeIn(tween(240)),
-                exit = androidx.compose.animation.fadeOut(tween(180)),
-            ) {
-                val glassPalette = LocalSonicPalette.current
-                val flatBackground = flowMode == FlowMode.OFF
-                // 设置页的面板与按钮复用主界面的液态玻璃；面板额外叠一层很淡的雾面，保证文字清晰。
-                val settingsGlass = remember(glassPalette.dark, flatBackground) {
-                    LiquidGlassSpec(
-                        settingsHazeState,
-                        HazeStyle(
-                            backgroundColor = Color.Transparent,
-                            tints = listOf(HazeTint(
-                                when {
-                                    flatBackground && glassPalette.dark -> Color.White.copy(alpha = .07f)
-                                    flatBackground -> Color(0xFF808090).copy(alpha = .09f)
-                                    glassPalette.dark -> Color.White.copy(alpha = .06f)
-                                    else -> Color.White.copy(alpha = .30f)
-                                }
-                            )),
-                            blurRadius = 14.dp,
-                            noiseFactor = 0f,
-                            fallbackTint = HazeTint(Color.Transparent),
-                        )
-                    )
-                }
-                Box(Modifier.fillMaxSize()) {
-                  // 背景必须与内容同级：Haze 的源和效果不能是父子关系
-                  Box(Modifier.fillMaxSize().hazeSource(settingsHazeState).ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null))
-                  CompositionLocalProvider(LocalLiquidGlass provides settingsGlass) {
-                    Column(
-                        Modifier.fillMaxSize().statusBarFade()
-                            .verticalScroll(rememberScrollState())
-                            .topBarsPadding().navigationBarsPadding()
-                            .padding(horizontal = 20.dp)
-                    ) {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            LiquidGlassIconButton(
-                                hazeState = settingsHazeState,
-                                hazeStyle = settingsGlass.style,
-                                icon = if (settingsPage == null) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
-                                contentDescription = if (settingsPage == null) "关闭设置" else "返回设置",
-                                onClick = { if (settingsPage == null) showSettings = false else settingsPage = null },
-                                size = 42.dp,
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    when (settingsPage) {
-                                        "library" -> "曲库管理"
-                                        "appearance" -> "外观与个性化"
-                                        "lyrics" -> "歌词与字幕"
-                                        "audio" -> "播放与音频"
-                                        "decoder" -> "解码与性能"
-                                        "diagnostics" -> "开发者与诊断"
-                                        else -> "设置"
-                                    },
-                                    color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold
-                                )
-                                Text(if (settingsPage == null) "SONICMIX PREFERENCES" else "PREFERENCES",
-                                    color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        if (settingsPage == null) {
-                            val categories = listOf(
-                                "library" to Triple("曲库管理", "扫描音乐、文件访问权限", Icons.Rounded.LibraryMusic),
-                                "appearance" to Triple("外观与个性化", "主题、流光背景、沉浸式状态栏", Icons.Rounded.Palette),
-                                "lyrics" to Triple("歌词与字幕", "歌词显示、在线歌词来源", Icons.Rounded.Subtitles),
-                                "audio" to Triple("播放与音频", "自动音量、输出设备与格式", Icons.Rounded.GraphicEq),
-                                "decoder" to Triple("解码与性能", "解码器模式与设备能力", Icons.Rounded.Memory),
-                                "diagnostics" to Triple("开发者与诊断", "调试工具、运行日志", Icons.Rounded.Terminal)
-                            )
-                            // 一体化分组：整块液态玻璃，行与行之间只用很淡的横线隔开（iOS 分组列表）
-                            SurfacePanel(Modifier.fillMaxWidth()) {
-                                categories.forEachIndexed { index, (key, details) ->
-                                    val (title, description, icon) = details
-                                    val accent = if (index % 2 == 0) DeckA else DeckB
-                                    Row(
-                                        Modifier.fillMaxWidth()
-                                            .clickable { settingsPage = key }
-                                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        SettingsIconBadge(icon, accent, 36.dp)
-                                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                                            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-                                            Text(description, color = Muted, fontSize = 11.sp)
-                                        }
-                                        Icon(Icons.Rounded.ChevronRight, null, tint = Muted.copy(alpha = .7f))
-                                    }
-                                    if (index < categories.lastIndex) {
-                                        HorizontalDivider(color = Hairline.copy(alpha = .5f), thickness = .5.dp, modifier = Modifier.padding(start = 66.dp))
-                                    }
-                                }
-                            }
-                        }
-if (settingsPage == "library") {
-                        SettingsSectionLabel("曲库扫描", DeckA, "管理扫描范围、扫描条件与最近一次结果")
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.LibraryMusic, null, tint = DeckA)
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text("曲库扫描结果", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text("当前曲库 ${tracks.size} 首 · 上次扫描 ${lastScanCount} 首", color = Muted, fontSize = 11.sp)
-                                    Text(
-                                        if (lastScanAt > 0L) "时间：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(lastScanAt))} · 耗时：${lastScanDuration / 1000.0}s"
-                                        else "尚无扫描记录",
-                                        color = Muted,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                                TextButton(onClick = onRefresh) { Text("立即扫描") }
-                            }
-                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("扫描文件夹", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text(
-                                        if (scanFolders.isEmpty()) "未限制目录 · 扫描所有音乐文件夹"
-                                        else "仅扫描以下文件夹及其子目录",
-                                        color = Muted,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                                TextButton(onClick = { folderPicker.launch(null) }) {
-                                    Icon(Icons.Rounded.CreateNewFolder, null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("添加")
-                                }
-                            }
-                            if (scanFolders.isNotEmpty()) {
-                                scanFolders.sorted().forEach { folder ->
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Rounded.Folder, null, tint = DeckB, modifier = Modifier.size(18.dp))
-                                        Text(
-                                            folder,
-                                            color = TextMain,
-                                            fontSize = 11.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                scanFolders = scanFolders - folder
-                                                libraryScanPreferences.edit().putStringSet("scan_folders", scanFolders).apply()
-                                            },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Close, "移除文件夹", tint = Muted, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                                TextButton(
-                                    onClick = {
-                                        scanFolders = emptySet()
-                                        libraryScanPreferences.edit().putStringSet("scan_folders", emptySet()).apply()
-                                    }
-                                ) { Text("清除目录限制（扫描全部）") }
-                            }
-                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.Timer,
-                                title = "包含短音频",
-                                description = "关闭时过滤少于 45 秒的音频；开启后也会扫描短曲和片段",
-                                checked = includeShortAudio,
-                                onCheckedChange = {
-                                    includeShortAudio = it
-                                    libraryScanPreferences.edit().putBoolean("include_short_audio", it).apply()
-                                }
-                            )
-                            Text(
-                                "扫描范围或条件变更后，点击“立即扫描”使新设置生效。启动时仍优先读取上次扫描缓存。",
-                                color = Muted,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp
-                            )
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("BPM / 节拍分析", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text(
-                                        if (bpmAnalysisRunning) "正在后台分析曲库音乐"
-                                        else if (bpmAnalysisTotal > 0 && bpmAnalysisDone >= bpmAnalysisTotal) "本轮分析已完成"
-                                        else "手动启动全曲库 BPM 与节拍分析",
-                                        color = Muted,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                                TextButton(onClick = onAnalyzeBpm, enabled = !bpmAnalysisRunning && tracks.isNotEmpty()) {
-                                    Text(if (bpmAnalysisRunning) "分析中…" else "重新分析")
-                                }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            val bpmProgress = if (bpmAnalysisTotal > 0) {
-                                (bpmAnalysisDone.toFloat() / bpmAnalysisTotal.toFloat()).coerceIn(0f, 1f)
-                            } else 0f
-                            Box(
-                                Modifier.fillMaxWidth().height(5.dp)
-                                    .clip(CircleShape).background(Hairline)
-                            ) {
-                                Box(
-                                    Modifier.fillMaxWidth(bpmProgress).fillMaxHeight()
-                                        .background(DeckA)
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                if (bpmAnalysisTotal > 0) {
-                                    "已完成 ${bpmAnalysisDone} / ${bpmAnalysisTotal} 首 · 已识别 BPM ${bpmAnalysisFound} 首"
-                                } else {
-                                    "尚无 BPM 分析记录"
-                                },
-                                color = TextMain,
-                                fontSize = 11.sp
-                            )
-                            Text(
-                                if (bpmAnalysisRunning) "后台最多同时分析 2 首，不影响正常播放。"
-                                else if (bpmAnalysisTotal > 0) "未识别出有效 BPM：${(bpmAnalysisDone - bpmAnalysisFound).coerceAtLeast(0)} 首"
-                                else "点击“重新分析”可强制重新计算全部歌曲，不依赖旧 BPM 缓存。",
-                                color = Muted,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp
-                            )
-                        }
-                        Spacer(Modifier.height(24.dp))
-                        }
-                        if (settingsPage == "appearance") {
-                        SettingsSectionLabel("主题", DeckA, "选择界面的明暗风格")
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 14.dp) {
-                            ThemeModeSelector(themeMode) {
-                                themeMode = it
-                                preferences.edit().putString("theme_mode", it.name).apply()
-                            }
-                        }
-                        Spacer(Modifier.height(24.dp))
-                        
-                        }
-                        if (settingsPage == "lyrics") {
-                        SettingsSectionLabel("歌词与副标题", DeckA)
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            val subtitleOptions = listOf(
-                                "artist" to "显示歌手",
-                                "lyrics" to "显示原文",
-                                "translation" to "显示翻译",
-                                "bilingual" to "显示双语",
-                            )
-                            SettingsDropdownRow(
-                                title = "歌词显示方式",
-                                selectedLabel = subtitleOptions.firstOrNull { it.first == miniSubtitleMode }?.second ?: "显示歌手",
-                                options = subtitleOptions,
-                                onSelected = { mode ->
-                                    miniSubtitleMode = mode
-                                    preferences.edit().putString("mini_subtitle_mode", mode).apply()
-                                }
-                            )
-                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.CloudDownload,
-                                title = "网络歌词源",
-                                description = "开启后在内嵌歌词、本地 LRC 和缓存均未命中时，从 AMLL TTML DB / 网易云 / LRCLIB 获取；关闭后不发起网络请求",
-                                checked = onlineLyricsEnabled,
-                                onCheckedChange = {
-                                    onlineLyricsEnabled = it
-                                    preferences.edit().putBoolean("lyrics_online_enabled", it).apply()
-                                }
-                            )
-                            if (onlineLyricsEnabled) {
-                                SettingsDropdownRow(
-                                    title = "歌词来源",
-                                    selectedLabel = lyricsSourceMode.label,
-                                    options = LyricsSourceMode.values().map { it to it.label },
-                                    onSelected = { option ->
-                                        if (lyricsSourceMode != option) {
-                                            lyricsSourceMode = option
-                                            preferences.edit().putString("lyrics_source_mode", option.key).apply()
-                                            LyricsRepository.clearPreloaded()
-                                        }
-                                    }
-                                )
-                                Text(lyricsSourceMode.hint, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
-                            }
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                        .clickable(enabled = !allFilesAccess) {
-                                            val intent = android.content.Intent(
-                                                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                                Uri.parse("package:${context.packageName}")
-                                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            runCatching { context.startActivity(intent) }.onFailure {
-                                                runCatching {
-                                                    context.startActivity(
-                                                        android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                    )
-                                                }
-                                            }
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(Icons.Rounded.FolderOpen, null, tint = DeckB, modifier = Modifier.size(22.dp))
-                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                        Text("读取同目录 .lrc / .ttml 歌词文件", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                        Text(
-                                            if (allFilesAccess) "已授权：会读取与歌曲同名的 LRC / TTML 文件"
-                                            else "未授权：Android 11+ 默认读不到歌曲旁边的歌词文件。点这里开启「所有文件访问权限」",
-                                            color = Muted, fontSize = 10.sp, lineHeight = 14.sp
-                                        )
-                                    }
-                                    if (!allFilesAccess) Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(24.dp))
-                        
-                        }
-                        if (settingsPage == "appearance") {
-                        SettingsSectionLabel("流光背景", DeckA, "背景光晕随封面取色缓慢流动")
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 14.dp) {
-                            Box(
-                                Modifier.fillMaxWidth().height(88.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .ambientBackground(
-                                        animatedPrimary, animatedSecondary, animatedTertiary,
-                                        animate = flowMode.animatesOnPlayer, strength = 1.3f,
-                                        extras = animatedExtras, idle = current == null,
-                                    ),
-                                contentAlignment = Alignment.BottomStart,
-                            ) {
-                                Text(
-                                    "预览 · " + flowMode.caption,
-                                    color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(10.dp).clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = .34f))
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            SettingsChoiceCards(
-                                options = listOf(
-                                    ChoiceOption(FlowMode.PLAYER_ONLY, FlowMode.PLAYER_ONLY.label, "播放页与歌词页", Icons.Rounded.PlayCircle),
-                                    ChoiceOption(FlowMode.ALWAYS, FlowMode.ALWAYS.label, "所有页面", Icons.Rounded.AutoAwesome),
-                                    ChoiceOption(FlowMode.OFF, FlowMode.OFF.label, "纯白 / 深色底", Icons.Rounded.Block),
-                                ),
-                                selected = flowMode,
-                                onSelect = {
-                                    flowMode = it
-                                    preferences.edit().putString("flow_mode", it.key).apply()
-                                },
-                            )
-                        }
-                        Spacer(Modifier.height(24.dp))
-                        SettingsSectionLabel("播放页", DeckB)
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.Album,
-                                title = "封面呼吸动画",
-                                description = "播放时封面轻微缩放",
-                                checked = coverMotion,
-                                onCheckedChange = { coverMotion = it; savePreference("cover_motion", it) }
-                            )
-                        }
-                        Spacer(Modifier.height(24.dp))
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.MotionPhotosOn,
-                                title = "Apple Music 动态封面",
-                                description = "匹配到官方动态视频时静音播放；未匹配则显示本地封面",
-                                checked = dynamicCoverEnabled,
-                                onCheckedChange = {
-                                    dynamicCoverEnabled = it
-                                    preferences.edit().putBoolean("dynamic_cover_enabled", it).apply()
-                                }
-                            )
-                        }
-                        Spacer(Modifier.height(24.dp))
-                        SettingsSectionLabel("沉浸", DeckA)
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            SettingsSwitchRow(
-                                icon = Icons.Rounded.Fullscreen,
-                                title = "沉浸式状态栏",
-                                description = "隐藏顶部状态栏；从屏幕顶端下滑可临时唤出",
-                                checked = immersiveStatusBar,
-                                onCheckedChange = { immersiveStatusBar = it; savePreference("immersive_status_bar", it) }
-                            )
-                        }
-                        Spacer(Modifier.height(24.dp))
-                        
-                        }
-                        if (settingsPage == "audio") {
-                        SettingsSectionLabel("音频输出", DeckB)
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = DeckB)
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text("自动音量平衡", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text("自动匹配各首歌的响度（目标 -14 LUFS），偏小的歌会自动提升，无需手动调节。首次需在后台分析，完成后永久缓存。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        when {
-                                            loudnessTotal <= 0 -> "音量已全部就绪"
-                                            loudnessDone < loudnessTotal -> "正在分析：$loudnessDone / $loudnessTotal 首"
-                                            else -> "分析完成：共 $loudnessTotal 首"
-                                        },
-                                        color = DeckB, fontWeight = FontWeight.Medium, fontSize = 12.sp
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        val newEngineSelected = true
-                        var outputBackend by remember {
-                            mutableStateOf(audioPreferences.getString("new_output_backend", "oboe") ?: "oboe")
-                        }
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            Text("播放引擎", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text("新引擎为唯一播放引擎；输出异常时会在后台自动恢复，并按需回退到 Oboe 后端。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                            SettingsDropdownRow(
-                                title = "输出后端",
-                                selectedLabel = when (outputBackend) {
-                                    "aaudio" -> "AAudio（原生低延迟回调）"
-                                    "audiotrack" -> "AudioTrack（独立高优先级线程）"
-                                    else -> "Oboe（低延迟回调）"
-                                },
-                                options = listOf(
-                                    "oboe" to "Oboe（低延迟回调）",
-                                    "aaudio" to "AAudio（原生低延迟回调）",
-                                    "audiotrack" to "AudioTrack（独立高优先级线程）"
-                                ),
-                                onSelected = { value ->
-                                    outputBackend = value
-                                    audioPreferences.edit().putString("new_output_backend", value).apply()
-                                }
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text("切换在暂停后恢复播放或切歌时生效，不会在播放过程中热切换。", color = DeckB, fontSize = 11.sp)
-                        }
-                        Spacer(Modifier.height(18.dp))
-                        var outRate by remember { mutableIntStateOf(audioPreferences.getInt("out_rate", 0)) }
-                        var outFormat by remember { mutableIntStateOf(audioPreferences.getInt("out_format", 0)) }
-                        var outExclusive by remember { mutableStateOf(audioPreferences.getBoolean("out_exclusive", false)) }
-                        val outStatus by produceState("") {
-                            while (true) {
-                                value = com.sonicmix.PlaybackController.peek()?.outputEngineStatus()
-                                    ?: "尚未启动播放器"
-                                kotlinx.coroutines.delay(1000)
-                            }
-                        }
-                        val applyOutput = {
-                            audioPreferences.edit().putInt("out_rate", outRate).putInt("out_format", outFormat)
-                                .putBoolean("out_exclusive", outExclusive).apply()
-                            com.sonicmix.PlaybackController.peek()?.setOutputConfig(outRate, outFormat, outExclusive)
-                            Unit
-                        }
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            Text("输出格式", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text(
-                                if (newEngineSelected) "新引擎固定使用 PCM_FLOAT / 32-bit；采样率可在下方指定。修改后会从当前位置重新开始播放。"
-                                else "强制指定采样率和位深，系统不支持时自动回退。修改后会从当前位置重新开始播放。蓝牙的采样率和位深由耳机编码决定，此处只对有线耳机、USB 解码器和扬声器有意义。",
-                                color = Muted, fontSize = 11.sp, lineHeight = 16.sp
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            SettingsDropdownRow(
-                                title = "采样率",
-                                selectedLabel = when (outRate) {
-                                    44100 -> "44.1 kHz"
-                                    48000 -> "48 kHz"
-                                    96000 -> "96 kHz"
-                                    192000 -> "192 kHz"
-                                    else -> "自动（48 kHz）"
-                                },
-                                options = listOf(0 to "自动（48 kHz）", 44100 to "44.1 kHz", 48000 to "48 kHz", 96000 to "96 kHz", 192000 to "192 kHz"),
-                                onSelected = { value -> if (outRate != value) { outRate = value; applyOutput() } }
-                            )
-                            if (!newEngineSelected) {
-                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                                Text("位深", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                listOf(0 to "32 位浮点（默认）", 1 to "16 位整数", 2 to "24 位整数", 3 to "32 位整数").forEach { (value, label) ->
-                                    Row(
-                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                            .clickable { if (outFormat != value) { outFormat = value; applyOutput() } }
-                                            .padding(vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        RadioButton(selected = outFormat == value, onClick = { if (outFormat != value) { outFormat = value; applyOutput() } })
-                                        Text(label, color = TextMain, fontSize = 13.sp)
-                                    }
-                                }
-                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                                SettingsSwitchRow(
-                                    icon = Icons.Rounded.VolumeUp,
-                                    title = "独占模式",
-                                    description = "绕过系统混音直连设备，适合 USB 解码器；其他 App 可能暂时无声，不支持时自动回退",
-                                    checked = outExclusive,
-                                    onCheckedChange = { outExclusive = it; applyOutput() }
-                                )
-    
-                            } else {
-                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                                Text("新引擎固定输出 PCM_FLOAT / 32-bit，不启用独占模式。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Text(outStatus, color = DeckB, fontWeight = FontWeight.Medium, fontSize = 12.sp)
-                        }
-                        Spacer(Modifier.height(18.dp))
-                        
-                        }
-                        if (settingsPage == "diagnostics") {
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp, onClick = { showDeveloper = true }) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Tune, null, tint = DeckA)
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text("开发者模式", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                                    Text("实时调节响度归一化、限幅器和输出增益", color = Muted, fontSize = 11.sp)
-                                }
-                                Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
-                            }
-                        }
-                        Spacer(Modifier.height(18.dp))
-                        var showRunLog by remember { mutableStateOf(false) }
-                        var runLogText by remember { mutableStateOf("") }
-                        val logContext = LocalContext.current
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            Text("运行日志", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text("记录输出路由、缓冲、欠载（卡顿）等信息。卡顿时打开查看，或复制后发给开发者排查。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { runLogText = com.sonicmix.AppLog.dump(); showRunLog = true }) { Text("查看") }
-                                TextButton(onClick = {
-                                    val cm = logContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("SonicMix log", com.sonicmix.AppLog.dump()))
-                                    android.widget.Toast.makeText(logContext, "日志已复制", android.widget.Toast.LENGTH_SHORT).show()
-                                }) { Text("复制全部") }
-                                TextButton(onClick = { com.sonicmix.AppLog.clear(); runLogText = "" }) { Text("清空") }
-                            }
-                        }
-                        if (showRunLog) {
-                            AlertDialog(
-                                onDismissRequest = { showRunLog = false },
-                                confirmButton = { TextButton(onClick = { showRunLog = false }) { Text("关闭") } },
-                                title = { Text("运行日志") },
-                                text = {
-                                    androidx.compose.foundation.text.selection.SelectionContainer {
-                                        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                                            Text(
-                                                runLogText.ifEmpty { "（暂无日志）" },
-                                                fontSize = 9.sp, lineHeight = 12.sp,
-                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                                            )
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                        Spacer(Modifier.height(18.dp))
-                        
-                        }
-                        if (settingsPage == "decoder") {
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            Text("解码器选择", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            Text("切换后对之后新启动的解码任务生效；已开始预解码的下一首不会中途切换。", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-                            Spacer(Modifier.height(10.dp))
-                            SettingsDropdownRow(
-                                title = "解码器模式",
-                                selectedLabel = decoderMode.title,
-                                options = DecoderCatalog.Mode.values().map { it to it.title },
-                                onSelected = { mode ->
-                                    decoderMode = mode
-                                    audioPreferences.edit().putString(DecoderCatalog.PREF_KEY, mode.name).apply()
-                                }
-                            )
-                            Text(decoderMode.description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
-                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                            Row(
-                                Modifier.fillMaxWidth().clickable { showDecoderList = !showDecoderList },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("本机支持的音频解码器", color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                    Text("检测到 ${availableAudioDecoders.size} 个解码器", color = Muted, fontSize = 10.sp)
-                                }
-                                Text(if (showDecoderList) "收起" else "查看", color = DeckB, fontSize = 12.sp)
-                            }
-                            if (showDecoderList) {
-                                Spacer(Modifier.height(8.dp))
-                                if (availableAudioDecoders.isEmpty()) {
-                                    Text("未能读取系统解码器列表", color = Muted, fontSize = 11.sp)
-                                } else {
-                                    availableAudioDecoders.forEach { decoder ->
-                                        Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
-                                            Text(decoder.name, color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                                            val kind = when {
-                                                decoder.hardwareAccelerated -> "硬件加速"
-                                                decoder.softwareOnly -> "软件解码"
-                                                else -> "类型未标记"
-                                            }
-                                            Text(
-                                                "$kind · ${if (decoder.vendor) "厂商" else "Android/第三方"} · ${decoder.mimeTypes.joinToString()}",
-                                                color = Muted, fontSize = 9.sp, lineHeight = 13.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(24.dp))
-                        
-                        }
-                        if (settingsPage == "audio") {
-                            Text("预增益会在现有限幅器之前应用；遇到峰值过高的片段时，限幅器会自动控制峰值。", color = Muted, fontSize = 11.sp, lineHeight = 17.sp, modifier = Modifier.padding(horizontal = 16.dp))
-                        }
-                        Spacer(Modifier.height(28.dp))
-                    }
-                  }
-                }
-            }
+            SettingsScreen(
+                settingsUiState = settingsUiState,
+                hazeState = settingsHazeState,
+                showSettings = showSettings,
+                settingsPage = settingsPage,
+                onSettingsPageChange = { settingsPage = it },
+                onClose = { showSettings = false },
+                onOpenDeveloper = { showDeveloper = true },
+                tracks = tracks,
+                currentSong = current,
+                animatedPrimary = animatedPrimary,
+                animatedSecondary = animatedSecondary,
+                animatedTertiary = animatedTertiary,
+                animatedExtras = animatedExtras,
+                lastScanAt = lastScanAt,
+                lastScanDuration = lastScanDuration,
+                lastScanCount = lastScanCount,
+                scanFolders = scanFolders,
+                onScanFoldersChange = { folders ->
+                    scanFolders = folders
+                    libraryScanPreferences.edit().putStringSet("scan_folders", folders).apply()
+                },
+                includeShortAudio = includeShortAudio,
+                onIncludeShortAudioChange = { enabled ->
+                    includeShortAudio = enabled
+                    libraryScanPreferences.edit().putBoolean("include_short_audio", enabled).apply()
+                },
+                onPickFolder = { folderPicker.launch(null) },
+                bpmAnalysisRunning = bpmAnalysisRunning,
+                bpmAnalysisDone = bpmAnalysisDone,
+                bpmAnalysisTotal = bpmAnalysisTotal,
+                bpmAnalysisFound = bpmAnalysisFound,
+                onRefresh = onRefresh,
+                onAnalyzeBpm = onAnalyzeBpm,
+                allFilesAccess = allFilesAccess,
+                loudnessDone = loudnessDone,
+                loudnessTotal = loudnessTotal,
+                onSetOutputConfig = { rate, format, exclusive ->
+                    com.sonicmix.PlaybackController.peek()?.setOutputConfig(rate, format, exclusive)
+                },
+                outputEngineStatus = {
+                    com.sonicmix.PlaybackController.peek()?.outputEngineStatus() ?: "尚未启动播放器"
+                },
+            )
 
             AnimatedVisibility(
                 visible = showDeveloper,
@@ -2010,75 +1413,4 @@ if (settingsPage == "library") {
     }
 }
 
-}
-
-/**
- * 设置项下拉：左标题、右当前值 + 上下箭头（iOS 选择器样式）；
- * 弹出层使用主题的 menuSurface（浅/深色自适应）、大圆角、细描边与柔和阴影，选中项带强调色与对勾。
- */
-@Composable
-private fun <T> SettingsDropdownRow(
-    title: String,
-    selectedLabel: String,
-    options: List<Pair<T, String>>,
-    onSelected: (T) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val palette = LocalSonicPalette.current
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .clickable { expanded = true }
-                .padding(horizontal = 4.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(title, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Box {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(selectedLabel, color = Muted, fontSize = 13.sp)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Rounded.UnfoldMore, contentDescription = "展开选项", tint = Muted, modifier = Modifier.size(18.dp))
-                }
-                DropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false },
-                    modifier = Modifier.widthIn(min = 172.dp),
-                    offset = androidx.compose.ui.unit.DpOffset(0.dp, 8.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    containerColor = palette.menuSurface,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 16.dp,
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, palette.hairline),
-                ) {
-                    options.forEachIndexed { index, (value, label) ->
-                        val selected = label == selectedLabel
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    label,
-                                    color = if (selected) DeckA else TextMain,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            },
-                            onClick = {
-                                onSelected(value)
-                                expanded = false
-                            },
-                            trailingIcon = {
-                                if (selected) Icon(Icons.Rounded.Check, null, tint = DeckA, modifier = Modifier.size(18.dp))
-                            },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                            modifier = Modifier.background(if (selected) DeckA.copy(alpha = .10f) else Color.Transparent),
-                        )
-                        if (index < options.lastIndex) {
-                            HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
-                        }
-                    }
-                }
-            }
-        }
-        HorizontalDivider(color = Hairline.copy(alpha = 0.7f))
-    }
 }
