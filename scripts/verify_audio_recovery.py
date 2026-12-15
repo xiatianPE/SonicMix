@@ -162,6 +162,16 @@ assert 'const val AUDIO_OUTPUT_UNAVAILABLE_STATUS = "音频输出不可用 · �
 
 # Device-route changes rebuild the complete PCM path at the newly negotiated sample rate.
 deck_source = read("app/src/main/java/com/sonicmix/playback/MediaCodecDeck.kt")
+# Raw 8-bit WAV PCM is unsigned and must be identified from the WAV fmt chunk,
+# then converted to normalized float samples by the actual playback decoder.
+assert "bits == 8 -> AudioFormat.ENCODING_PCM_8BIT" in deck_source
+assert "AudioFormat.ENCODING_PCM_8BIT -> 1" in deck_source
+assert "and 0xFF) - 128) / 128f" in deck_source
+release_body = function_body(controller, "    fun release() {")
+assert release_body.index("deckA.stopAndJoin()") < release_body.index("deckA.release()")
+assert release_body.index("deckB.stopAndJoin()") < release_body.index("deckB.release()")
+assert release_body.index("deckA.release()") < release_body.index("audioEngine.stop()")
+assert release_body.index("deckB.release()") < release_body.index("audioEngine.stop()")
 manual_device_switch = function_body(controller, "suspend fun setOutputDeviceId")
 assert "audioEngine.setOutputDeviceId(deviceId)" in manual_device_switch
 assert "deckA.stopAndJoin()" in manual_device_switch and "deckB.stopAndJoin()" in manual_device_switch
