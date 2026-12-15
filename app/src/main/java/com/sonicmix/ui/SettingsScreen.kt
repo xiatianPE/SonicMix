@@ -3,6 +3,8 @@ package com.sonicmix.ui
 import android.content.Context
 import android.os.Build
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
