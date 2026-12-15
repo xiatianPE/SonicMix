@@ -47,7 +47,7 @@ internal fun DynamicCoverArt(track: Track, modifier: Modifier = Modifier, enable
 @Composable
 private fun MutedArtworkVideo(url: String) {
     val context = LocalContext.current
-    val player = remember(url) {
+    val exoPlayer = remember(url) {
         ExoPlayer.Builder(context).build().apply {
             volume = 0f
             repeatMode = Player.REPEAT_MODE_ONE
@@ -64,7 +64,7 @@ private fun MutedArtworkVideo(url: String) {
             PlayerView(viewContext).apply {
                 useController = false
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                player = player
+                player = exoPlayer
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -72,7 +72,7 @@ private fun MutedArtworkVideo(url: String) {
                 setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
             }
         },
-        update = { it.player = player },
+        update = { it.player = exoPlayer },
         modifier = Modifier.fillMaxSize()
     )
 }
