@@ -39,8 +39,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import java.util.ArrayDeque
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -101,17 +99,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     var playbackMode by mutableStateOf(PlaybackMode.SEQUENTIAL)
         private set
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val pendingBpmTracks = ArrayDeque<Track>()
     private val beatAnalysisById = HashMap<Long, TrackBeatAnalysis>()
-    private var bpmWorkers = 0
-    private var bpmGeneration = 0
     private var bpmAnalysisDone = 0
     private var bpmAnalysisTotal = 0
     private var bpmAnalysisFound = 0
     private var bpmAnalysisRunning = false
     private var smartQueueGeneration = 0
     private var smartQueueDebounceJob: Job? = null
-    private val bpmWorkerJobs = mutableSetOf<Job>()
     private var tracksSnapshot: List<Track> = emptyList()
     private var queueSnapshot: List<Int> = emptyList()
     private var queueTracksSnapshot: List<Track> = emptyList()
@@ -160,21 +154,64 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val loudnessById = HashMap<Long, com.sonicmix.library.LoudnessResult>()
     // Quick estimates stay separate so they never suppress or stall the full-scan X/Y queue.
     private val quickLoudnessById = HashMap<Long, com.sonicmix.library.LoudnessResult>()
-    private val pendingLoudnessTracks = ArrayDeque<Track>()
-    private val loudnessInFlight = HashSet<Long>()
-    private val loudnessJobs = mutableSetOf<Job>()
-    private val quickLoudnessJobs = HashMap<Long, Job>()
-    private var loudnessWorkers = 0
-    private var loudnessGeneration = 0
+
+    private val analysisCoordinator by lazy {
+        AnalysisCoordinator(
+            context = ctx,
+            scope = activityScope,
+            loudnessStore = loudnessStore,
+            bpmById = bpmById,
+            bpmAnalyzing = bpmAnalyzing,
+            beatAnalysisById = beatAnalysisById,
+            loudnessById = loudnessById,
+            quickLoudnessById = quickLoudnessById,
+            readBeatCache = { track -> decodeBeatAnalysis(bpmPrefs.getString(beatCacheKey(track), null)) },
+            writeBeatCache = { track, analysis ->
+                bpmPrefs.edit()
+                    .putInt("bpm2:" + track.filePath + ":" + track.modifiedTimeSec, analysis.bpm.roundToInt())
+                    .putString(beatCacheKey(track), encodeBeatAnalysis(analysis))
+                    .apply()
+            },
+            hasReplayGainTag = ::hasReplayGainTag,
+            normalizationLogValues = { track ->
+                val n = normalization(track)
+                (n?.gain ?: 1f) to n?.peakOverDb
+            },
+            applyTrackNormalization = { track ->
+                deckTrackIds.forEachIndexed { deckIndex, id ->
+                    if (id == track.id) applyDeckNormalization(deckIndex, track)
+                }
+            },
+            currentTrackCount = { tracksSnapshot.size },
+            onBpmProgress = { done, total, found, running ->
+                bpmAnalysisDone = done
+                bpmAnalysisTotal = total
+                bpmAnalysisFound = found
+                bpmAnalysisRunning = running
+            },
+            onBpmSnapshotsChanged = { bpmSnapshot, analyzingSnapshot ->
+                bpmByIdSnapshot = bpmSnapshot
+                bpmAnalyzingSnapshot = analyzingSnapshot
+            },
+            onBpmBatchStarted = {
+                smartQueueGeneration++
+                smartQueueDebounceJob?.cancel()
+                smartQueueDebounceJob = null
+            },
+            shouldRebuildSmartQueue = {
+                playbackMode == PlaybackMode.SMART_DJ && currentIndex in tracks.indices && !isMixing
+            },
+            rebuildSmartQueue = { rebuildSmartQueue(currentIndex, debounceMs = 800L) },
+            setLoudnessProgress = { done, total ->
+                loudnessDone = done
+                loudnessTotal = total
+            },
+            publishPlayerState = ::publishPlayerState,
+        )
+    }
     // Progress of the current scan's analysis batch (only tracks that actually need measuring).
-    private val loudnessBatch = HashSet<Long>()
     private var loudnessTotal = 0
     private var loudnessDone = 0
-    private var loudnessCacheHits = 0
-    private var loudnessSuccesses = 0
-    private var loudnessAnalyzedSuccesses = 0
-    private var loudnessFailures = 0
-    private var loudnessDecodeMsTotal = 0L
     var currentIndex by mutableIntStateOf(-1)
         private set
     var isPlaying by mutableStateOf(false)
@@ -435,7 +472,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             bpmById.clear()
             bpmAnalyzing.clear()
             beatAnalysisById.clear()
-            refreshBpmSnapshots()
+            analysisCoordinator.refreshBpmSnapshots()
             if (cachedTracks.isNotEmpty()) {
                 scheduleBpmAnalysis(cachedTracks)
                 scheduleLoudnessAnalysis(cachedTracks)
@@ -706,7 +743,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             return
         }
         status = "正在重新分析 ${snapshot.size} 首歌曲的 BPM…"
-        scheduleBpmAnalysis(snapshot, forceReanalyze = true)
+        analysisCoordinator.scheduleBpmAnalysis(snapshot, forceReanalyze = true)
     }
 
     override fun scanMusic() {
@@ -742,8 +779,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 bpmAnalyzing.clear()
                 beatAnalysisById.clear()
                 refreshBpmSnapshots()
-                scheduleBpmAnalysis(found)
-                scheduleLoudnessAnalysis(found)
+                analysisCoordinator.scheduleBpmAnalysis(found)
+                analysisCoordinator.scheduleLoudnessAnalysis(found)
                 restoreSessionAfterScan()
                 status = if (found.isEmpty()) {
                     "当前扫描条件下没有找到音乐"
@@ -803,45 +840,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 latePeriod, lateAnchor, lateIndex, barOffset, introSilence
             )
         }.getOrNull()
-    }
-
-    private fun scheduleBpmAnalysis(items: List<Track>, forceReanalyze: Boolean = false) {
-        bpmGeneration++
-        smartQueueGeneration++
-        smartQueueDebounceJob?.cancel()
-        smartQueueDebounceJob = null
-        bpmWorkerJobs.toList().forEach { it.cancel() }
-        bpmWorkerJobs.clear()
-        // Workers from the previous generation must not consume slots in this batch.
-        bpmWorkers = 0
-        pendingBpmTracks.clear()
-        beatAnalysisById.clear()
-        bpmById.clear()
-        bpmAnalyzing.clear()
-        bpmAnalysisDone = 0
-        bpmAnalysisTotal = items.size
-        bpmAnalysisFound = 0
-        bpmAnalysisRunning = items.isNotEmpty()
-        items.forEach { track ->
-            val cachedAnalysis = if (forceReanalyze) null
-                else decodeBeatAnalysis(bpmPrefs.getString(beatCacheKey(track), null))
-            if (cachedAnalysis != null) {
-                beatAnalysisById[track.id] = cachedAnalysis
-                if (cachedAnalysis.bpm in 60.0..180.0 && cachedAnalysis.confidence >= 0.10f) {
-                    bpmById[track.id] = cachedAnalysis.bpm.roundToInt()
-                    bpmAnalysisFound++
-                }
-                bpmAnalyzing[track.id] = false
-                bpmAnalysisDone++
-            } else {
-                bpmAnalyzing[track.id] = true
-                pendingBpmTracks.addLast(track)
-            }
-        }
-        refreshBpmSnapshots()
-        pumpBpmWorkers()
-        if (pendingBpmTracks.isEmpty() && bpmWorkers == 0) bpmAnalysisRunning = false
-        publishPlayerState()
     }
 
     /**
@@ -946,223 +944,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         applyDeckNormalization(deckIndex, track)
     }
 
-    private fun scheduleLoudnessAnalysis(items: List<Track>) {
-        loudnessGeneration++
-        loudnessJobs.toList().forEach { it.cancel() }
-        loudnessJobs.clear()
-        quickLoudnessJobs.values.toList().forEach { it.cancel() }
-        quickLoudnessJobs.clear()
-        pendingLoudnessTracks.clear()
-        loudnessInFlight.clear()
-        loudnessById.clear()
-        quickLoudnessById.clear()
-        loudnessBatch.clear()
-        loudnessDone = 0
-        loudnessCacheHits = 0
-        loudnessSuccesses = 0
-        loudnessAnalyzedSuccesses = 0
-        loudnessFailures = 0
-        loudnessDecodeMsTotal = 0L
-        items.forEach { track ->
-            val cached = loudnessStore.get(track)
-            when {
-                cached != null -> {
-                    loudnessById[track.id] = cached
-                    loudnessCacheHits++
-                    loudnessSuccesses++
-                    val cachedNorm = normalization(track)
-                    val cacheLine = "path=${track.filePath} sampleRate=${cached.sampleRate} channels=${cached.channels} pcmEncoding=${cached.pcmEncoding} lufs=${cached.integratedLufs} peak=${cached.samplePeak} appliedGain=${cachedNorm?.gain ?: 1f} limiterMaxCompressionDb=${cachedNorm?.peakOverDb ?: 0f} decodeMs=${cached.decodeMs} computeMs=0 totalMs=0 cacheHit=true status=ok"
-                    Log.i("LoudnessPerf", cacheLine)
-                    AppLog.i("LoudnessPerf", cacheLine)
-                }
-                hasReplayGainTag(track) -> {
-                    loudnessSuccesses++
-                    val n = normalization(track)
-                    val line = "path=${track.filePath} sampleRate=0 channels=0 pcmEncoding=tag lufs=null peak=${track.replayGainTrackPeak ?: track.replayGainAlbumPeak ?: track.soundCheckPeak ?: "null"} appliedGain=${n?.gain ?: 1f} limiterMaxCompressionDb=${n?.peakOverDb ?: 0f} decodeMs=0 totalMs=0 source=tag status=ok"
-                    Log.i("LoudnessPerf", line)
-                    AppLog.i("LoudnessPerf", line)
-                }
-                else -> { pendingLoudnessTracks.addLast(track); loudnessBatch.add(track.id) }
-            }
-        }
-        loudnessTotal = loudnessBatch.size
-        if (loudnessBatch.isEmpty()) logLoudnessScanSummary(items.size)
-        pumpLoudnessWorkers()
-    }
-
-    private fun logLoudnessScanSummary(total: Int) {
-        val hitRate = if (total == 0) 0.0 else loudnessCacheHits * 100.0 / total
-        val averageDecodeMs = if (loudnessAnalyzedSuccesses == 0) 0.0 else loudnessDecodeMsTotal.toDouble() / loudnessAnalyzedSuccesses
-        Log.i("LoudnessPerf", "scanSummary total=" + total + " success=" + loudnessSuccesses + " fail=" + loudnessFailures + " cacheHits=" + loudnessCacheHits + " cacheHitRate=" + String.format(java.util.Locale.US, "%.1f", hitRate) + "% averageDecodeMs=" + String.format(java.util.Locale.US, "%.1f", averageDecodeMs))
-    }
-
     /**
      * Fast prefix estimate for the active/upcoming deck. Full scan measurement and
      * successful cache entries always win; this estimate is only a temporary fallback.
      */
-    private fun ensureQuickLoudness(track: Track) {
-        if (hasReplayGainTag(track) || loudnessById.containsKey(track.id) ||
-            quickLoudnessById.containsKey(track.id) || quickLoudnessJobs.containsKey(track.id)) return
-        val cached = loudnessStore.get(track)
-        if (cached != null) {
-            loudnessById[track.id] = cached
-            return
-        }
-        val generation = loudnessGeneration
-        val job = activityScope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    withTimeoutOrNull(2_500L) {
-                        com.sonicmix.library.LoudnessAnalyzer.analyze(
-                            ctx, track.uri, track.filePath, track.durationMs,
-                            prefixDurationMs = 12_000L,
-                            minimumActiveSeconds = 2.0
-                        )
-                    }
-                }
-                if (generation == loudnessGeneration && result != null &&
-                    result.integratedLufs in -65f..6f &&
-                    result.samplePeak.isFinite() && result.samplePeak > 0f &&
-                    !loudnessById.containsKey(track.id)) {
-                    // Keep quick results separate: the full-scan queue must still process this track.
-                    quickLoudnessById[track.id] = result
-                    deckTrackIds.forEachIndexed { deckIndex, id ->
-                        if (id == track.id) applyDeckNormalization(deckIndex, track)
-                    }
-                    AppLog.i(
-                        "LoudnessPerf",
-                        "path=${track.filePath} source=quick-prefix prefixMs=12000 lufs=${result.integratedLufs} peak=${result.samplePeak} status=accepted"
-                    )
-                } else if (result == null) {
-                    AppLog.i("LoudnessPerf", "path=${track.filePath} source=quick-prefix status=insufficient-or-timeout; retryable")
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                AppLog.w("LoudnessPerf", "path=${track.filePath} source=quick-prefix status=failed: ${error.message}")
-            } finally {
-                if (quickLoudnessJobs[track.id] === currentCoroutineContext()[Job]) {
-                    quickLoudnessJobs.remove(track.id)
-                }
-            }
-        }
-        quickLoudnessJobs[track.id] = job
-    }
-
-    private fun pumpLoudnessWorkers() {
-        while (loudnessWorkers < 2 && pendingLoudnessTracks.isNotEmpty()) {
-            val track = pendingLoudnessTracks.removeFirst()
-            if (loudnessById.containsKey(track.id) || !loudnessInFlight.add(track.id)) continue
-            launchLoudnessWorker(track, counted = true)
-        }
-    }
-
-    private fun launchLoudnessWorker(track: Track, counted: Boolean) {
-        val generation = loudnessGeneration
-        if (counted) loudnessWorkers++
-        val worker = activityScope.launch {
-            try {
-                val result = try {
-                    withContext(Dispatchers.IO) {
-                        withTimeoutOrNull(90000L) {
-                            com.sonicmix.library.LoudnessAnalyzer.analyze(ctx, track.uri, track.filePath, track.durationMs)
-                        }
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    Log.w("LoudnessPerf", "analysis failed path=" + track.filePath, error)
-                    null
-                }
-                if (generation == loudnessGeneration) {
-                    if (result != null) {
-                        loudnessStore.put(track, result)
-                        loudnessById[track.id] = result
-                        quickLoudnessById.remove(track.id)
-                        loudnessSuccesses++
-                        loudnessAnalyzedSuccesses++
-                        loudnessDecodeMsTotal += result.decodeMs
-                        // If this track is on a deck right now, move its gain to the measured value.
-                        deckTrackIds.forEachIndexed { deckIndex, id ->
-                            if (id == track.id) applyDeckNormalization(deckIndex, track)
-                        }
-                    } else {
-                        // Failures are not persisted; later scans and playback may retry.
-                        loudnessFailures++
-                    }
-                    if (loudnessBatch.remove(track.id)) {
-                        loudnessDone++
-                        if (loudnessDone >= loudnessTotal) logLoudnessScanSummary(tracksSnapshot.size)
-                        publishPlayerState()
-                    }
-                }
-            } finally {
-                if (generation == loudnessGeneration) loudnessInFlight.remove(track.id)
-                if (counted) loudnessWorkers = (loudnessWorkers - 1).coerceAtLeast(0)
-                loudnessJobs.remove(currentCoroutineContext()[Job])
-                if (counted) pumpLoudnessWorkers()
-            }
-        }
-        loudnessJobs.add(worker)
-    }
 
     /** Starts at most two BPM decoders; queued tracks do not each create a waiting coroutine. */
-    private fun pumpBpmWorkers() {
-        while (bpmWorkers < 2 && pendingBpmTracks.isNotEmpty()) {
-            val track = pendingBpmTracks.removeFirst()
-            val generation = bpmGeneration
-            bpmWorkers++
-            val worker = activityScope.launch {
-                try {
-                    val analysis = try {
-                        withContext(Dispatchers.IO) {
-                            com.sonicmix.library.BpmAnalyzer.analyzeDetailed(ctx, track.uri, track.durationMs)
-                        }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        Log.w("SonicMixBpm", "Beat analysis failed for ${track.title}", error)
-                        null
-                    }
-                    if (generation == bpmGeneration) {
-                        bpmAnalyzing[track.id] = false
-                        bpmAnalysisDone = (bpmAnalysisDone + 1).coerceAtMost(bpmAnalysisTotal)
-                        if (analysis != null) {
-                            beatAnalysisById[track.id] = analysis
-                            if (analysis.bpm in 60.0..180.0 && analysis.confidence >= 0.10f) {
-                                bpmById[track.id] = analysis.bpm.roundToInt()
-                                bpmAnalysisFound++
-                            } else {
-                                bpmById.remove(track.id)
-                            }
-                            bpmPrefs.edit()
-                                .putInt("bpm2:${track.filePath}:${track.modifiedTimeSec}", analysis.bpm.roundToInt())
-                                .putString(beatCacheKey(track), encodeBeatAnalysis(analysis))
-                                .apply()
-                        } else {
-                            bpmById.remove(track.id)
-                        }
-                        refreshBpmSnapshots()
-                        if (playbackMode == PlaybackMode.SMART_DJ && currentIndex in tracks.indices && !isMixing) {
-                            rebuildSmartQueue(currentIndex, debounceMs = 800L)
-                        }
-                        publishPlayerState()
-                    }
-                } finally {
-                    bpmWorkerJobs.remove(currentCoroutineContext()[Job])
-                    if (generation == bpmGeneration) {
-                        bpmWorkers = (bpmWorkers - 1).coerceAtLeast(0)
-                        if (pendingBpmTracks.isEmpty() && bpmWorkers == 0) {
-                            bpmAnalysisRunning = false
-                        }
-                        publishPlayerState()
-                        pumpBpmWorkers()
-                    }
-                }
-            }
-            bpmWorkerJobs.add(worker)
-        }
-    }
 
     private fun refreshQueueSnapshots() {
         queueSnapshot = queueOrder.toList()
@@ -1231,11 +1018,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 transitionSeconds = transitionSeconds
             )
         )
-    }
-
-    private fun refreshBpmSnapshots() {
-        bpmByIdSnapshot = bpmById.toMap()
-        bpmAnalyzingSnapshot = bpmAnalyzing.toMap()
     }
 
     override fun selectTrack(index: Int) {
@@ -1444,7 +1226,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             audioEngine.setNormalizationGain(0, 1f)
             audioEngine.setNormalizationGain(1, 1f)
             assignDeckTrack(activeDeck, track)
-            ensureQuickLoudness(track)
+            analysisCoordinator.ensureQuickLoudness(track)
             positionMs = startPositionMs.coerceIn(0L, track.durationMs.coerceAtLeast(0L))
             positionBaseMs = positionMs
             positionAnchorFrames = audioEngine.outputFrames()
@@ -2538,19 +2320,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         NotificationManagerCompat.from(ctx).cancel(PlaybackService.NOTIFICATION_ID)
         scanJob?.cancel()
         scanJob = null
-        bpmGeneration++
         smartQueueGeneration++
         smartQueueDebounceJob?.cancel()
         smartQueueDebounceJob = null
-        pendingBpmTracks.clear()
-        bpmWorkerJobs.toList().forEach { it.cancel() }
-        bpmWorkerJobs.clear()
-        loudnessGeneration++
-        quickLoudnessJobs.values.toList().forEach { it.cancel() }
-        quickLoudnessJobs.clear()
-        pendingLoudnessTracks.clear()
-        loudnessJobs.toList().forEach { it.cancel() }
-        loudnessJobs.clear()
+        analysisCoordinator.cancelPendingWork()
         activityScope.cancel()
         // Stop producers before shutting down the native ring consumer. Releasing the
         // decks immediately after cancel() can race a final PCM push against engine.stop().
