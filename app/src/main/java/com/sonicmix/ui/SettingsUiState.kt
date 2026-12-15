@@ -50,47 +50,47 @@ class SettingsUiState internal constructor(
     )
         private set
 
-    fun setCoverMotion(value: Boolean) {
+    fun updateCoverMotion(value: Boolean) {
         coverMotion = value
         preferences.edit().putBoolean("cover_motion", value).apply()
     }
 
-    fun setDynamicCoverEnabled(value: Boolean) {
+    fun updateDynamicCoverEnabled(value: Boolean) {
         dynamicCoverEnabled = value
         preferences.edit().putBoolean("dynamic_cover_enabled", value).apply()
     }
 
-    fun setShowTranslation(value: Boolean) {
+    fun updateShowTranslation(value: Boolean) {
         showTranslation = value
         preferences.edit().putBoolean("lyrics_translation", value).apply()
     }
 
-    fun setOnlineLyricsEnabled(value: Boolean) {
+    fun updateOnlineLyricsEnabled(value: Boolean) {
         onlineLyricsEnabled = value
         preferences.edit().putBoolean("lyrics_online_enabled", value).apply()
     }
 
-    fun setLyricsSourceMode(value: LyricsSourceMode) {
+    fun updateLyricsSourceMode(value: LyricsSourceMode) {
         lyricsSourceMode = value
         preferences.edit().putString("lyrics_source_mode", value.key).apply()
     }
 
-    fun setImmersiveStatusBar(value: Boolean) {
+    fun updateImmersiveStatusBar(value: Boolean) {
         immersiveStatusBar = value
         preferences.edit().putBoolean("immersive_status_bar", value).apply()
     }
 
-    fun setMiniSubtitleMode(value: String) {
+    fun updateMiniSubtitleMode(value: String) {
         miniSubtitleMode = value
         preferences.edit().putString("mini_subtitle_mode", value).apply()
     }
 
-    fun setFlowMode(value: FlowMode) {
+    fun updateFlowMode(value: FlowMode) {
         flowMode = value
         preferences.edit().putString("flow_mode", value.key).apply()
     }
 
-    fun setThemeMode(value: ThemeMode) {
+    fun updateThemeMode(value: ThemeMode) {
         themeMode = value
         preferences.edit().putString("theme_mode", value.name).apply()
     }
