@@ -1,5 +1,5 @@
-# AudioBridge.cpp exports JNI methods using the NativeAudio class and method names.
-# Keep the native declarations and their owner class stable for JNI symbol lookup.
--keep class com.sonicmix.audio.NativeAudio {
+# PrototypeBridge.cpp exports name-based JNI symbols for NewAudioEngineNative.
+# Keep the exact owner class and native method names stable under R8.
+-keep class com.sonicmix.audio.NewAudioEngineNative {
     native <methods>;
 }
