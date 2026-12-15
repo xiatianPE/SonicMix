@@ -909,51 +909,34 @@ fun SonicMixPlayerUi(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        NowPlayingSeekBar(positionMs = positionMs, durationMs = currentDurationMs, trackId = current!!.id, onSeek = onSeek)
-                        Text(
-                            if (isMixing) "过渡中" else audioInfo,
-                            modifier = Modifier.fillMaxWidth().padding(top = 0.dp),
-                            color = Muted,
-                            fontSize = 11.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        NowPlayingSeekBar(
+                            positionMs = positionMs,
+                            durationMs = currentDurationMs,
+                            trackId = current!!.id,
+                            onSeek = onSeek,
+                            centerContent = {
+                                AudioFormatBadge(text = audioInfo, isMixing = isMixing, trackKey = current!!.id)
+                            },
                         )
-                        Spacer(Modifier.height(2.dp))
-                        val playbackInteraction = remember { MutableInteractionSource() }
-                        val playbackPressed by playbackInteraction.collectIsPressedAsState()
-                        val playbackButtonScale by animateFloatAsState(
-                            targetValue = if (playbackPressed) 0.91f else 1f,
-                            animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
-                            label = "playback-button-press",
+                        Spacer(Modifier.height(4.dp))
+                        NetEaseTransportRow(
+                            isPlaying = isPlaying,
+                            playbackMode = playbackMode,
+                            onPrevious = ::skipPreviousWithFeedback,
+                            onNext = ::skipNextWithFeedback,
+                            onTogglePlayback = onTogglePlayback,
+                            onCycleMode = {
+                                onPlaybackModeChange(
+                                    when (playbackMode) {
+                                        PlaybackMode.SEQUENTIAL -> PlaybackMode.REPEAT_ONE
+                                        PlaybackMode.REPEAT_ONE -> PlaybackMode.SHUFFLE
+                                        PlaybackMode.SHUFFLE -> PlaybackMode.SMART_DJ
+                                        PlaybackMode.SMART_DJ -> PlaybackMode.SEQUENTIAL
+                                    }
+                                )
+                            },
+                            onOpenQueue = { showPlaylists = true; selectedPlaylistId = null },
                         )
-                        Row(Modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                            SpringPressActionButton(
-                                onClick = ::skipPreviousWithFeedback,
-                                modifier = Modifier.size(42.dp),
-                            ) {
-                                Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(25.dp))
-                            }
-                            FilledIconButton(
-                                onClick = {
-                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onTogglePlayback()
-                                },
-                                modifier = Modifier.graphicsLayer { scaleX = playbackButtonScale; scaleY = playbackButtonScale }
-                                    .size(54.dp).shadow(12.dp, CircleShape, ambientColor = GlassShadow, spotColor = GlassShadow),
-                                interactionSource = playbackInteraction,
-                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = PlayButton, contentColor = OnPlayButton)
-                            ) {
-                                AnimatedContent(isPlaying, label = "main-play-pause") { playing ->
-                                    Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = null, modifier = Modifier.size(27.dp))
-                                }
-                            }
-                            SpringPressActionButton(
-                                onClick = ::skipNextWithFeedback,
-                                modifier = Modifier.size(46.dp),
-                            ) {
-                                Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(25.dp))
-                            }
-                        }
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
                             Row(
@@ -980,65 +963,6 @@ fun SonicMixPlayerUi(
                                     Icon(Icons.Rounded.PlaylistPlay, null, modifier = Modifier.size(17.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("播放列表", fontSize = 12.sp)
-                                }
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    when (playbackMode) {
-                                        PlaybackMode.SEQUENTIAL -> "顺序播放"
-                                        PlaybackMode.REPEAT_ONE -> "单曲循环"
-                                        PlaybackMode.SHUFFLE -> "随机播放"
-                                        PlaybackMode.SMART_DJ -> "智能 DJ"
-                                    },
-                                    color = Muted,
-                                    fontSize = 11.sp
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                IconButton(
-                                    onClick = {
-                                        val nextMode = when (playbackMode) {
-                                            PlaybackMode.SEQUENTIAL -> PlaybackMode.REPEAT_ONE
-                                            PlaybackMode.REPEAT_ONE -> PlaybackMode.SHUFFLE
-                                            PlaybackMode.SHUFFLE -> PlaybackMode.SMART_DJ
-                                            PlaybackMode.SMART_DJ -> PlaybackMode.SEQUENTIAL
-                                        }
-                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onPlaybackModeChange(nextMode)
-                                    },
-                                    modifier = Modifier.size(42.dp)
-                                ) {
-                                    AnimatedContent(
-                                        targetState = playbackMode,
-                                        transitionSpec = {
-                                            (androidx.compose.animation.fadeIn(tween(190)) +
-                                                androidx.compose.animation.scaleIn(initialScale = 0.72f, animationSpec = tween(220))) togetherWith
-                                                (androidx.compose.animation.fadeOut(tween(120)) +
-                                                    androidx.compose.animation.scaleOut(targetScale = 0.72f, animationSpec = tween(150)))
-                                        },
-                                        label = "playback-mode-icon"
-                                    ) { mode ->
-                                        Icon(
-                                            imageVector = when (mode) {
-                                                PlaybackMode.SEQUENTIAL -> Icons.Rounded.Repeat
-                                                PlaybackMode.REPEAT_ONE -> Icons.Rounded.RepeatOne
-                                                PlaybackMode.SHUFFLE -> Icons.Rounded.Shuffle
-                                                PlaybackMode.SMART_DJ -> Icons.Rounded.GraphicEq
-                                            },
-                                            contentDescription = when (mode) {
-                                                PlaybackMode.SEQUENTIAL -> "顺序播放，点击切换"
-                                                PlaybackMode.REPEAT_ONE -> "单曲循环，点击切换"
-                                                PlaybackMode.SHUFFLE -> "随机播放，点击切换"
-                                                PlaybackMode.SMART_DJ -> "智能 DJ，点击切换"
-                                            },
-                                            tint = TextMain,
-                                            modifier = Modifier.size(23.dp)
-                                        )
-                                    }
                                 }
                             }
                             Spacer(Modifier.height(12.dp))

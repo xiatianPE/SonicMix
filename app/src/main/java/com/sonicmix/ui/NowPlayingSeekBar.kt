@@ -59,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -101,6 +102,7 @@ internal fun NowPlayingSeekBar(
     durationMs: Long,
     trackId: Long,
     onSeek: (Long) -> Unit,
+    centerContent: (@Composable () -> Unit)? = null,
 ) {
     var isDragging by remember(trackId) { mutableStateOf(false) }
     var dragProgress by remember(trackId) { mutableFloatStateOf(0f) }
@@ -190,9 +192,24 @@ internal fun NowPlayingSeekBar(
             )
         },
     )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    // 时间行整体上提，贴近进度条（Slider 自带 48dp 触控高度，轨道上下有留白）。
+    // 中间放徽标：左右时间各占 weight(1f)，保证徽标严格居中。
+    val pullUp = 9.dp
+    Row(
+        Modifier.fillMaxWidth().layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            val shift = pullUp.roundToPx()
+            layout(placeable.width, (placeable.height - shift).coerceAtLeast(0)) { placeable.place(0, -shift) }
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         val shownPosition = if (isDragging) (dragProgress * durationMs).toLong() else (displayProgress * durationMs).toLong()
-        Text(time(shownPosition), color = Muted, fontSize = 11.sp)
-        Text(time(durationMs), color = Muted, fontSize = 11.sp)
+        Text(time(shownPosition), color = Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+        centerContent?.invoke()
+        Text(
+            time(durationMs), color = Muted, fontSize = 11.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
