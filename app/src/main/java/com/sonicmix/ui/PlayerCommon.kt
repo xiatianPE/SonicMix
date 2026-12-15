@@ -292,6 +292,7 @@ internal fun Cover(
     size: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
     corner: androidx.compose.ui.unit.Dp = 15.dp,
+    dynamicEnabled: Boolean = false,
 ) {
     Box(
         modifier.size(size).clip(RoundedCornerShape(corner)).background(SurfaceHigh),
@@ -302,6 +303,9 @@ internal fun Cover(
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
             Icon(Icons.Rounded.MusicNote, null, tint = Muted, modifier = Modifier.size(size * .42f))
+        }
+        if (dynamicEnabled && size >= 180.dp) {
+            DynamicCoverArt(track, Modifier.fillMaxSize(), enabled = true)
         }
     }
 }
