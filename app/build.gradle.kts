@@ -96,6 +96,8 @@ dependencies {
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.palette:palette-ktx:1.0.0")
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
 
     // Haze 1.x：与当前 Compose 1.7 系列工程兼容，主页底部胶囊使用。
     implementation("dev.chrisbanes.haze:haze:1.5.4")
