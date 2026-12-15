@@ -206,12 +206,12 @@ class AnalysisCoordinator(
                         "path=" + track.filePath + " source=quick-prefix prefixMs=12000 lufs=" + result.integratedLufs + " peak=" + result.samplePeak + " status=accepted"
                     )
                 } else if (result == null) {
-                    AppLog.i("LoudnessPerf", "path=" + track.filePath + " source=quick-prefix status=insufficient-or-timeout; retryable")
+                    AppLog.i("LoudnessPerf", "path=${track.filePath} source=quick-prefix status=insufficient-or-timeout; retryable")
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                AppLog.w("LoudnessPerf", "path=" + track.filePath + " source=quick-prefix status=failed: " + error.message)
+                AppLog.w("LoudnessPerf", "path=${track.filePath} source=quick-prefix status=failed: ${error.message}")
             } finally {
                 if (quickLoudnessJobs[track.id] === currentCoroutineContext()[Job]) {
                     quickLoudnessJobs.remove(track.id)
@@ -292,7 +292,7 @@ class AnalysisCoordinator(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        Log.w("SonicMixBpm", "Beat analysis failed for " + track.title, error)
+                        Log.w("SonicMixBpm", "Beat analysis failed for ${track.title}", error)
                         null
                     }
                     if (generation == bpmGeneration) {
