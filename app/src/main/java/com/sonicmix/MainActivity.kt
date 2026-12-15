@@ -134,6 +134,9 @@ class MainActivity : ComponentActivity() {
                 onPlaybackModeChange = c::setPlaybackMode,
                 onSelect = c::selectTrack,
                 onPlayPlaylist = c::playPlaylist,
+                onPlayQueueItem = c::playQueueItem,
+                onMoveQueueItem = c::moveQueueItem,
+                onClearQueue = c::clearUpcomingQueue,
                 onPrevious = c::previousAction,
                 // 界面上的进度本身就是歌曲内的绝对位置，跳转目标不能再叠加 progressOriginMs
                 onSeek = { targetMs -> c.seekToPosition(targetMs) },

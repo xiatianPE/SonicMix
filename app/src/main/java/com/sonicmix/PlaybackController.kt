@@ -1067,6 +1067,63 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (mode == PlaybackMode.SMART_DJ && currentIndex in tracks.indices) rebuildSmartQueue(currentIndex)
     }
 
+    /** 点播队列中的某一首：不重建队列，只移动当前位置。 */
+    override fun playQueueItem(index: Int) {
+        if (index !in tracks.indices || index !in queueOrder) return
+        playIndex(index, "queue-select")
+    }
+
+    /** 拖动排序：位置均为 queueOrder 内的下标，只允许调整“当前曲目之后”的待播部分。 */
+    override fun moveQueueItem(fromPosition: Int, toPosition: Int) {
+        val current = queueOrder.indexOf(currentIndex)
+        if (current < 0 || fromPosition == toPosition) return
+        if (fromPosition <= current || toPosition <= current) return
+        if (fromPosition !in queueOrder.indices || toPosition !in queueOrder.indices) return
+        // 正在过渡 / 准备过渡时，下一首已经装载，不能再换掉它
+        if ((isMixing || mixPreparing) && (fromPosition == current + 1 || toPosition == current + 1)) return
+        val item = queueOrder.removeAt(fromPosition)
+        queueOrder.add(toPosition, item)
+        refreshQueueSnapshots()
+        if (isPlaying && playbackMode != PlaybackMode.REPEAT_ONE) loadUpcoming()
+        saveSession()
+        publishPlayerState()
+    }
+
+    /** 清除当前曲目之后的所有待播歌曲；已播放的和正在播放的保留。 */
+    override fun clearUpcomingQueue() {
+        val current = queueOrder.indexOf(currentIndex)
+        if (current < 0 || current >= queueOrder.lastIndex) return
+        if (isMixing) {
+            status = "正在过渡，结束后再清除队列"
+            publishPlayerState()
+            return
+        }
+        val preparationToCancel = mixPreparationJob
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            preparationToCancel?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+        }
+        smartQueueGeneration++
+        smartQueueDebounceJob?.cancel()
+        smartQueueDebounceJob = null
+        while (queueOrder.size > current + 1) queueOrder.removeAt(queueOrder.lastIndex)
+        // 已经预载到另一副碟的下一首作废
+        val otherDeck = 1 - activeDeck
+        deck(otherDeck).stop()
+        deck(otherDeck).setTimeStretchRatio(1f)
+        audioEngine.setCrossfade(0f, false)
+        audioEngine.setDeckGain(activeDeck, 1f)
+        audioEngine.setDeckGain(otherDeck, 0f)
+        crossfadeValue = 0f
+        refreshQueueSnapshots()
+        status = "已清除待播队列"
+        saveSession()
+        publishPlayerState()
+    }
+
     /** Preserve the already-played prefix; only reorder the unplayed tail. */
     private fun rebuildQueueFrom(startIndex: Int, candidates: List<Int>, preservePlayed: Boolean) {
         if (startIndex !in tracks.indices) return

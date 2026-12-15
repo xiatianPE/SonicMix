@@ -9,6 +9,12 @@ interface PlaybackActions {
     fun analyzeBpm()
     fun selectTrack(index: Int)
     fun playPlaylist(indices: List<Int>)
+    /** 播放队列里的某一首：保持队列顺序不变。 */
+    fun playQueueItem(index: Int)
+    /** 拖动排序：位置是队列（displayOrder）内的下标，只允许调整当前曲目之后的部分。 */
+    fun moveQueueItem(fromPosition: Int, toPosition: Int)
+    /** 清除当前曲目之后的待播队列。 */
+    fun clearUpcomingQueue()
     fun setPlaybackMode(mode: PlaybackMode)
     fun previousAction()
     fun seekToPosition(targetMs: Long)
