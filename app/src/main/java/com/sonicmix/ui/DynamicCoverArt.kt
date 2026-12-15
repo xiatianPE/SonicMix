@@ -56,8 +56,8 @@ private fun MutedArtworkVideo(url: String) {
             playWhenReady = true
         }
     }
-    DisposableEffect(player) {
-        onDispose { player.release() }
+    DisposableEffect(exoPlayer) {
+        onDispose { exoPlayer.release() }
     }
     AndroidView(
         factory = { viewContext ->
