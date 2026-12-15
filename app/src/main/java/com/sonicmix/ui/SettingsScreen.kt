@@ -318,7 +318,7 @@ if (settingsPage == "library") {
                         if (settingsPage == "appearance") {
                         SettingsSectionLabel("主题", DeckA, "选择界面的明暗风格")
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 14.dp) {
-                            ThemeModeSelector(settingsUiState.themeMode) { settingsUiState.setThemeMode(it) }
+                            ThemeModeSelector(settingsUiState.themeMode) { settingsUiState.updateThemeMode(it) }
                         }
                         Spacer(Modifier.height(24.dp))
                         
@@ -337,7 +337,7 @@ if (settingsPage == "library") {
                                 selectedLabel = subtitleOptions.firstOrNull { it.first == settingsUiState.miniSubtitleMode }?.second ?: "显示歌手",
                                 options = subtitleOptions,
                                 onSelected = { mode ->
-                                    settingsUiState.setMiniSubtitleMode(mode)
+                                    settingsUiState.updateMiniSubtitleMode(mode)
                                     
                                 }
                             )
@@ -348,7 +348,7 @@ if (settingsPage == "library") {
                                 description = "开启后在内嵌歌词、本地 LRC 和缓存均未命中时，从 AMLL TTML DB / 网易云 / LRCLIB 获取；关闭后不发起网络请求",
                                 checked = settingsUiState.onlineLyricsEnabled,
                                 onCheckedChange = {
-                                    settingsUiState.setOnlineLyricsEnabled(it)
+                                    settingsUiState.updateOnlineLyricsEnabled(it)
                                     
                                 }
                             )
@@ -359,7 +359,7 @@ if (settingsPage == "library") {
                                     options = LyricsSourceMode.values().map { it to it.label },
                                     onSelected = { option ->
                                         if (settingsUiState.lyricsSourceMode != option) {
-                                            settingsUiState.setLyricsSourceMode(option)
+                                            settingsUiState.updateLyricsSourceMode(option)
                                             
                                             LyricsRepository.clearPreloaded()
                                         }
@@ -433,7 +433,7 @@ if (settingsPage == "library") {
                                 ),
                                 selected = flowMode,
                                 onSelect = {
-                                    settingsUiState.setFlowMode(it)
+                                    settingsUiState.updateFlowMode(it)
                                     
                                 },
                             )
@@ -446,7 +446,7 @@ if (settingsPage == "library") {
                                 title = "封面呼吸动画",
                                 description = "播放时封面轻微缩放",
                                 checked = settingsUiState.coverMotion,
-                                onCheckedChange = { settingsUiState.setCoverMotion(it) }
+                                onCheckedChange = { settingsUiState.updateCoverMotion(it) }
                             )
                         }
                         Spacer(Modifier.height(24.dp))
@@ -457,7 +457,7 @@ if (settingsPage == "library") {
                                 description = "匹配到官方动态视频时静音播放；未匹配则显示本地封面",
                                 checked = settingsUiState.dynamicCoverEnabled,
                                 onCheckedChange = {
-                                    settingsUiState.setDynamicCoverEnabled(it)
+                                    settingsUiState.updateDynamicCoverEnabled(it)
                                     
                                 }
                             )
@@ -470,7 +470,7 @@ if (settingsPage == "library") {
                                 title = "沉浸式状态栏",
                                 description = "隐藏顶部状态栏；从屏幕顶端下滑可临时唤出",
                                 checked = settingsUiState.immersiveStatusBar,
-                                onCheckedChange = { settingsUiState.setImmersiveStatusBar(it) }
+                                onCheckedChange = { settingsUiState.updateImmersiveStatusBar(it) }
                             )
                         }
                         Spacer(Modifier.height(24.dp))
