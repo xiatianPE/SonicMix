@@ -2552,11 +2552,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         loudnessJobs.toList().forEach { it.cancel() }
         loudnessJobs.clear()
         activityScope.cancel()
-        deckA.release()
-        deckB.release()
-        if (engineStarted) {
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { audioEngine.stop() }
-            engineStarted = false
+        // Stop producers before shutting down the native ring consumer. Releasing the
+        // decks immediately after cancel() can race a final PCM push against engine.stop().
+        val stopEngine = engineStarted
+        engineStarted = false
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            deckA.stopAndJoin()
+            deckB.stopAndJoin()
+            deckA.release()
+            deckB.release()
+            if (stopEngine) audioEngine.stop()
         }
         synchronized(Companion) { if (instance === this) instance = null }
     }
