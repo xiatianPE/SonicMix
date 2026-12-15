@@ -574,7 +574,7 @@ fun SonicMixPlayerUi(
                                 Text(track.artist, color = Muted, fontSize = 12.sp,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(time(track.durationMs), color = Muted, fontSize = 10.sp)
+                            Text(bpmById[track.id]?.let { "$it BPM" } ?: time(track.durationMs), color = if (bpmById[track.id] != null) DeckB else Muted, fontSize = 10.sp)
                         }
                     }
                 }
