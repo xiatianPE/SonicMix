@@ -43,7 +43,15 @@ internal class WsolaTimeStretcher(sampleRate: Int) {
         val speed = speedRatio.coerceIn(0.94f, 1.06f)
 
         if (abs(speed - 1f) < 0.001f && abs(currentSpeed - 1f) < 0.001f) {
-            if (!hasTail) return samples.copyOf(safeCount)
+            if (!hasTail) {
+                if (inputFrames == 0) return samples.copyOf(safeCount)
+                val bufferedSamples = inputFrames * CHANNELS
+                val result = FloatArray(bufferedSamples + safeCount)
+                System.arraycopy(input, 0, result, 0, bufferedSamples)
+                System.arraycopy(samples, 0, result, bufferedSamples, safeCount)
+                reset()
+                return result
+            }
             val pendingStart = max(expectedFrame, lastOutputEndFrame).coerceAtMost(inputFrames)
             val pendingFrames = (inputFrames - pendingStart).coerceAtLeast(0)
             val result = FloatArray((overlapFrames + pendingFrames) * CHANNELS + safeCount)
@@ -114,7 +122,12 @@ internal class WsolaTimeStretcher(sampleRate: Int) {
 
     /** Drain the retained overlap and buffered tail at end-of-stream. */
     fun flush(): FloatArray {
-        if (!hasTail) return FloatArray(0)
+        if (!hasTail) {
+            if (inputFrames == 0) return FloatArray(0)
+            val result = input.copyOf(inputFrames * CHANNELS)
+            reset()
+            return result
+        }
         val pendingStart = max(expectedFrame, lastOutputEndFrame).coerceAtMost(inputFrames)
         val pendingFrames = (inputFrames - pendingStart).coerceAtLeast(0)
         val result = FloatArray((overlapFrames + pendingFrames) * CHANNELS)
