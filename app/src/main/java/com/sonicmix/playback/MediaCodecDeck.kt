@@ -361,6 +361,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
     private fun toStereoFloat(buffer: ByteBuffer, bytes: Int, channels: Int, encoding: Int): Int {
         require(channels in 1..8) { "Unsupported channel count: $channels" }
         val sampleBytes = when (encoding) {
+            AudioFormat.ENCODING_PCM_8BIT -> 1
             AudioFormat.ENCODING_PCM_16BIT -> 2
             AudioFormat.ENCODING_PCM_FLOAT -> 4
             AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
@@ -379,6 +380,8 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
         for (frame in 0 until frames) {
             for (ch in 0 until channels) {
                 channelSamples[ch] = when (encoding) {
+                    // Android PCM_8BIT is unsigned: 0..255 maps to -1.0..(127/128).
+                    AudioFormat.ENCODING_PCM_8BIT -> ((buffer.get().toInt() and 0xFF) - 128) / 128f
                     AudioFormat.ENCODING_PCM_16BIT -> buffer.short / 32768f
                     // Float PCM is already normalized; preserve values without integer scaling or clipping.
                     AudioFormat.ENCODING_PCM_FLOAT -> buffer.float.let {
@@ -488,6 +491,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                 if (format == 0xFFFE && size >= 26 && pos + 8 + 26 <= n) format = b.getShort(pos + 8 + 24).toInt() and 0xFFFF
                 return@runCatching when {
                     format == 3 && bits == 32 -> AudioFormat.ENCODING_PCM_FLOAT
+                    format == 1 && bits == 8 -> AudioFormat.ENCODING_PCM_8BIT
                     format == 1 && bits == 16 -> AudioFormat.ENCODING_PCM_16BIT
                     format == 1 && bits == 24 -> AudioFormat.ENCODING_PCM_24BIT_PACKED
                     format == 1 && bits == 32 -> AudioFormat.ENCODING_PCM_32BIT
@@ -540,6 +544,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
         if (f.containsKey(key)) f.getInteger(key) else fallback
 
     private fun pcmEncodingName(encoding: Int): String = when (encoding) {
+        AudioFormat.ENCODING_PCM_8BIT -> "PCM_8BIT"
         AudioFormat.ENCODING_PCM_16BIT -> "PCM_16BIT"
         AudioFormat.ENCODING_PCM_FLOAT -> "PCM_FLOAT"
         AudioFormat.ENCODING_PCM_24BIT_PACKED -> "PCM_24BIT_PACKED"
