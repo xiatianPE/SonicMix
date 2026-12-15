@@ -115,7 +115,7 @@ internal object TtmlLyricsParser {
     }.onFailure { com.sonicmix.AppLog.e("歌词", "TTML 解析失败：$it") }.getOrNull()
 
     private fun shiftIfRelative(words: MutableList<LyricWord>, paragraphBegin: Long?) {
-        if (words.isEmpty() || paragraphBegin == null || paragraphBegin < 1_000L) return
+        if (words.isEmpty() || paragraphBegin == null) return
         if (words.all { it.timeMs < paragraphBegin - 50L }) {
             for (i in words.indices) words[i] = words[i].copy(timeMs = words[i].timeMs + paragraphBegin)
         }
