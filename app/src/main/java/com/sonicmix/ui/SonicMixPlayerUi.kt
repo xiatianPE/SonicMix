@@ -1152,7 +1152,7 @@ fun SonicMixPlayerUi(
                     flowMotion = playerFlowMotion,
                     onToggleTranslation = {
                         val nextMode = if (miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual") "lyrics" else "bilingual"
-                        settingsUiState.setMiniSubtitleMode(nextMode)
+                        settingsUiState.updateMiniSubtitleMode(nextMode)
                     },
                     onBack = { showLyrics = false },
                     onReload = { lyricsForceRefresh = true; lyricsReload++ },
