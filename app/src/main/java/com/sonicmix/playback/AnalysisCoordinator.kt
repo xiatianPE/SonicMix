@@ -332,8 +332,9 @@ class AnalysisCoordinator(
         }
     }
 
-    fun cancelPendingWork() {
+    fun cancelPendingWork(onBpmGenerationInvalidated: () -> Unit) {
         bpmGeneration++
+        onBpmGenerationInvalidated()
         pendingBpmTracks.clear()
         bpmWorkerJobs.toList().forEach { it.cancel() }
         bpmWorkerJobs.clear()
