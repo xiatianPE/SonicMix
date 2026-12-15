@@ -1,5 +1,7 @@
 package com.sonicmix
 
+import com.sonicmix.playback.AnalysisCoordinator
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -474,8 +476,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             beatAnalysisById.clear()
             analysisCoordinator.refreshBpmSnapshots()
             if (cachedTracks.isNotEmpty()) {
-                scheduleBpmAnalysis(cachedTracks)
-                scheduleLoudnessAnalysis(cachedTracks)
+                analysisCoordinator.scheduleBpmAnalysis(cachedTracks)
+                analysisCoordinator.scheduleLoudnessAnalysis(cachedTracks)
                 restoreSessionAfterScan()
                 status = "已加载本地曲库缓存 · ${cachedTracks.size} 首"
             } else {
@@ -640,7 +642,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             if (heldTrack != null && heldIndex in tracks.indices) {
                 val target = heldPosition.coerceIn(0L, heldTrack.durationMs.coerceAtLeast(0L))
                 assignDeckTrack(activeDeck, heldTrack)
-                ensureQuickLoudness(heldTrack)
+                analysisCoordinator.ensureQuickLoudness(heldTrack)
                 positionMs = target
                 positionBaseMs = target
                 deckBPositionMs = 0L
@@ -778,7 +780,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 bpmById.clear()
                 bpmAnalyzing.clear()
                 beatAnalysisById.clear()
-                refreshBpmSnapshots()
+                analysisCoordinator.refreshBpmSnapshots()
                 analysisCoordinator.scheduleBpmAnalysis(found)
                 analysisCoordinator.scheduleLoudnessAnalysis(found)
                 restoreSessionAfterScan()
@@ -1562,7 +1564,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (target.currentUri == nextTrack.uri && target.isWorkerRunning) return
         mixTargetDeck = targetDeck
         audioEngine.setDeckGain(mixTargetDeck, 0f)
-        ensureQuickLoudness(nextTrack)
+        analysisCoordinator.ensureQuickLoudness(nextTrack)
         assignDeckTrack(mixTargetDeck, nextTrack)
         target.start(nextTrack.uri)
     }
@@ -2142,7 +2144,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
                 val resumePosition = heldPosition.coerceIn(0L, heldTrack.durationMs.coerceAtLeast(0L))
                 assignDeckTrack(activeDeck, heldTrack)
-                ensureQuickLoudness(heldTrack)
+                analysisCoordinator.ensureQuickLoudness(heldTrack)
                 positionMs = resumePosition
                 positionBaseMs = resumePosition
                 deckBPositionMs = 0L
