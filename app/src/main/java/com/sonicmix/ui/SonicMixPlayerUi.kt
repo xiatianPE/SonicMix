@@ -150,6 +150,9 @@ fun SonicMixPlayerUi(
     onPlaybackModeChange: (PlaybackMode) -> Unit,
     onSelect: (Int) -> Unit,
     onPlayPlaylist: (List<Int>) -> Unit,
+    onPlayQueueItem: (Int) -> Unit,
+    onMoveQueueItem: (Int, Int) -> Unit,
+    onClearQueue: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -347,6 +350,9 @@ fun SonicMixPlayerUi(
     // 播放页位于 BoxWithConstraints（子组合）里，闭包捕获的普通参数可能停留在旧值：
     // 日志显示外层已收到新曲目，播放页内部却仍是上一首。改为在子组合里通过 State 读取，保证随时最新。
     val currentState = rememberUpdatedState(currentSong)
+    val displayOrderState = rememberUpdatedState(displayOrder)
+    val currentIndexState = rememberUpdatedState(currentIndex)
+    val playbackModeState = rememberUpdatedState(playbackMode)
     val nextState = rememberUpdatedState(next)
     val tracksState = rememberUpdatedState(tracks)
     val isPlayingState = rememberUpdatedState(isPlaying)
@@ -453,7 +459,10 @@ fun SonicMixPlayerUi(
         ).joinToString("\n").ifBlank { if (lyricsLoading) "正在获取歌词…" else "暂无双语歌词" }
         else -> current?.artist.orEmpty()
     }
+    var showQueue by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = ui.hasOverlay) { ui.back() }
+    // 后注册的优先：播放队列在最上层，返回键先关它
+    BackHandler(enabled = showQueue) { showQueue = false }
 
     fun skipNextWithFeedback() {
         trackChangeDirection = 1
@@ -925,17 +934,8 @@ fun SonicMixPlayerUi(
                             onPrevious = ::skipPreviousWithFeedback,
                             onNext = ::skipNextWithFeedback,
                             onTogglePlayback = onTogglePlayback,
-                            onCycleMode = {
-                                onPlaybackModeChange(
-                                    when (playbackMode) {
-                                        PlaybackMode.SEQUENTIAL -> PlaybackMode.REPEAT_ONE
-                                        PlaybackMode.REPEAT_ONE -> PlaybackMode.SHUFFLE
-                                        PlaybackMode.SHUFFLE -> PlaybackMode.SMART_DJ
-                                        PlaybackMode.SMART_DJ -> PlaybackMode.SEQUENTIAL
-                                    }
-                                )
-                            },
-                            onOpenQueue = { showPlaylists = true; selectedPlaylistId = null },
+                            onPlaybackModeChange = onPlaybackModeChange,
+                            onOpenQueue = { showQueue = true },
                         )
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
@@ -1083,6 +1083,28 @@ fun SonicMixPlayerUi(
                     onSeek = onSeek,
                     onTogglePlayback = onTogglePlayback,
                 )
+            }
+
+            AnimatedVisibility(
+                visible = showQueue,
+                enter = androidx.compose.animation.slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } +
+                    androidx.compose.animation.fadeIn(tween(200)),
+                exit = androidx.compose.animation.slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it } +
+                    androidx.compose.animation.fadeOut(tween(180)),
+            ) {
+                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null).topBarsPadding().navigationBarsPadding()) {
+                    PlayQueueScreen(
+                        tracks = tracksState.value,
+                        displayOrder = displayOrderState.value,
+                        currentIndex = currentIndexState.value,
+                        playbackMode = playbackModeState.value,
+                        onPlayAt = onPlayQueueItem,
+                        onMove = onMoveQueueItem,
+                        onClear = onClearQueue,
+                        onPlaybackModeChange = onPlaybackModeChange,
+                        onClose = { showQueue = false },
+                    )
+                }
             }
 
             AnimatedVisibility(

@@ -1,6 +1,7 @@
 package com.sonicmix.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +43,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,10 +68,26 @@ import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.sin
 
+/** 播放模式的短名称：切换提示和播放队列底部的胶囊都用它。 */
+internal fun PlaybackMode.shortLabel(): String = when (this) {
+    PlaybackMode.SEQUENTIAL -> "顺序播放"
+    PlaybackMode.REPEAT_ONE -> "单曲循环"
+    PlaybackMode.SHUFFLE -> "随机播放"
+    PlaybackMode.SMART_DJ -> "智能 DJ"
+}
+
+/** 顺序 → 单曲 → 随机 → 智能 DJ → 顺序。 */
+internal fun nextPlaybackMode(mode: PlaybackMode): PlaybackMode = when (mode) {
+    PlaybackMode.SEQUENTIAL -> PlaybackMode.REPEAT_ONE
+    PlaybackMode.REPEAT_ONE -> PlaybackMode.SHUFFLE
+    PlaybackMode.SHUFFLE -> PlaybackMode.SMART_DJ
+    PlaybackMode.SMART_DJ -> PlaybackMode.SEQUENTIAL
+}
+
 /**
  * 网易云风格的底部控制行：
- * 播放模式（左）· 上一首 · 播放键（中）· 下一首 · 播放列表（右）。
- * 全部是纯图标，没有环、没有底。
+ * 播放模式（左）· 上一首 · 播放键（中）· 下一首 · 播放队列（右）。
+ * 全部是纯图标，没有环、没有底。切换播放模式时，在控制行上方弹出一条短提示。
  */
 @Composable
 internal fun NetEaseTransportRow(
@@ -75,92 +96,127 @@ internal fun NetEaseTransportRow(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onTogglePlayback: () -> Unit,
-    onCycleMode: () -> Unit,
+    onPlaybackModeChange: (PlaybackMode) -> Unit,
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
-    Row(
-        modifier.fillMaxWidth().height(68.dp).padding(horizontal = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // 播放模式
-        SpringPressActionButton(
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCycleMode()
-            },
-            modifier = Modifier.size(44.dp),
+
+    // 连点时以“上一次请求的模式”为准，避免状态回传前重复算出同一个下一模式
+    var requestedMode by remember { mutableStateOf(playbackMode) }
+    LaunchedEffect(playbackMode) { requestedMode = playbackMode }
+
+    var hintText by remember { mutableStateOf("") }
+    var hintVisible by remember { mutableStateOf(false) }
+    var hintToken by remember { mutableIntStateOf(0) }
+    LaunchedEffect(hintToken) {
+        if (hintToken > 0) {
+            delay(1300)
+            hintVisible = false
+        }
+    }
+
+    Box(modifier.fillMaxWidth().height(68.dp)) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            AnimatedContent(
-                targetState = playbackMode,
-                transitionSpec = {
-                    (fadeIn(tween(190)) + scaleIn(initialScale = 0.72f, animationSpec = tween(220))) togetherWith
-                        (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f, animationSpec = tween(150)))
+            // 播放模式
+            SpringPressActionButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val next = nextPlaybackMode(requestedMode)
+                    requestedMode = next
+                    onPlaybackModeChange(next)
+                    hintText = next.shortLabel()
+                    hintVisible = true
+                    hintToken++
                 },
-                label = "netease-mode-icon",
-            ) { mode ->
-                Icon(
-                    imageVector = when (mode) {
-                        PlaybackMode.SEQUENTIAL -> Icons.Rounded.Repeat
-                        PlaybackMode.REPEAT_ONE -> Icons.Rounded.RepeatOne
-                        PlaybackMode.SHUFFLE -> Icons.Rounded.Shuffle
-                        PlaybackMode.SMART_DJ -> Icons.Rounded.GraphicEq
+                modifier = Modifier.size(44.dp),
+            ) {
+                AnimatedContent(
+                    targetState = playbackMode,
+                    transitionSpec = {
+                        (fadeIn(tween(190)) + scaleIn(initialScale = 0.72f, animationSpec = tween(220))) togetherWith
+                            (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f, animationSpec = tween(150)))
                     },
-                    contentDescription = when (mode) {
-                        PlaybackMode.SEQUENTIAL -> "顺序播放，点击切换"
-                        PlaybackMode.REPEAT_ONE -> "单曲循环，点击切换"
-                        PlaybackMode.SHUFFLE -> "随机播放，点击切换"
-                        PlaybackMode.SMART_DJ -> "智能 DJ，点击切换"
+                    label = "netease-mode-icon",
+                ) { mode ->
+                    Icon(
+                        imageVector = when (mode) {
+                            PlaybackMode.SEQUENTIAL -> Icons.Rounded.Repeat
+                            PlaybackMode.REPEAT_ONE -> Icons.Rounded.RepeatOne
+                            PlaybackMode.SHUFFLE -> Icons.Rounded.Shuffle
+                            PlaybackMode.SMART_DJ -> Icons.Rounded.GraphicEq
+                        },
+                        contentDescription = "${mode.shortLabel()}，点击切换",
+                        tint = TextMain.copy(alpha = .82f),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+
+            // 上一首
+            SpringPressActionButton(onClick = onPrevious, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp))
+            }
+
+            // 播放 / 暂停：纯图标，无环无底
+            val playInteraction = remember { MutableInteractionSource() }
+            val playPressed by playInteraction.collectIsPressedAsState()
+            val playScale by animateFloatAsState(
+                targetValue = if (playPressed) 0.91f else 1f,
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
+                label = "netease-play-press",
+            )
+            Box(
+                Modifier
+                    .graphicsLayer { scaleX = playScale; scaleY = playScale }
+                    .size(64.dp)
+                    .clickable(interactionSource = playInteraction, indication = null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onTogglePlayback()
                     },
-                    tint = TextMain.copy(alpha = .82f),
-                    modifier = Modifier.size(24.dp),
-                )
+                contentAlignment = Alignment.Center,
+            ) {
+                AnimatedContent(isPlaying, label = "netease-play-pause") { playing ->
+                    Icon(
+                        if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (playing) "暂停" else "播放",
+                        tint = TextMain,
+                        modifier = Modifier.size(46.dp),
+                    )
+                }
+            }
+
+            // 下一首
+            SpringPressActionButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(32.dp))
+            }
+
+            // 播放队列
+            SpringPressActionButton(onClick = onOpenQueue, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Rounded.PlaylistPlay, "播放队列", tint = TextMain.copy(alpha = .82f), modifier = Modifier.size(26.dp))
             }
         }
 
-        // 上一首
-        SpringPressActionButton(onClick = onPrevious, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp))
-        }
-
-        // 播放 / 暂停：纯图标，无环无底
-        val playInteraction = remember { MutableInteractionSource() }
-        val playPressed by playInteraction.collectIsPressedAsState()
-        val playScale by animateFloatAsState(
-            targetValue = if (playPressed) 0.91f else 1f,
-            animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
-            label = "netease-play-press",
-        )
-        Box(
-            Modifier
-                .graphicsLayer { scaleX = playScale; scaleY = playScale }
-                .size(64.dp)
-                .clickable(interactionSource = playInteraction, indication = null) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onTogglePlayback()
-                },
-            contentAlignment = Alignment.Center,
+        // 模式切换短提示：控制行上方居中，1.3 秒后淡出
+        AnimatedVisibility(
+            visible = hintVisible,
+            modifier = Modifier.align(Alignment.TopCenter).offset(y = (-30).dp),
+            enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.9f, animationSpec = tween(180)),
+            exit = fadeOut(tween(260)),
         ) {
-            AnimatedContent(isPlaying, label = "netease-play-pause") { playing ->
-                Icon(
-                    if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (playing) "暂停" else "播放",
-                    tint = TextMain,
-                    modifier = Modifier.size(46.dp),
-                )
-            }
-        }
-
-        // 下一首
-        SpringPressActionButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(32.dp))
-        }
-
-        // 播放列表
-        SpringPressActionButton(onClick = onOpenQueue, modifier = Modifier.size(44.dp)) {
-            Icon(Icons.Rounded.PlaylistPlay, "播放列表", tint = TextMain.copy(alpha = .82f), modifier = Modifier.size(26.dp))
+            Text(
+                hintText,
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .background(Color.Black.copy(alpha = .62f), RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            )
         }
     }
 }
