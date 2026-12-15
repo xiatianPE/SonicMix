@@ -276,6 +276,7 @@ fun SonicMixPlayerUi(
         context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
     }
     var coverMotion by remember { mutableStateOf(preferences.getBoolean("cover_motion", true)) }
+    var dynamicCoverEnabled by remember { mutableStateOf(preferences.getBoolean("dynamic_cover_enabled", false)) }
     var showTranslation by remember { mutableStateOf(preferences.getBoolean("lyrics_translation", true)) }
     var onlineLyricsEnabled by remember { mutableStateOf(preferences.getBoolean("lyrics_online_enabled", true)) }
     var lyricsSourceMode by remember {
@@ -825,6 +826,7 @@ fun SonicMixPlayerUi(
                                                 boundsTransform = { _, _ -> tween(300) },
                                             ),
                                         corner = 28.dp,
+                                        dynamicEnabled = dynamicCoverEnabled,
                                     )
                                 }
                             }
@@ -1732,6 +1734,19 @@ if (settingsPage == "library") {
                                 description = "播放时封面轻微缩放",
                                 checked = coverMotion,
                                 onCheckedChange = { coverMotion = it; savePreference("cover_motion", it) }
+                            )
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.MotionPhotosOn,
+                                title = "Apple Music 动态封面",
+                                description = "匹配到官方动态视频时静音播放；未匹配则显示本地封面",
+                                checked = dynamicCoverEnabled,
+                                onCheckedChange = {
+                                    dynamicCoverEnabled = it
+                                    preferences.edit().putBoolean("dynamic_cover_enabled", it).apply()
+                                }
                             )
                         }
                         Spacer(Modifier.height(24.dp))
