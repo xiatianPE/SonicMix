@@ -2,11 +2,9 @@ package com.sonicmix
 
 import com.sonicmix.playback.AnalysisCoordinator
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioDeviceCallback
@@ -2322,10 +2320,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         NotificationManagerCompat.from(ctx).cancel(PlaybackService.NOTIFICATION_ID)
         scanJob?.cancel()
         scanJob = null
-        smartQueueGeneration++
-        smartQueueDebounceJob?.cancel()
-        smartQueueDebounceJob = null
-        analysisCoordinator.cancelPendingWork()
+        analysisCoordinator.cancelPendingWork {
+            smartQueueGeneration++
+            smartQueueDebounceJob?.cancel()
+            smartQueueDebounceJob = null
+        }
         activityScope.cancel()
         // Stop producers before shutting down the native ring consumer. Releasing the
         // decks immediately after cancel() can race a final PCM push against engine.stop().
