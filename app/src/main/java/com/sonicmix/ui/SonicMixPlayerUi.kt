@@ -399,7 +399,9 @@ fun SonicMixPlayerUi(
         // 有预载结果时直接沿用，切歌首帧即可显示新歌歌词，不闪空白也不串歌。
         val forceRefresh = lyricsForceRefresh
         lyricsForceRefresh = false
-        val prefetched = if (forceRefresh) null else track?.let { LyricsRepository.peekPreloaded(it) }
+        val prefetched = if (forceRefresh) null else track?.let {
+            LyricsRepository.peekPreloaded(it, allowOnline = onlineLyricsEnabled, mode = lyricsSourceMode)
+        }
         lyricsOwnerId = track?.id ?: Long.MIN_VALUE
         lyricsRaw = prefetched ?: NoLyrics
         lyricsRawLoading = track != null && prefetched == null

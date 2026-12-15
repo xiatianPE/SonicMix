@@ -110,8 +110,8 @@ object LyricsRepository {
         "_trans.lrc", "_tr.lrc", ".translation.lrc", ".tlrc"
     )
 
-    private fun preloadKey(track: Track): String =
-        "${track.id}|${track.filePath}|${track.modifiedTimeSec}"
+    private fun preloadKey(track: Track, allowOnline: Boolean, mode: LyricsSourceMode): String =
+        "${track.id}|${track.filePath}|${track.modifiedTimeSec}|online=$allowOnline|mode=${mode.key}"
 
     /** 切换来源偏好后调用：旧偏好下预载的结果不能再用。 */
     fun clearPreloaded() = preloaded.clear()
@@ -123,12 +123,16 @@ object LyricsRepository {
         mode: LyricsSourceMode = LyricsSourceMode.AUTO,
         forceRefresh: Boolean = false
     ): LyricsResult {
-        val cached = preloaded.remove(preloadKey(track))
+        val cached = preloaded.remove(preloadKey(track, allowOnline, mode))
         if (!forceRefresh && cached != null) return cached
         return loadUncached(context, track, allowOnline, mode, forceRefresh)
     }
 
-    fun peekPreloaded(track: Track): LyricsResult? = preloaded[preloadKey(track)]
+    fun peekPreloaded(
+        track: Track,
+        allowOnline: Boolean = true,
+        mode: LyricsSourceMode = LyricsSourceMode.AUTO
+    ): LyricsResult? = preloaded[preloadKey(track, allowOnline, mode)]
 
     /** 在当前歌曲播放期间准备下一首歌词；结果按曲目身份缓存，切歌时直接交付。 */
     suspend fun preload(
@@ -137,7 +141,7 @@ object LyricsRepository {
         allowOnline: Boolean = true,
         mode: LyricsSourceMode = LyricsSourceMode.AUTO
     ) {
-        val key = preloadKey(track)
+        val key = preloadKey(track, allowOnline, mode)
         if (preloaded.containsKey(key)) return
         val result = loadUncached(context, track, allowOnline, mode, forceRefresh = false)
         if (!result.isEmpty) preloaded[key] = result
