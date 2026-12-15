@@ -154,8 +154,10 @@ object BpmAnalyzer {
                                 codec.outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
                             val bytesPerSample = when (encoding) {
                                 AudioFormat.ENCODING_PCM_16BIT -> 2
-                                AudioFormat.ENCODING_PCM_FLOAT -> 4
+                                AudioFormat.ENCODING_PCM_FLOAT,
+                                AudioFormat.ENCODING_PCM_32BIT -> 4
                                 PCM_24BIT_PACKED -> 3
+                                AudioFormat.ENCODING_PCM_8BIT -> 1
                                 else -> 0
                             }
                             if (bytesPerSample > 0) {
@@ -169,6 +171,8 @@ object BpmAnalyzer {
                                         val sample = when (encoding) {
                                             AudioFormat.ENCODING_PCM_16BIT -> pcm.getShort(offset).toDouble() / 32768.0
                                             AudioFormat.ENCODING_PCM_FLOAT -> pcm.getFloat(offset).toDouble().coerceIn(-1.0, 1.0)
+                                            AudioFormat.ENCODING_PCM_32BIT -> pcm.getInt(offset).toDouble() / 2147483648.0
+                                            AudioFormat.ENCODING_PCM_8BIT -> ((pcm.get(offset).toInt() and 0xff) - 128) / 128.0
                                             PCM_24BIT_PACKED -> {
                                                 val b0 = pcm.get(offset).toInt() and 0xff
                                                 val b1 = pcm.get(offset + 1).toInt() and 0xff
