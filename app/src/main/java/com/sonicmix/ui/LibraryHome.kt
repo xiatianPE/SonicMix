@@ -68,15 +68,20 @@ internal fun LibraryTrackRow(
         Cover(track, 46.dp, corner = 8.dp)
         Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
             Text(track.title, color = titleColor, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(subtitle, color = subColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box(
+            Modifier.width(48.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bpm != null && bpm > 0) {
                 Text(
-                    if (bpm != null && bpm > 0) "$bpm BPM" else time(track.durationMs),
-                    color = if (bpm != null && bpm > 0) DeckB else subColor,
-                    fontSize = 11.sp,
-                    fontWeight = if (bpm != null && bpm > 0) FontWeight.Medium else FontWeight.Normal,
-                    modifier = Modifier.padding(end = 7.dp),
+                    "$bpm",
+                    color = DeckB,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                 )
-                Text(subtitle, color = subColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Box {
