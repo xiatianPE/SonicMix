@@ -498,13 +498,7 @@ fun SonicMixPlayerUi(
     SonicTheme(themeMode, forceLight = idleWhite, backdrop = null, flatBackground = flowMode == FlowMode.OFF) {
         SharedTransitionLayout {
         // 纯净 Haze：不叠加白色/黑色/专辑色 Tint，让胶囊中心只显示实时模糊背景。
-        val capsuleHazeStyle = HazeStyle(
-            backgroundColor = Color.Transparent,
-            tints = emptyList(),
-            blurRadius = 3.dp,
-            noiseFactor = 0f,
-            fallbackTint = HazeTint(Color.Transparent),
-        )
+        val capsuleHazeStyle = SonicLiquidGlassHazeStyle
         // 非均匀边缘光：只描边，不向胶囊内部铺设渐变或光晕。
         val capsuleHighlight = Brush.linearGradient(
             listOf(
