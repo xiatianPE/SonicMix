@@ -460,3 +460,13 @@ internal fun SettingsTitle(icon: androidx.compose.ui.graphics.vector.ImageVector
         Text(text, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
 }
+
+/** 播放页大面板：与底部栏胶囊同一套液态玻璃，不叠任何主题底色或描边，深浅色一致。 */
+@Composable
+internal fun DockGlassPanel(hazeState: dev.chrisbanes.haze.HazeState, content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxWidth().liquidGlassFrame(RoundedCornerShape(22.dp))) {
+        // 大面板关闭边缘镜面反射，否则四角会出现斜向折痕
+        LiquidGlassBackdrop(hazeState, SonicLiquidGlassHazeStyle, cornerRadius = 22.dp, refraction = 14.dp, animated = false, reflect = 0f)
+        Column(Modifier.padding(16.dp), content = content)
+    }
+}

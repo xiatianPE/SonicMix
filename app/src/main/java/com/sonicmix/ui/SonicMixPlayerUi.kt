@@ -718,8 +718,10 @@ fun SonicMixPlayerUi(
                     val autoMixEnabled = autoMixState.value
                     val currentDurationMs = durationState.value
                     val bpmById = bpmState.value
+                    // 玻璃控件只取背景层，不能取自己所在的滚动列
+                    val glassHaze = remember { HazeState() }
                     Box(
-                        Modifier.fillMaxSize().hazeSource(state = playerHazeState).ambientBackground(
+                        Modifier.fillMaxSize().hazeSource(state = playerHazeState).hazeSource(state = glassHaze).ambientBackground(
                             tintA = animatedPrimary,
                             tintB = animatedSecondary,
                             tintC = animatedTertiary,
@@ -744,14 +746,16 @@ fun SonicMixPlayerUi(
                             .padding(horizontal = 22.dp).padding(bottom = 18.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GlassIconButton(Icons.Rounded.KeyboardArrowDown, "收起", {
+                            LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, Icons.Rounded.KeyboardArrowDown, "收起", size = 42.dp,
+                                refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 showNowPlaying = false
                             })
                             Spacer(Modifier.weight(1f))
                             // 设备切换 + 分享合二为一：一个按钮，一块面板
                             Box {
-                                GlassIconButton(AirPlayAudioIcon, "播放设备与分享", {
+                                LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, AirPlayAudioIcon, "播放设备与分享", size = 42.dp,
+                                refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     showOutputDeviceMenu = true
                                 })
@@ -935,7 +939,7 @@ fun SonicMixPlayerUi(
                             onOpenQueue = { openQueue() },
                         )
                         Spacer(Modifier.height(10.dp))
-                        SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
+                        DockGlassPanel(glassHaze) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
