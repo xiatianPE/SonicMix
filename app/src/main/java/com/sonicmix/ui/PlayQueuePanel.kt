@@ -211,13 +211,14 @@ internal fun PlayQueueScreen(
                                     scaleY = 1.02f
                                 }
                             }
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(
-                                when {
+                            .glass(
+                                shape = RoundedCornerShape(20.dp),
+                                lite = true,
+                                tint = when {
                                     isDragging -> TextMain.copy(alpha = .22f)
                                     isCurrent -> TextMain.copy(alpha = .14f)
                                     else -> Color.Transparent
-                                }
+                                },
                             )
                             .clickable { onPlayAt(trackIndex) }
                             .then(
