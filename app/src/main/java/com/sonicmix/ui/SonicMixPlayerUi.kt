@@ -588,10 +588,6 @@ fun SonicMixPlayerUi(
                         item(key = "library-output-unavailable") {
                             AudioOutputUnavailableBanner(onRetryAudioOutput)
                         }
-                    } else if (status.isNotBlank() && status != "已暂停") {
-                        item(key = "library-status") {
-                            Text(status, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
                     }
                     itemsIndexed(filtered, key = { _, track -> track.id }) { _, track ->
                         val realIndex = indexById[track.id] ?: -1
@@ -618,10 +614,7 @@ fun SonicMixPlayerUi(
                                     val section = LibraryIndexSections[sectionIndex]
                                     val target = filtered.indexOfFirst { libraryIndexKey(it.title) == section }
                                     if (target >= 0) {
-                                        val statusHeaderCount = if (
-                                            status == AUDIO_OUTPUT_UNAVAILABLE_STATUS ||
-                                            (status.isNotBlank() && status != "已暂停")
-                                        ) 1 else 0
+                                        val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
                                         uiScope.launch {
                                             libraryListState.scrollToItem(2 + statusHeaderCount + target)
                                         }
@@ -640,10 +633,7 @@ fun SonicMixPlayerUi(
                                 modifier = Modifier.clickable {
                                     val target = filtered.indexOfFirst { libraryIndexKey(it.title) == section }
                                     if (target >= 0) {
-                                        val statusHeaderCount = if (
-                                            status == AUDIO_OUTPUT_UNAVAILABLE_STATUS ||
-                                            (status.isNotBlank() && status != "已暂停")
-                                        ) 1 else 0
+                                        val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
                                         uiScope.launch {
                                             libraryListState.animateScrollToItem(2 + statusHeaderCount + target)
                                         }
