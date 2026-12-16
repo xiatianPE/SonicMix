@@ -301,7 +301,7 @@ internal fun AudioFormatBadge(
         contentAlignment = Alignment.Center,
     ) {
         if (liquid != null) {
-            LiquidGlassBackdrop(liquid.state, liquid.style, refraction = 3.dp)
+            LiquidGlassBackdrop(liquid.state, liquid.style, refraction = 9.dp)
         }
         // 玻璃底色：亮部叠一点主题文字色，浅色主题下也能看出胶囊
         Box(
