@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.graphics.BitmapFactory
+import android.icu.text.Transliterator
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.net.Uri
@@ -106,6 +107,21 @@ import java.util.Date
 import java.util.Locale
 
 private const val LYRIC_LOOKAHEAD_MS = 120L
+private val LibraryIndexSections = ('0'..'9').map(Char::toString) + ('A'..'Z').map(Char::toString) + "#"
+private val LibraryPinyinTransliterator by lazy {
+    Transliterator.getInstance("Han-Latin; Latin-ASCII")
+}
+private fun librarySortText(value: String): String =
+    runCatching { LibraryPinyinTransliterator.transliterate(value).uppercase(Locale.ROOT) }
+        .getOrDefault(value.uppercase(Locale.ROOT))
+private fun libraryIndexKey(value: String): String {
+    val first = librarySortText(value).firstOrNull() ?: return "#"
+    return when {
+        first in '0'..'9' -> first.toString()
+        first in 'A'..'Z' -> first.toString()
+        else -> "#"
+    }
+}
 
 /** 播放页迷你歌词：字号 14sp、粗体，和歌词页同一套逐字渲染。 */
 private val MiniLyricTextStyle = androidx.compose.ui.text.TextStyle(
@@ -187,6 +203,7 @@ fun SonicMixPlayerUi(
     val settingsHazeState = remember { HazeState() }
     val playerHazeState = remember { HazeState() } // 播放页自己的 Haze 源：右上角面板的液态玻璃从这里取背景
     val libraryListState = rememberLazyListState() // 提到 key 外面，重建列表时滚动位置不丢
+    var librarySortAscending by rememberSaveable { mutableStateOf(true) }
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
     var showLyrics by ui::showLyrics
@@ -370,10 +387,14 @@ fun SonicMixPlayerUi(
     val indexById = remember(tracks) {
         HashMap<Long, Int>(tracks.size * 2).also { map -> tracks.forEachIndexed { index, track -> map[track.id] = index } }
     }
-    val filtered = remember(tracks, query) {
-        if (query.isBlank()) tracks else tracks.filter {
+    val filtered = remember(tracks, query, librarySortAscending) {
+        val source = if (query.isBlank()) tracks else tracks.filter {
             it.title.contains(query, true) || it.artist.contains(query, true)
         }
+        val comparator = compareBy<Track> { LibraryIndexSections.indexOf(libraryIndexKey(it.title)) }
+            .thenBy { librarySortText(it.title) }
+            .thenBy { librarySortText(it.artist) }
+        source.sortedWith(if (librarySortAscending) comparator else comparator.reversed())
     }
     // 派生：歌词只在“属于当前曲目”时才可见；否则一律视为空 + 加载中
     // 必须是“读 State 的派生值”而不是在这里算好的普通值：歌词页在子组合里，
@@ -555,7 +576,22 @@ fun SonicMixPlayerUi(
                         }
                     }
                     item(key = "library-count") {
-                        Text("曲库 · ${filtered.size} 首", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("曲库 · ${filtered.size} 首", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                if (librarySortAscending) "A↓" else "Z↑",
+                                color = TextMain,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clip(CircleShape).clickable {
+                                    librarySortAscending = !librarySortAscending
+                                    uiScope.launch { libraryListState.animateScrollToItem(0) }
+                                }.padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
                     }
                     if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                         item(key = "library-output-unavailable") {
@@ -588,6 +624,37 @@ fun SonicMixPlayerUi(
                         }
                     }
                 }
+                }
+                if (filtered.isNotEmpty() && !showSearch) {
+                    Column(
+                        Modifier.align(Alignment.CenterEnd)
+                            .padding(end = 2.dp, top = 86.dp, bottom = 112.dp)
+                            .width(18.dp)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceEvenly,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        LibraryIndexSections.forEach { section ->
+                            Text(
+                                section,
+                                color = Muted,
+                                fontSize = 9.sp,
+                                lineHeight = 10.sp,
+                                modifier = Modifier.clickable {
+                                    val target = filtered.indexOfFirst { libraryIndexKey(it.title) == section }
+                                    if (target >= 0) {
+                                        val statusHeaderCount = if (
+                                            status == AUDIO_OUTPUT_UNAVAILABLE_STATUS ||
+                                            (status.isNotBlank() && status != "已暂停")
+                                        ) 1 else 0
+                                        uiScope.launch {
+                                            libraryListState.animateScrollToItem(2 + statusHeaderCount + target)
+                                        }
+                                    }
+                                }.padding(vertical = 1.dp),
+                            )
+                        }
+                    }
                 }
                 // 三段式对称悬浮栏：左右圆形控制键 + 中央弹性胶囊。
             BottomDock(
