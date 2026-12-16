@@ -378,17 +378,23 @@ private class WordBlock(
             val extraLift = -LYRIC_EMPHASIS_LIFT_DP.dp.toPx() * glow
             val grow = 1f + 0.055f * glow
             val color = lerp(dim, sung, passed)
-            val shadow = if (glow > 0.02f) {
-                Shadow(color = bright.copy(alpha = 0.42f * glow), offset = Offset.Zero, blurRadius = glowRadius * 0.65f * glow)
+            // 只绘制当前帧的单层辉光，不叠加历史位置或延迟副本，避免拖尾/残影。
+            // 提高辉光不透明度与模糊半径；波峰离开后 glow 归零，文字颜色仍保持已唱亮色。
+            val shadow = if (glow > 0.015f) {
+                Shadow(
+                    color = bright.copy(alpha = 0.72f * glow),
+                    offset = Offset.Zero,
+                    blurRadius = glowRadius * 0.95f * glow,
+                )
             } else null
             val topLeft = Offset(run.x + ch.x, run.y)
             val charWidth = cw
             val pivot = Offset(topLeft.x + charWidth / 2f, topLeft.y + ch.layout.size.height / 2f)
-            // 阴影裁切到当前字符的绘制盒，避免溢出污染相邻字符的独立高光。
+            // 给辉光留出绘制空间，避免旧的紧贴字框裁切产生断边；不保留任何上一帧内容。
             clipRect(
-                left = topLeft.x,
+                left = topLeft.x - glowRadius,
                 top = topLeft.y - glowRadius,
-                right = topLeft.x + charWidth,
+                right = topLeft.x + charWidth + glowRadius,
                 bottom = topLeft.y + ch.layout.size.height + glowRadius,
             ) {
                 withTransform({
