@@ -137,6 +137,11 @@ internal fun SurfacePanel(
         Box(
             modifier
                 .liquidGlassFrame(shape, elevation = 10.dp)
+                // 深色模式面板先铺不透明炭灰底，再叠加原有 Haze/AGSL 折射与高光。
+                .background(
+                    if (LocalSonicPalette.current.dark) LocalSonicPalette.current.glassSolid else Color.Transparent,
+                    shape,
+                )
                 .border(0.5.dp, Hairline, shape)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         ) {
