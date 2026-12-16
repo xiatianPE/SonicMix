@@ -6,7 +6,10 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -42,6 +45,8 @@ internal const val LiquidGlassAgsl = """
     uniform float lens;           // 整体放大（凸透镜），建议 0.03~0.07
     uniform float rimWidth;       // 描边光宽度（px）
     uniform float rimIntensity;   // 描边/高光整体强度，建议 0.4~0.7
+    uniform float time;           // 秒，驱动水面波纹 / 焦散的缓慢流动
+    uniform float reflectStrength; // 水面反射整体强度，0 关闭，1 默认
 
     float roundedRectDistance(float2 p, float2 halfSize, float radius) {
         float2 q = abs(p) - (halfSize - float2(radius));
@@ -89,7 +94,23 @@ internal const val LiquidGlassAgsl = """
         shade += 0.008 * smoothstep(0.35, 1.0, (p.y / halfSize.y) * 0.5 + 0.5); // 底部再暗一点
         color.rgb *= half(1.0 - shade);
 
-        // 全周边缘反射：不做方向性高光、不做焦散，只保留沿整个轮廓连续的 Fresnel 反射圈。
+        // ───────── 水面反射 ─────────
+        // 只保留镜像反射：周围内容上下翻转后带轻微波纹扰动，越靠边越强（菲涅尔）。
+        float2 uvp = p / halfSize;                                   // -1..1，上方 y 为负
+        float depth = clamp((-sd) / max(edgeWidth * 1.6, 1.0), 0.0, 1.0); // 边缘 0 -> 内部 1
+        float wave = 0.50 * sin(p.x * 0.060 + time * 1.10)
+                   + 0.35 * sin(p.x * 0.037 - p.y * 0.050 + time * 0.80)
+                   + 0.15 * sin(p.y * 0.110 + time * 1.40);
+
+        // 镜像反射：上下翻转采样 + 波纹扰动
+        float2 mp = float2(fragCoord.x + wave * 3.0, resolution.y - fragCoord.y + wave * 4.0);
+        mp = clamp(mp, lo, hi);
+        half4 mirrored = composable.eval(mp);
+        float fres = pow(1.0 - depth, 2.2);
+        color.rgb = mix(color.rgb, mirrored.rgb, half(clamp(fres * 0.34 * reflectStrength, 0.0, 0.6)));
+
+
+        // 全周边缘反射：不做方向性高光，只保留沿整个轮廓连续的 Fresnel 反射圈。
         // edgeDistance 在玻璃内侧从边缘向中心递增，因此反射自然贴着圆角轮廓收窄。
         float edgeDistance = max(-sd, 0.0);
         float rimOuter = 1.0 - smoothstep(0.0, max(rimWidth * 2.2, 1.0), edgeDistance);
@@ -124,8 +145,26 @@ internal fun BoxScope.LiquidGlassBackdrop(
     hazeStyle: HazeStyle,
     cornerRadius: Dp? = null,
     refraction: Dp = 9.dp,
+    /** true：水面波纹/焦散缓慢流动（约 30fps）；false：静止的水面反射，省电（大面积面板用）。 */
+    animated: Boolean = true,
+    /** 水面反射强度，1 为默认，0 关闭。 */
+    reflect: Float = 1f,
 ) {
     val shader = remember { if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LiquidGlassAgsl) else null }
+    val timeState = remember { mutableFloatStateOf(waterClockSeconds()) }
+    if (animated && shader != null) {
+        LaunchedEffect(Unit) {
+            var last = 0L
+            while (true) {
+                withFrameNanos { now ->
+                    if (now - last >= 33_000_000L) {
+                        last = now
+                        timeState.floatValue = waterClockSeconds()
+                    }
+                }
+            }
+        }
+    }
     Box(Modifier.matchParentSize()) {
         Box(
             Modifier.matchParentSize()
@@ -140,6 +179,8 @@ internal fun BoxScope.LiquidGlassBackdrop(
                             corner = cornerRadius?.toPx() ?: (minOf(w, h) / 2f),
                             refraction = refraction.toPx(),
                             rim = 2.dp.toPx(),
+                            time = timeState.floatValue,
+                            reflect = reflect,
                         )
                     }
                 }
@@ -156,6 +197,8 @@ private fun liquidGlassEffect(
     corner: Float,
     refraction: Float,
     rim: Float,
+    time: Float,
+    reflect: Float,
 ): androidx.compose.ui.graphics.RenderEffect? {
     if (w <= 1f || h <= 1f) return null
     // RenderEffect 创建时会快照 uniform，所以必须先设置再创建
@@ -167,5 +210,10 @@ private fun liquidGlassEffect(
     shader.setFloatUniform("lens", 0.022f)
     shader.setFloatUniform("rimWidth", rim)
     shader.setFloatUniform("rimIntensity", 0.20f)
+    shader.setFloatUniform("time", time)
+    shader.setFloatUniform("reflectStrength", reflect)
     return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()
 }
+
+/** 水面时钟（秒）：周期 10 分钟，避免 float 精度随运行时间变差。 */
+private fun waterClockSeconds(): Float = (android.os.SystemClock.uptimeMillis() % 600_000L) / 1000f

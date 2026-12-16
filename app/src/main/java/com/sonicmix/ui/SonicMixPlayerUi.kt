@@ -924,8 +924,13 @@ fun SonicMixPlayerUi(
                             durationMs = currentDurationMs,
                             trackId = current!!.id,
                             onSeek = onSeek,
+                            isMixing = isMixing,
+                            glowColor = Color.White,
                             centerContent = {
-                                AudioFormatBadge(text = audioInfo, isMixing = isMixing, trackKey = current!!.id)
+                                AudioFormatBadge(
+                                    text = audioInfo, isMixing = isMixing, trackKey = current!!.id,
+                                    glowColor = Color.White,
+                                )
                             },
                         )
                         Spacer(Modifier.height(4.dp))

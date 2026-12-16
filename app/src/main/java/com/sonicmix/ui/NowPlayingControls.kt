@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -14,6 +15,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -223,15 +225,35 @@ internal fun NetEaseTransportRow(
 }
 
 /**
- * 位深 / 采样率徽标：玻璃胶囊 + 高光描边，放在进度条下方时间行的正中间。
- *
- * 高光参考 Apple Music：
- *  - 切歌 / 音频信息变化时，一道斜向镜面高光从左扫到右，同时描边会“亮一下”；
- *  - 过渡（混音）期间高光循环扫过，提示正在过渡。
+ * 过渡（混音）辉光强度 0..1：进入过渡时淡入并缓慢呼吸，结束后淡出。
+ * 位深/采样率徽标和进度条共用，两者的呼吸节奏一致。
+ */
+@Composable
+internal fun rememberMixGlow(isMixing: Boolean): Float {
+    val fade = animateFloatAsState(if (isMixing) 1f else 0f, tween(450), label = "mix-glow-fade").value
+    var pulse = 1f
+    if (fade > 0.001f) {
+        val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "mix-glow")
+        pulse = transition.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 1f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                tween(1100, easing = FastOutSlowInEasing),
+                androidx.compose.animation.core.RepeatMode.Reverse,
+            ),
+            label = "mix-glow-pulse",
+        ).value
+    }
+    return fade * pulse
+}
+
+/**
+ * 位深 / 采样率徽标：带圆角的矩形边框，平时是一圈静止的细边，没有高光。
+ * 过渡（混音）期间边框染上辉光色，并向外散发缓慢呼吸的光晕。
  *
  * @param text     例如 “24-bit · 96.0 kHz”
- * @param isMixing 为 true 时文字换成“过渡中”，高光循环
- * @param trackKey 当前曲目 id，变化时重新扫一次高光
+ * @param isMixing 为 true 时文字换成“过渡中”，并散发辉光
+ * @param glowColor 辉光颜色（通常取封面主色）
  */
 @Composable
 internal fun AudioFormatBadge(
@@ -239,77 +261,36 @@ internal fun AudioFormatBadge(
     isMixing: Boolean,
     trackKey: Long,
     modifier: Modifier = Modifier,
+    glowColor: Color = Color.White,
 ) {
-    val shape = RoundedCornerShape(50)
-    val liquid = LocalLiquidGlass.current
+    val shape = RoundedCornerShape(8.dp)
     val label = if (isMixing) "过渡中" else text
-
-    // 0 → 1：高光从左扫到右；1 表示静止（不绘制）
-    val sweep = remember { Animatable(1f) }
-    LaunchedEffect(trackKey, label, isMixing) {
-        do {
-            sweep.snapTo(0f)
-            sweep.animateTo(1f, tween(if (isMixing) 2400 else 1800, easing = FastOutSlowInEasing))
-            if (isMixing) delay(600)
-        } while (isMixing)
-    }
-
-    val rim = Brush.linearGradient(
-        listOf(
-            Color.White.copy(alpha = 0.62f),
-            Color.White.copy(alpha = 0.10f),
-            Color.White.copy(alpha = 0.30f),
-        )
+    val glow = rememberMixGlow(isMixing)
+    val borderColor = androidx.compose.ui.graphics.lerp(
+        TextMain.copy(alpha = .24f), glowColor.copy(alpha = .95f), glow.coerceIn(0f, 1f),
     )
     Box(
         modifier
-            .shadow(6.dp, shape, clip = false, ambientColor = GlassShadow, spotColor = GlassShadow)
-            .clip(shape)
-            .drawWithContent {
-                drawContent()
-                val p = sweep.value
-                if (p < 1f) {
-                    val w = size.width
-                    val h = size.height
-                    val band = w * 0.5f
-                    val cx = -band + (w + band * 2f) * p
-                    // 一次扫过的亮度包络：两头淡、中间最亮
-                    val env = sin(PI * p).toFloat().coerceIn(0f, 1f)
-                    fun glint(peak: Float) = Brush.linearGradient(
-                        colorStops = arrayOf(
-                            0f to Color.Transparent,
-                            0.5f to Color.White.copy(alpha = peak * env),
-                            1f to Color.Transparent,
-                        ),
-                        start = Offset(cx - band / 2f, 0f),
-                        end = Offset(cx + band / 2f, h * 0.7f),
-                    )
-                    // 内部的柔和高光
-                    drawRect(glint(0.42f))
-                    // 描边上更亮的一道，像光掠过玻璃边缘
-                    val stroke = 1.4.dp.toPx()
-                    drawRoundRect(
-                        brush = glint(1f),
-                        topLeft = Offset(stroke / 2f, stroke / 2f),
-                        size = androidx.compose.ui.geometry.Size(w - stroke, h - stroke),
-                        cornerRadius = CornerRadius(h / 2f),
-                        style = Stroke(width = stroke),
-                    )
+            .drawBehind {
+                if (glow > 0.01f) {
+                    val r = 8.dp.toPx()
+                    // 由内向外逐层放大、逐层变淡，叠出柔和的光晕
+                    for (k in 0..6) {
+                        val e = k * 3.dp.toPx()
+                        drawRoundRect(
+                            color = glowColor.copy(alpha = (0.11f * glow * (1f - k / 7f)).coerceIn(0f, 1f)),
+                            topLeft = Offset(-e, -e),
+                            size = androidx.compose.ui.geometry.Size(size.width + e * 2f, size.height + e * 2f),
+                            cornerRadius = CornerRadius(r + e),
+                        )
+                    }
                 }
             }
-            .border(1.dp, rim, shape),
+            .clip(shape)
+            .background(TextMain.copy(alpha = .06f), shape)
+            .border(1.dp, borderColor, shape),
         contentAlignment = Alignment.Center,
     ) {
-        if (liquid != null) {
-            LiquidGlassBackdrop(liquid.state, liquid.style, refraction = 9.dp)
-        }
-        // 玻璃底色：亮部叠一点主题文字色，浅色主题下也能看出胶囊
-        Box(
-            Modifier.matchParentSize().background(
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = .20f), TextMain.copy(alpha = .05f))),
-                shape,
-            )
-        )
         AnimatedContent(
             targetState = label,
             transitionSpec = { fadeIn(tween(420, delayMillis = 80)) togetherWith fadeOut(tween(260)) },

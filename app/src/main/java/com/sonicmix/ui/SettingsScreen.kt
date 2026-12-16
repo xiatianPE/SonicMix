@@ -75,6 +75,8 @@ internal fun SettingsScreen(
     val current = currentSong
     val flowMode = settingsUiState.flowMode
     val flowMotion = flowMode.animatesOnHome
+    // 深色：纯黑画布 + 扁平炭灰大圆角卡片（不再叠流光/玻璃）；浅色保持原来的液态玻璃设置页。
+    val darkFlat = LocalSonicPalette.current.dark
     val audioPreferences = remember(context) {
         context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
     }
@@ -93,8 +95,12 @@ internal fun SettingsScreen(
                 }
                 Box(Modifier.fillMaxSize()) {
                   // 背景必须与内容同级：Haze 的源和效果不能是父子关系
-                  Box(Modifier.fillMaxSize().hazeSource(hazeState).ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null))
-                  CompositionLocalProvider(LocalLiquidGlass provides settingsGlass) {
+                  if (darkFlat) {
+                      Box(Modifier.fillMaxSize().hazeSource(hazeState).background(Color.Black))
+                  } else {
+                      Box(Modifier.fillMaxSize().hazeSource(hazeState).ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null))
+                  }
+                  CompositionLocalProvider(LocalLiquidGlass provides settingsGlass, LocalFlatCards provides darkFlat) {
                     Column(
                         Modifier.fillMaxSize().statusBarFade()
                             .verticalScroll(rememberScrollState())
@@ -102,15 +108,23 @@ internal fun SettingsScreen(
                             .padding(horizontal = 20.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            LiquidGlassIconButton(
-                                hazeState = hazeState,
-                                hazeStyle = settingsGlass.style,
-                                icon = if (settingsPage == null) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
-                                contentDescription = if (settingsPage == null) "关闭设置" else "返回设置",
-                                onClick = { if (settingsPage == null) onClose() else onSettingsPageChange(null) },
-                                size = 42.dp,
-                            )
-                            Spacer(Modifier.width(12.dp))
+                            if (darkFlat) {
+                                FlatCircleButton(
+                                    icon = if (settingsPage == null) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
+                                    contentDescription = if (settingsPage == null) "关闭设置" else "返回设置",
+                                    onClick = { if (settingsPage == null) onClose() else onSettingsPageChange(null) },
+                                )
+                            } else {
+                                LiquidGlassIconButton(
+                                    hazeState = hazeState,
+                                    hazeStyle = settingsGlass.style,
+                                    icon = if (settingsPage == null) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
+                                    contentDescription = if (settingsPage == null) "关闭设置" else "返回设置",
+                                    onClick = { if (settingsPage == null) onClose() else onSettingsPageChange(null) },
+                                    size = 42.dp,
+                                )
+                            }
+                            Spacer(Modifier.width(if (darkFlat) 18.dp else 12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     when (settingsPage) {
@@ -122,10 +136,12 @@ internal fun SettingsScreen(
                                         "diagnostics" -> "开发者与诊断"
                                         else -> "设置"
                                     },
-                                    color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold
+                                    color = TextMain, fontSize = if (darkFlat) 26.sp else 22.sp, fontWeight = FontWeight.Bold
                                 )
-                                Text(if (settingsPage == null) "SONICMIX PREFERENCES" else "PREFERENCES",
-                                    color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
+                                if (!darkFlat) {
+                                    Text(if (settingsPage == null) "SONICMIX PREFERENCES" else "PREFERENCES",
+                                        color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
+                                }
                             }
                         }
                         Spacer(Modifier.height(10.dp))
@@ -138,25 +154,30 @@ internal fun SettingsScreen(
                                 "decoder" to Triple("解码与性能", "解码器模式与设备能力", Icons.Rounded.Memory),
                                 "diagnostics" to Triple("开发者与诊断", "调试工具、运行日志", Icons.Rounded.Terminal)
                             )
-                            // 一体化分组：整块液态玻璃，行与行之间只用很淡的横线隔开（iOS 分组列表）
+                            // 参考图里的图标各自带色；浅色模式仍沿用两种强调色交替
+                            val flatIconColors = listOf(
+                                Color(0xFF3B82F6), Color(0xFFF2552C), Color(0xFF34C759),
+                                Color(0xFF0A84FF), Color(0xFFFF9F0A), Color(0xFFFF453A),
+                            )
+                            // 一体化分组：浅色=整块液态玻璃；深色=纯色炭灰大圆角卡片，行与行之间不画分割线
                             SurfacePanel(Modifier.fillMaxWidth()) {
                                 categories.forEachIndexed { index, (key, details) ->
                                     val (title, description, icon) = details
-                                    val accent = if (index % 2 == 0) DeckA else DeckB
+                                    val accent = if (darkFlat) flatIconColors[index % flatIconColors.size] else if (index % 2 == 0) DeckA else DeckB
                                     Row(
                                         Modifier.fillMaxWidth()
                                             .clickable { onSettingsPageChange(key) }
-                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            .padding(horizontal = if (darkFlat) 22.dp else 16.dp, vertical = if (darkFlat) 20.dp else 14.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        SettingsIconBadge(icon, accent, 36.dp)
+                                        SettingsIconBadge(icon, accent, if (darkFlat) 30.dp else 36.dp)
                                         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                                            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-                                            Text(description, color = Muted, fontSize = 11.sp)
+                                            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = if (darkFlat) 18.sp else 15.sp)
+                                            Text(description, color = Muted, fontSize = if (darkFlat) 12.sp else 11.sp)
                                         }
                                         Icon(Icons.Rounded.ChevronRight, null, tint = Muted.copy(alpha = .7f))
                                     }
-                                    if (index < categories.lastIndex) {
+                                    if (!darkFlat && index < categories.lastIndex) {
                                         HorizontalDivider(color = Hairline.copy(alpha = .5f), thickness = .5.dp, modifier = Modifier.padding(start = 66.dp))
                                     }
                                 }

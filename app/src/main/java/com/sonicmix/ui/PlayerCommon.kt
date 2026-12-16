@@ -112,6 +112,11 @@ internal val SonicLiquidGlassHazeStyle = HazeStyle(
 internal class LiquidGlassSpec(val state: dev.chrisbanes.haze.HazeState, val style: dev.chrisbanes.haze.HazeStyle)
 internal val LocalLiquidGlass = staticCompositionLocalOf<LiquidGlassSpec?> { null }
 
+/** 深色「纯黑 + 扁平炭灰大圆角卡片」模式（设置页）：开启后 [SurfacePanel] 不再画玻璃、描边和投影。 */
+internal val LocalFlatCards = staticCompositionLocalOf { false }
+/** 扁平卡片的圆角：参考图里的大圆角卡片。 */
+internal val FlatCardShape = RoundedCornerShape(28.dp)
+
 @Composable
 internal fun SurfacePanel(
     modifier: Modifier = Modifier,
@@ -125,7 +130,18 @@ internal fun SurfacePanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val liquid = LocalLiquidGlass.current
-    if (liquid == null) {
+    if (LocalFlatCards.current) {
+        // 参考图风格：纯色炭灰、大圆角、无描边无投影；点击时只有一层很淡的按压态。
+        val flatShape = if (shape == PanelShape) FlatCardShape else shape
+        Column(
+            modifier
+                .clip(flatShape)
+                .background(LocalSonicPalette.current.glassSolid, flatShape)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(contentPadding),
+            content = content,
+        )
+    } else if (liquid == null) {
         Column(
             modifier
                 .glass(shape, elevation = elevation)
@@ -145,7 +161,7 @@ internal fun SurfacePanel(
                 .border(0.5.dp, Hairline, shape)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         ) {
-            LiquidGlassBackdrop(liquid.state, liquid.style, cornerRadius = backdropCornerRadius, refraction = refraction)
+            LiquidGlassBackdrop(liquid.state, liquid.style, cornerRadius = backdropCornerRadius, refraction = refraction, animated = false)
             Column(Modifier.padding(contentPadding), content = content)
         }
     }
@@ -158,6 +174,13 @@ internal fun SettingsIconBadge(
     color: Color,
     size: androidx.compose.ui.unit.Dp = 34.dp,
 ) {
+    if (LocalFlatCards.current) {
+        // 参考图：图标本身带色，没有底块。
+        Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = color, modifier = Modifier.size(size * .78f))
+        }
+        return
+    }
     Box(
         Modifier.size(size).clip(RoundedCornerShape(size * .28f)).background(color),
         contentAlignment = Alignment.Center,
@@ -410,5 +433,27 @@ internal fun PlaylistCoverCell(uri: android.net.Uri?, modifier: Modifier) {
     Box(modifier.background(SurfaceHigh), contentAlignment = Alignment.Center) {
         if (uri != null) AsyncImage(model = uri, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         else Icon(Icons.Rounded.MusicNote, null, tint = Muted.copy(alpha = .5f), modifier = Modifier.size(18.dp))
+    }
+}
+
+
+/** 深色扁平风的圆形返回/关闭按钮：近黑底 + 细描边，对应参考图左上角的返回键。 */
+@Composable
+internal fun FlatCircleButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 48.dp,
+) {
+    Box(
+        modifier.size(size)
+            .clip(CircleShape)
+            .background(Color(0xFF0B0B0B), CircleShape)
+            .border(1.dp, Hairline, CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription, tint = TextMain, modifier = Modifier.size(size * .5f))
     }
 }

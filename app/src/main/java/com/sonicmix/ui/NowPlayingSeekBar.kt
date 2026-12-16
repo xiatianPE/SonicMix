@@ -103,7 +103,10 @@ internal fun NowPlayingSeekBar(
     trackId: Long,
     onSeek: (Long) -> Unit,
     centerContent: (@Composable () -> Unit)? = null,
+    isMixing: Boolean = false,
+    glowColor: Color = Color.White,
 ) {
+    val mixGlow = rememberMixGlow(isMixing)
     var isDragging by remember(trackId) { mutableStateOf(false) }
     var dragProgress by remember(trackId) { mutableFloatStateOf(0f) }
     var pendingSeekTarget by remember(trackId) { mutableStateOf<Float?>(null) }
@@ -150,6 +153,23 @@ internal fun NowPlayingSeekBar(
     }
 
     Slider(
+        modifier = Modifier.drawBehind {
+            // 过渡期间沿已播放的进度段散发辉光（由内向外逐层变淡）
+            if (mixGlow > 0.01f) {
+                val cy = size.height / 2f
+                val th = 3.5.dp.toPx()
+                val x1 = (size.width * displayProgress).coerceAtLeast(th)
+                for (k in 0..6) {
+                    val e = k * 2.2.dp.toPx()
+                    drawRoundRect(
+                        color = glowColor.copy(alpha = (0.16f * mixGlow * (1f - k / 7f)).coerceIn(0f, 1f)),
+                        topLeft = Offset(-e, cy - th / 2f - e),
+                        size = Size(x1 + e * 2f, th + e * 2f),
+                        cornerRadius = CornerRadius(th / 2f + e),
+                    )
+                }
+            }
+        },
         value = displayProgress,
         interactionSource = seekInteraction,
         onValueChange = { value ->
