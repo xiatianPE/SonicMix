@@ -146,18 +146,8 @@ internal fun OutputShareMenu(
 ) {
     val context = LocalContext.current
     val glassSpec = hazeState?.let { state ->
-        val dark = LocalSonicPalette.current.dark
-        remember(state, dark) {
-            LiquidGlassSpec(
-                state,
-                HazeStyle(
-                    backgroundColor = Color.Transparent,
-                    tints = listOf(HazeTint(if (dark) Color.White.copy(alpha = .06f) else Color.White.copy(alpha = .30f))),
-                    blurRadius = 14.dp,
-                    noiseFactor = 0f,
-                    fallbackTint = HazeTint(Color.Transparent),
-                )
-            )
+        remember(state) {
+            LiquidGlassSpec(state, SonicLiquidGlassHazeStyle)
         }
     }
     var devices by remember { mutableStateOf<List<AudioDeviceInfo>>(emptyList()) }
