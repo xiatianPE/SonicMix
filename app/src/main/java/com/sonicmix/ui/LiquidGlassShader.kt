@@ -3,6 +3,7 @@ package com.sonicmix.ui
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
@@ -97,21 +98,21 @@ internal const val LiquidGlassAgsl = """
         shade += 0.008 * smoothstep(0.35, 1.0, (p.y / halfSize.y) * 0.5 + 0.5); // 底部再暗一点
         color.rgb *= half(1.0 - shade);
 
-        // ───────── 水面反射 ─────────
-        // 只保留镜像反射：周围内容上下翻转后带轻微波纹扰动，越靠边越强（菲涅尔）。
-        float2 uvp = p / halfSize;                                   // -1..1，上方 y 为负
-        float depth = clamp((-sd) / max(edgeWidth * 1.15, 1.0), 0.0, 1.0); // 边缘 0 -> 内部 1
+        // ───────── 镜面反射（边缘折叠） ─────────
+        // 玻璃边缘一圈 band 宽的区域里，内容以 band 内侧边界为镜面「翻折」回来：
+        // 边缘处看到的是更靠里的内容的镜像，向内逐渐过渡到原图，所以是连续的、没有接缝。
+        // 再叠一点缓慢流动的波纹扰动，让反射像水面而不是死板的镜子。
         float wave = 0.50 * sin(p.x * 0.060 + time * 1.10)
                    + 0.35 * sin(p.x * 0.037 - p.y * 0.050 + time * 0.80)
                    + 0.15 * sin(p.y * 0.110 + time * 1.40);
-
-        // 镜像反射：上下翻转采样 + 波纹扰动
-        float2 mp = float2(fragCoord.x + wave * 3.0, resolution.y - fragCoord.y + wave * 4.0);
-        mp = clamp(mp, lo, hi);
-        half4 mirrored = composable.eval(mp);
-        float fres = pow(1.0 - depth, 1.7);
-        color.rgb = mix(color.rgb, mirrored.rgb, half(clamp(fres * 0.46 * reflectStrength, 0.0, 0.88)));
-
+        float band = max(min(halfSize.x, halfSize.y) * 0.45, 6.0);
+        float dpx = max(-sd, 0.0);                               // 距边缘的像素深度
+        float inBand = 1.0 - smoothstep(0.0, band, dpx);         // 边缘 1 -> band 内侧 0
+        float2 foldP = p - normal * (2.0 * band - 2.0 * dpx) + float2(wave * 1.6, wave * 1.2);
+        float2 foldPos = clamp(halfSize + foldP, lo, hi);
+        half4 folded = composable.eval(foldPos);
+        float mirrorW = clamp(pow(inBand, 0.8) * 0.90 * reflectStrength, 0.0, 0.95);
+        color.rgb = mix(color.rgb, folded.rgb, half(mirrorW));
 
         // 全周边缘反射：不做方向性高光，只保留沿整个轮廓连续的 Fresnel 反射圈。
         // edgeDistance 在玻璃内侧从边缘向中心递增，因此反射自然贴着圆角轮廓收窄。
@@ -159,6 +160,8 @@ internal fun BoxScope.LiquidGlassBackdrop(
      * 避免“先透明/未折射的一帧 → 突然出现模糊折射”造成的整块闪一下（弹出面板用）。
      */
     fadeIn: Boolean = false,
+    /** 玻璃底下垫一层很淡的主题色（浅色=白、深色=黑），保证图标和文字在任何背景色上都看得清。 */
+    legibilityTint: Boolean = true,
 ) {
     val appear = remember { Animatable(if (fadeIn) 0f else 1f) }
     if (fadeIn) {
@@ -212,6 +215,14 @@ internal fun BoxScope.LiquidGlassBackdrop(
                 }
                 .hazeEffect(state = hazeState, style = hazeStyle) { blurEnabled = true }
         )
+        if (legibilityTint) {
+            // 在折射/镜像之上再垫一层淡淡的主题色：背景是什么颜色，上面的图标文字都能看清
+            val dark = LocalSonicPalette.current.dark
+            Box(
+                Modifier.matchParentSize()
+                    .background(if (dark) Color.Black.copy(alpha = .26f) else Color.White.copy(alpha = .30f))
+            )
+        }
     }
 }
 
