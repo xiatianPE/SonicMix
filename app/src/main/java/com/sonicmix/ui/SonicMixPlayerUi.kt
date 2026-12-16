@@ -1009,8 +1009,6 @@ fun SonicMixPlayerUi(
                         Spacer(Modifier.height(12.dp))
                         if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                             AudioOutputUnavailableBanner(onRetryAudioOutput)
-                        } else if (status.isNotBlank() && status != "已暂停") {
-                            Text(status, color = Muted, fontSize = 10.sp, maxLines = 2)
                         }
                     }
                 }
