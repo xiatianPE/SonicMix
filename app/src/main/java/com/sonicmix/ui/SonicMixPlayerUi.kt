@@ -638,7 +638,7 @@ fun SonicMixPlayerUi(
                                     }
                                 }
                             },
-                        verticalArrangement = Arrangement.SpaceEvenly,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         LibraryIndexSections.forEach { section ->
