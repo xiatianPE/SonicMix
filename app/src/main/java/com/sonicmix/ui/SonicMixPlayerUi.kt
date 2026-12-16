@@ -947,7 +947,6 @@ fun SonicMixPlayerUi(
                                         fontSize = 11.sp
                                     )
                                 }
-                                }
                             }
                             Spacer(Modifier.height(12.dp))
                             if (next != null) {
