@@ -89,27 +89,9 @@ internal fun SettingsScreen(
                 enter = androidx.compose.animation.fadeIn(tween(240)),
                 exit = androidx.compose.animation.fadeOut(tween(180)),
             ) {
-                val glassPalette = LocalSonicPalette.current
-                val flatBackground = flowMode == FlowMode.OFF
-                // 设置页的面板与按钮复用主界面的液态玻璃；面板额外叠一层很淡的雾面，保证文字清晰。
-                val settingsGlass = remember(glassPalette.dark, flatBackground) {
-                    LiquidGlassSpec(
-                        hazeState,
-                        HazeStyle(
-                            backgroundColor = Color.Transparent,
-                            tints = listOf(HazeTint(
-                                when {
-                                    flatBackground && glassPalette.dark -> Color.White.copy(alpha = .07f)
-                                    flatBackground -> Color(0xFF808090).copy(alpha = .09f)
-                                    glassPalette.dark -> Color.White.copy(alpha = .06f)
-                                    else -> Color.White.copy(alpha = .30f)
-                                }
-                            )),
-                            blurRadius = 14.dp,
-                            noiseFactor = 0f,
-                            fallbackTint = HazeTint(Color.Transparent),
-                        )
-                    )
+                // 设置页直接复用主界面唯一的液态玻璃材质，不再额外叠加独立 Tint / 模糊参数。
+                val settingsGlass = remember(hazeState) {
+                    LiquidGlassSpec(hazeState, SonicLiquidGlassHazeStyle)
                 }
                 Box(Modifier.fillMaxSize()) {
                   // 背景必须与内容同级：Haze 的源和效果不能是父子关系
