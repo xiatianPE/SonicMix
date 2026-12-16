@@ -55,7 +55,8 @@ object MusicScanner {
                 val id = cursor.getLong(idCol)
                 val albumId = cursor.getLong(albumIdCol)
                 val title = cursor.getString(titleCol)?.trim()?.ifEmpty { "Unknown" } ?: "Unknown"
-                val artist = cursor.getString(artistCol)?.trim()?.ifEmpty { "Unknown artist" } ?: "Unknown artist"
+                val artist = cursor.getString(artistCol)?.trim()
+                    ?.takeUnless { it.isEmpty() || it == MediaStore.UNKNOWN_STRING } ?: "未知艺术家"
                 val album = cursor.getString(albumCol)?.trim().orEmpty()
                 val uri = ContentUris.withAppendedId(collection, id)
                 val path = if (pathCol >= 0) cursor.getString(pathCol)?.takeIf { it.isNotBlank() } ?: uri.toString() else uri.toString()

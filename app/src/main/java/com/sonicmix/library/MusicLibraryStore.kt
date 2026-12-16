@@ -74,7 +74,8 @@ class MusicLibraryStore(context: Context) : SQLiteOpenHelper(
                 result += Track(
                     id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
                     title = cursor.getString(cursor.getColumnIndexOrThrow("title")),
-                    artist = cursor.getString(cursor.getColumnIndexOrThrow("artist")),
+                    artist = cursor.getString(cursor.getColumnIndexOrThrow("artist"))
+                        .let { if (it == "<unknown>" || it == "Unknown artist") "未知艺术家" else it },
                     uri = Uri.parse(cursor.getString(cursor.getColumnIndexOrThrow("uri"))),
                     durationMs = cursor.getLong(cursor.getColumnIndexOrThrow("duration_ms")),
                     albumArtUri = cursor.getString(cursor.getColumnIndexOrThrow("album_art_uri"))?.let { Uri.parse(it) },
