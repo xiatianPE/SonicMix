@@ -84,8 +84,6 @@ import com.sonicmix.library.LyricLine
 import com.sonicmix.library.LyricsRepository
 import com.sonicmix.library.LyricsResult
 import com.sonicmix.library.activeIndexAt
-import com.sonicmix.library.PlaylistStore
-import com.sonicmix.library.UserPlaylist
 import com.sonicmix.playback.DecoderCatalog
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -400,36 +398,6 @@ internal fun SpringPressActionButton(
         content = content,
     )
 }
-
-@Composable
-internal fun PlaylistCover(playlist: UserPlaylist, tracks: List<Track>, size: androidx.compose.ui.unit.Dp) {
-    val covers = playlist.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id }?.albumArtUri }
-    Box(Modifier.size(size).clip(RoundedCornerShape(14.dp)).background(SurfaceHigh)) {
-        if (covers.isEmpty()) {
-            Icon(Icons.Rounded.QueueMusic, null, tint = Muted, modifier = Modifier.align(Alignment.Center).size(size * .42f))
-        } else {
-            Column(Modifier.fillMaxSize()) {
-                Row(Modifier.weight(1f)) {
-                    PlaylistCoverCell(covers.getOrNull(0), Modifier.weight(1f).fillMaxHeight())
-                    PlaylistCoverCell(covers.getOrNull(1), Modifier.weight(1f).fillMaxHeight())
-                }
-                Row(Modifier.weight(1f)) {
-                    PlaylistCoverCell(covers.getOrNull(2), Modifier.weight(1f).fillMaxHeight())
-                    PlaylistCoverCell(covers.getOrNull(3), Modifier.weight(1f).fillMaxHeight())
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun PlaylistCoverCell(uri: android.net.Uri?, modifier: Modifier) {
-    Box(modifier.background(SurfaceHigh), contentAlignment = Alignment.Center) {
-        if (uri != null) AsyncImage(model = uri, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        else Icon(Icons.Rounded.MusicNote, null, tint = Muted.copy(alpha = .5f), modifier = Modifier.size(18.dp))
-    }
-}
-
 
 /** 深色扁平风的圆形返回/关闭按钮：近黑底 + 细描边，对应参考图左上角的返回键。 */
 @Composable
