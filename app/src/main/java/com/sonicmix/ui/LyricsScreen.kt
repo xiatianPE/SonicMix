@@ -105,8 +105,6 @@ import com.sonicmix.AppLog
 import com.sonicmix.library.LyricLine
 import com.sonicmix.library.LyricsResult
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
