@@ -91,8 +91,6 @@ import com.sonicmix.library.LyricsRepository
 import com.sonicmix.library.LyricsResult
 import com.sonicmix.library.LyricsSourceMode
 import com.sonicmix.library.activeIndexAt
-import com.sonicmix.library.PlaylistStore
-import com.sonicmix.library.UserPlaylist
 import com.sonicmix.playback.DecoderCatalog
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -168,7 +166,6 @@ fun SonicMixPlayerUi(
     displayOrder: List<Int>,
     onPlaybackModeChange: (PlaybackMode) -> Unit,
     onSelect: (Int) -> Unit,
-    onPlayPlaylist: (List<Int>) -> Unit,
     onPlayQueueItem: (Int) -> Unit,
     onMoveQueueItem: (Int, Int) -> Unit,
     onClearQueue: () -> Unit,
@@ -190,12 +187,6 @@ fun SonicMixPlayerUi(
     var showNowPlaying by ui::showNowPlaying
     var showSettings by ui::showSettings
     var showDeveloper by ui::showDeveloper
-    var showPlaylists by ui::showPlaylists
-    var selectedPlaylistId by ui::selectedPlaylistId
-    var showCreatePlaylist by ui::showCreatePlaylist
-    var showAddTracks by ui::showAddTracks
-    var renamingPlaylistId by ui::renamingPlaylistId
-    var playlistName by ui::playlistName
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
     var trackChangeDirection by remember { mutableIntStateOf(1) }
@@ -205,8 +196,6 @@ fun SonicMixPlayerUi(
     val playerHazeState = remember { HazeState() } // 播放页自己的 Haze 源：右上角面板的液态玻璃从这里取背景
     val libraryListState = rememberLazyListState() // 提到 key 外面，重建列表时滚动位置不丢
     var librarySortAscending by rememberSaveable { mutableStateOf(true) }
-    var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
     var showLyrics by ui::showLyrics
     var showOutputDeviceMenu by remember { mutableStateOf(false) }
     var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE).getInt("out_device_id", -1)) }
@@ -958,13 +947,6 @@ fun SonicMixPlayerUi(
                                         fontSize = 11.sp
                                     )
                                 }
-                                TextButton(
-                                    onClick = { showPlaylists = true; selectedPlaylistId = null },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Icon(Icons.Rounded.PlaylistPlay, null, modifier = Modifier.size(17.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("播放列表", fontSize = 12.sp)
                                 }
                             }
                             Spacer(Modifier.height(12.dp))
@@ -1153,198 +1135,6 @@ fun SonicMixPlayerUi(
                 progress = { queueProgress.value },
                 flight = coverFlight,
             )
-
-            AnimatedVisibility(
-                visible = showPlaylists,
-                enter = androidx.compose.animation.fadeIn(tween(220)),
-                exit = androidx.compose.animation.fadeOut(tween(160)),
-            ) {
-                val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
-                fun persistPlaylists(updated: List<UserPlaylist>) {
-                    playlists = updated
-                    PlaylistStore.save(context, updated)
-                }
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null).topBarsPadding().navigationBarsPadding()) {
-                    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GlassIconButton(Icons.Rounded.ArrowBack, "返回", {
-                                if (selectedPlaylistId != null) selectedPlaylistId = null else showPlaylists = false
-                            })
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(if (selectedPlaylist == null) "你的播放列表" else selectedPlaylist.name,
-                                    color = TextMain, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(if (selectedPlaylist == null) "PLAYLISTS" else "${selectedPlaylist.trackIds.size} 首歌曲",
-                                    color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
-                            }
-                            if (selectedPlaylist == null) {
-                                GlassIconButton(Icons.Rounded.Add, "新建播放列表", { playlistName = ""; renamingPlaylistId = null; showCreatePlaylist = true })
-                            } else {
-                                GlassIconButton(Icons.Rounded.Edit, "重命名", {
-                                    playlistName = selectedPlaylist.name
-                                    renamingPlaylistId = selectedPlaylist.id
-                                    showCreatePlaylist = true
-                                })
-                                Spacer(Modifier.width(8.dp))
-                                GlassIconButton(Icons.Rounded.DeleteOutline, "删除播放列表", {
-                                    persistPlaylists(playlists.filterNot { it.id == selectedPlaylist.id })
-                                    selectedPlaylistId = null
-                                }, tint = Danger)
-                            }
-                        }
-                        if (selectedPlaylist == null) {
-                            if (playlists.isEmpty()) {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(Icons.Rounded.QueueMusic, null, tint = Muted, modifier = Modifier.size(48.dp))
-                                        Spacer(Modifier.height(12.dp))
-                                        Text("还没有播放列表", color = TextMain, fontWeight = FontWeight.SemiBold)
-                                        Text("创建一个列表，整理你喜欢的音乐", color = Muted, fontSize = 12.sp)
-                                        FilledTonalButton(onClick = { playlistName = ""; renamingPlaylistId = null; showCreatePlaylist = true }) {
-                                            Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text("创建播放列表")
-                                        }
-                                    }
-                                }
-                            } else {
-                                LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    itemsIndexed(playlists, key = { _, item -> item.id }) { _, playlist ->
-                                        Row(
-                                            Modifier.fillMaxWidth()
-                                                .glass(RoundedCornerShape(22.dp), lite = true)
-                                                .clickable { selectedPlaylistId = playlist.id }
-                                                .padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            PlaylistCover(playlist, tracks, 66.dp)
-                                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                                Text(playlist.name, color = TextMain, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("${playlist.trackIds.size} 首歌曲", color = Muted, fontSize = 11.sp)
-                                            }
-                                            Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            val playlistTracks = selectedPlaylist.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
-                                PlaylistCover(selectedPlaylist, tracks, 112.dp)
-                                Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                                    Text("由你创建", color = Muted, fontSize = 11.sp)
-                                    Text("${playlistTracks.size} 首歌曲", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        FilledIconButton(
-                                            onClick = { onPlayPlaylist(playlistTracks.mapNotNull { track -> tracks.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } }); showPlaylists = false; selectedPlaylistId = null },
-                                            enabled = playlistTracks.isNotEmpty(),
-                                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = PlayButton, contentColor = OnPlayButton)
-                                        ) { Icon(Icons.Rounded.PlayArrow, "播放列表") }
-                                        Spacer(Modifier.width(10.dp))
-                                        OutlinedButton(onClick = { selectedTrackIds = emptySet(); showAddTracks = true }) {
-                                            Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(4.dp)); Text("添加歌曲")
-                                        }
-                                    }
-                                }
-                            }
-                            if (playlistTracks.isEmpty()) {
-                                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    Text("这个列表还是空的，添加一些歌曲吧", color = Muted, fontSize = 12.sp)
-                                }
-                            } else {
-                                LazyColumn(contentPadding = PaddingValues(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    itemsIndexed(playlistTracks, key = { _, track -> track.id }) { _, track ->
-                                        val trackIndex = tracks.indexOfFirst { it.id == track.id }
-                                        Row(
-                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                                .clickable {
-                                                    if (trackIndex >= 0) {
-                                                        val orderedIndices = playlistTracks.mapNotNull { item ->
-                                                            tracks.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }
-                                                        }
-                                                        val startAt = orderedIndices.indexOf(trackIndex).coerceAtLeast(0)
-                                                        onPlayPlaylist(orderedIndices.drop(startAt) + orderedIndices.take(startAt))
-                                                        showPlaylists = false
-                                                        selectedPlaylistId = null
-                                                    }
-                                                }
-                                                .padding(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Cover(track, 46.dp)
-                                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                                Text(track.title, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                                                Text(track.artist, color = Muted, fontSize = 11.sp, maxLines = 1)
-                                            }
-                                            IconButton(onClick = {
-                                                persistPlaylists(playlists.map { item ->
-                                                    if (item.id == selectedPlaylist.id) item.copy(trackIds = item.trackIds.filterNot { it == track.id }) else item
-                                                })
-                                            }) { Icon(Icons.Rounded.Close, "从列表移除", tint = Muted) }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (showCreatePlaylist) {
-                    AlertDialog(
-                        containerColor = MenuSurface, shape = RoundedCornerShape(28.dp),
-                        onDismissRequest = { showCreatePlaylist = false },
-                        title = { Text(if (renamingPlaylistId == null) "新建播放列表" else "重命名播放列表") },
-                        text = {
-                            OutlinedTextField(value = playlistName, onValueChange = { playlistName = it },
-                                singleLine = true, label = { Text("列表名称") })
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                val name = playlistName.trim()
-                                if (name.isNotEmpty()) {
-                                    val updated = if (renamingPlaylistId == null) playlists + PlaylistStore.create(name)
-                                    else playlists.map { if (it.id == renamingPlaylistId) it.copy(name = name) else it }
-                                    persistPlaylists(updated)
-                                }
-                                showCreatePlaylist = false
-                            }) { Text("保存") }
-                        },
-                        dismissButton = { TextButton(onClick = { showCreatePlaylist = false }) { Text("取消") } }
-                    )
-                }
-                if (showAddTracks && selectedPlaylist != null) {
-                    AlertDialog(
-                        containerColor = MenuSurface, shape = RoundedCornerShape(28.dp),
-                        onDismissRequest = { showAddTracks = false },
-                        title = { Text("添加歌曲") },
-                        text = {
-                            LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                                itemsIndexed(tracks, key = { _, track -> track.id }) { _, track ->
-                                    val checked = track.id in selectedTrackIds || track.id in selectedPlaylist.trackIds
-                                    Row(Modifier.fillMaxWidth().clickable {
-                                        selectedTrackIds = if (track.id in selectedTrackIds) selectedTrackIds - track.id else selectedTrackIds + track.id
-                                    }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Cover(track, 38.dp)
-                                        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                                            Text(track.title, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
-                                            Text(track.artist, color = Muted, fontSize = 10.sp, maxLines = 1)
-                                        }
-                                        Checkbox(checked = checked, onCheckedChange = {
-                                            selectedTrackIds = if (it) selectedTrackIds + track.id else selectedTrackIds - track.id
-                                        }, enabled = track.id !in selectedPlaylist.trackIds)
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                persistPlaylists(playlists.map { item ->
-                                    if (item.id == selectedPlaylist.id) item.copy(trackIds = (item.trackIds + selectedTrackIds).distinct()) else item
-                                })
-                                showAddTracks = false
-                            }) { Text("添加") }
-                        },
-                        dismissButton = { TextButton(onClick = { showAddTracks = false }) { Text("取消") } }
-                    )
-                }
-            }
 
             SettingsScreen(
                 settingsUiState = settingsUiState,
