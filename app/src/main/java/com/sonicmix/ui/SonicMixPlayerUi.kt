@@ -676,113 +676,45 @@ fun SonicMixPlayerUi(
                                 showNowPlaying = false
                             })
                             Spacer(Modifier.weight(1f))
+                            // 设备切换 + 分享合二为一：一个按钮，一块面板
                             Box {
-                                GlassIconButton(Icons.Rounded.Speaker, "切换播放设备", {
+                                GlassIconButton(AirPlayAudioIcon, "播放设备与分享", {
                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     showOutputDeviceMenu = true
                                 })
-                                val audioManager = remember(context) {
-                                    context.getSystemService(AudioManager::class.java)
-                                }
-                                val outputDevices = remember(showOutputDeviceMenu) {
-                                    if (showOutputDeviceMenu) audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
-                                    else emptyList()
-                                }
-                                DropdownMenu(
+                                OutputShareMenu(
                                     expanded = showOutputDeviceMenu,
-                                    onDismissRequest = { showOutputDeviceMenu = false },
-                                    modifier = Modifier
-                                        .width(304.dp)
-                                        .background(MenuSurface, RoundedCornerShape(22.dp))
-                                        .border(1.dp, Hairline, RoundedCornerShape(22.dp)),
-                                ) {
-                                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                Modifier.size(38.dp).clip(RoundedCornerShape(12.dp))
-                                                    .background(DeckB.copy(alpha = 0.14f)),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(Icons.Rounded.GraphicEq, null, tint = DeckB, modifier = Modifier.size(21.dp))
-                                            }
-                                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                                Text("播放输出", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                                Text(if (switchingOutputDevice) "正在切换输出设备…" else "选择声音播放到的设备", color = Muted, fontSize = 10.sp)
-                                            }
-                                            Text(if (switchingOutputDevice) "…" else "${outputDevices.size + 1}", color = Muted, fontSize = 10.sp)
-                                        }
-                                        Spacer(Modifier.height(10.dp))
-                                        HorizontalDivider(color = Hairline)
-                                        Spacer(Modifier.height(7.dp))
-                                        Text("推荐输出", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 5.dp, bottom = 4.dp))
-                                        OutputDeviceMenuRow(
-                                            icon = Icons.Rounded.VolumeUp,
-                                            title = "系统默认",
-                                            subtitle = "由 Android 自动选择当前输出",
-                                            selected = selectedOutputDeviceId == -1,
-                                            enabled = !switchingOutputDevice,
-                                            onClick = {
-                                                if (!switchingOutputDevice) {
-                                                    switchingOutputDevice = true
-                                                    uiScope.launch {
-                                                        val changed = try {
-                                                            withContext(Dispatchers.IO) { com.sonicmix.PlaybackController.peek()?.setOutputDeviceId(-1) == true }
-                                                        } catch (cancelled: CancellationException) {
-                                                            throw cancelled
-                                                        } catch (_: Exception) {
-                                                            false
-                                                        }
-                                                        switchingOutputDevice = false
-                                                        if (changed) selectedOutputDeviceId = -1
-                                                        else android.widget.Toast.makeText(context, "切换播放设备失败，已尝试恢复原设备", android.widget.Toast.LENGTH_SHORT).show()
-                                                        showOutputDeviceMenu = false
-                                                    }
+                                    track = current,
+                                    selectedDeviceId = selectedOutputDeviceId,
+                                    switching = switchingOutputDevice,
+                                    onDismiss = { showOutputDeviceMenu = false },
+                                    onSelectDevice = { deviceId ->
+                                        if (!switchingOutputDevice) {
+                                            switchingOutputDevice = true
+                                            uiScope.launch {
+                                                val changed = try {
+                                                    withContext(Dispatchers.IO) { com.sonicmix.PlaybackController.peek()?.setOutputDeviceId(deviceId) == true }
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (_: Exception) {
+                                                    false
                                                 }
-                                            },
-                                        )
-                                        Spacer(Modifier.height(7.dp))
-                                        HorizontalDivider(color = Hairline)
-                                        Spacer(Modifier.height(7.dp))
-                                        Text("可用设备", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(start = 5.dp, bottom = 4.dp))
-                                        if (outputDevices.isEmpty()) {
-                                            Row(
-                                                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Icon(Icons.Rounded.Info, null, tint = Muted, modifier = Modifier.size(18.dp))
-                                                Text("暂未发现其他输出设备", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 9.dp))
-                                            }
-                                        } else {
-                                            outputDevices.forEach { device ->
-                                                OutputDeviceMenuRow(
-                                                    icon = outputDeviceIcon(device),
-                                                    title = outputDeviceLabel(device),
-                                                    subtitle = outputDeviceDescription(device),
-                                                    selected = selectedOutputDeviceId == device.id,
-                                                    enabled = !switchingOutputDevice,
-                                                    onClick = {
-                                                        if (!switchingOutputDevice) {
-                                                            switchingOutputDevice = true
-                                                            uiScope.launch {
-                                                                val changed = try {
-                                                                    withContext(Dispatchers.IO) { com.sonicmix.PlaybackController.peek()?.setOutputDeviceId(device.id) == true }
-                                                                } catch (cancelled: CancellationException) {
-                                                                    throw cancelled
-                                                                } catch (_: Exception) {
-                                                                    false
-                                                                }
-                                                                switchingOutputDevice = false
-                                                                if (changed) selectedOutputDeviceId = device.id
-                                                                else android.widget.Toast.makeText(context, "该设备不可用，已尝试恢复原设备", android.widget.Toast.LENGTH_SHORT).show()
-                                                                showOutputDeviceMenu = false
-                                                            }
-                                                        }
-                                                    },
-                                                )
+                                                switchingOutputDevice = false
+                                                if (changed) selectedOutputDeviceId = deviceId
+                                                else android.widget.Toast.makeText(
+                                                    context,
+                                                    if (deviceId == -1) "切换播放设备失败，已尝试恢复原设备" else "该设备不可用，已尝试恢复原设备",
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
+                                                showOutputDeviceMenu = false
                                             }
                                         }
-                                    }
-                                }
+                                    },
+                                    onShare = {
+                                        current?.let { shareTrackFile(context, it) }
+                                        showOutputDeviceMenu = false
+                                    },
+                                )
                             }
                         }
                         Spacer(Modifier.height(12.dp))

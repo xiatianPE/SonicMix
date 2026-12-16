@@ -94,6 +94,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * 菜单里的统一行样式：40dp 图标块 + 14sp 标题 + 11sp 副标题。
+ * 设备行、分享行都用它，选中态用 DeckB 高亮；[accent] 给“动作行”（如分享）一个常驻的强调色图标块；
+ * [chevron] 在行尾显示一个箭头，表示点击后会跳到别处。
+ */
 @Composable
 internal fun OutputDeviceMenuRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -101,86 +106,174 @@ internal fun OutputDeviceMenuRow(
     subtitle: String,
     selected: Boolean,
     enabled: Boolean = true,
+    accent: Boolean = false,
+    chevron: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val lit = selected || accent
     Row(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(if (selected) DeckB.copy(alpha = 0.13f) else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 9.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
-                .background(if (selected) DeckB.copy(alpha = 0.18f) else SurfaceHigh),
+            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                .background(if (lit) DeckB.copy(alpha = 0.16f) else SurfaceHigh),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = if (selected) DeckB else TextMain.copy(alpha = 0.82f), modifier = Modifier.size(19.dp))
+            Icon(icon, null, tint = if (lit) DeckB else TextMain.copy(alpha = 0.82f), modifier = Modifier.size(21.dp))
         }
-        Column(Modifier.weight(1f).padding(start = 10.dp, end = 6.dp)) {
-            Text(title, color = if (selected) DeckB else TextMain, fontSize = 12.sp,
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 6.dp)) {
+            Text(title, color = if (selected) DeckB else TextMain.copy(alpha = if (enabled) 1f else .45f), fontSize = 14.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, color = Muted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (selected) {
-            Icon(Icons.Rounded.CheckCircle, null, tint = DeckB, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.CheckCircle, null, tint = DeckB, modifier = Modifier.size(20.dp))
+        } else if (chevron) {
+            Icon(Icons.Rounded.ChevronRight, null, tint = Muted, modifier = Modifier.size(20.dp))
         }
     }
 }
 
+// ---- 输出设备类型 ----
+// 下面几个类型的常量在较新的 SDK 才公开，这里直接写数值（编译期内联，低版本系统上也安全）
+private const val TYPE_ECHO_REFERENCE = 28
+private const val TYPE_BLE_BROADCAST = 30
+private const val TYPE_DOCK_ANALOG = 31
+
+/** 这些“输出”并不是用户能选来播放音乐的设备：通话、FM、远程子混音、回声参考。 */
+private val hiddenOutputTypes = setOf(
+    AudioDeviceInfo.TYPE_TELEPHONY,
+    AudioDeviceInfo.TYPE_FM,
+    AudioDeviceInfo.TYPE_REMOTE_SUBMIX,
+    TYPE_ECHO_REFERENCE,
+)
+
+/** 菜单里的排序：手机自身 → 无线 → 有线 / USB / 底座 → HDMI、网络、车载等其他。 */
+private fun outputDeviceRank(device: AudioDeviceInfo): Int = when (device.type) {
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE,
+    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> 0
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+    AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_BLE_SPEAKER,
+    TYPE_BLE_BROADCAST,
+    AudioDeviceInfo.TYPE_HEARING_AID -> 1
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_USB_HEADSET,
+    AudioDeviceInfo.TYPE_USB_DEVICE,
+    AudioDeviceInfo.TYPE_USB_ACCESSORY,
+    AudioDeviceInfo.TYPE_LINE_ANALOG,
+    AudioDeviceInfo.TYPE_LINE_DIGITAL,
+    AudioDeviceInfo.TYPE_AUX_LINE,
+    AudioDeviceInfo.TYPE_DOCK,
+    TYPE_DOCK_ANALOG -> 2
+    else -> 3
+}
+
+/** 过滤并排序系统返回的输出设备；同一台蓝牙设备同时有 A2DP 与 SCO（通话）时只留 A2DP。 */
+internal fun selectableOutputDevices(all: List<AudioDeviceInfo>): List<AudioDeviceInfo> {
+    val visible = all.filter { it.isSink && it.type !in hiddenOutputTypes }
+    val a2dpAddresses = visible
+        .filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP && it.address.isNotBlank() }
+        .map { it.address }
+        .toSet()
+    return visible
+        .filterNot { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO && it.address in a2dpAddresses }
+        .distinctBy { it.id }
+        .sortedWith(compareBy({ outputDeviceRank(it) }, { it.productName?.toString().orEmpty() }))
+}
+
 internal fun outputDeviceIcon(device: AudioDeviceInfo): androidx.compose.ui.graphics.vector.ImageVector {
     return when (device.type) {
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> Icons.Rounded.Speaker
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> Icons.Rounded.Speaker
         AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> Icons.Rounded.Smartphone
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-        AudioDeviceInfo.TYPE_WIRED_HEADSET -> Icons.Rounded.Headphones
+        AudioDeviceInfo.TYPE_USB_HEADSET -> Icons.Rounded.Headphones
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> Icons.Rounded.HeadsetMic
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> Icons.Rounded.Bluetooth
-        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_BLE_HEADSET -> Icons.Rounded.BluetoothAudio
+        AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        TYPE_BLE_BROADCAST -> Icons.Rounded.Bluetooth
+        AudioDeviceInfo.TYPE_HEARING_AID -> Icons.Rounded.Hearing
         AudioDeviceInfo.TYPE_USB_DEVICE,
         AudioDeviceInfo.TYPE_USB_ACCESSORY -> Icons.Rounded.Usb
+        AudioDeviceInfo.TYPE_LINE_ANALOG,
+        AudioDeviceInfo.TYPE_AUX_LINE -> Icons.Rounded.Cable
+        AudioDeviceInfo.TYPE_LINE_DIGITAL -> Icons.Rounded.SettingsInputComponent
+        AudioDeviceInfo.TYPE_DOCK,
+        TYPE_DOCK_ANALOG -> Icons.Rounded.Dock
         AudioDeviceInfo.TYPE_HDMI,
         AudioDeviceInfo.TYPE_HDMI_ARC,
         AudioDeviceInfo.TYPE_HDMI_EARC -> Icons.Rounded.Tv
+        AudioDeviceInfo.TYPE_IP -> Icons.Rounded.Cast
+        AudioDeviceInfo.TYPE_BUS -> Icons.Rounded.DirectionsCar
         else -> Icons.Rounded.Devices
     }
 }
 
 internal fun outputDeviceDescription(device: AudioDeviceInfo): String {
     return when (device.type) {
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "内置扬声器"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> "内置扬声器"
         AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "手机听筒"
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
         AudioDeviceInfo.TYPE_WIRED_HEADSET -> "有线耳麦"
-        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "蓝牙连接"
-        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "蓝牙音频"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "蓝牙通话音频"
+        AudioDeviceInfo.TYPE_BLE_HEADSET -> "LE Audio 耳机"
+        AudioDeviceInfo.TYPE_BLE_SPEAKER -> "LE Audio 音箱"
+        TYPE_BLE_BROADCAST -> "LE Audio 广播"
+        AudioDeviceInfo.TYPE_HEARING_AID -> "助听器"
+        AudioDeviceInfo.TYPE_USB_HEADSET -> "USB 耳机"
         AudioDeviceInfo.TYPE_USB_DEVICE,
         AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB 音频设备"
-        AudioDeviceInfo.TYPE_HDMI,
-        AudioDeviceInfo.TYPE_HDMI_ARC,
-        AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI 音频输出"
+        AudioDeviceInfo.TYPE_LINE_ANALOG,
+        AudioDeviceInfo.TYPE_AUX_LINE -> "模拟线路输出"
+        AudioDeviceInfo.TYPE_LINE_DIGITAL -> "数字线路输出"
+        AudioDeviceInfo.TYPE_DOCK,
+        TYPE_DOCK_ANALOG -> "底座音频"
+        AudioDeviceInfo.TYPE_HDMI -> "HDMI 音频输出"
+        AudioDeviceInfo.TYPE_HDMI_ARC -> "HDMI ARC 音频输出"
+        AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI eARC 音频输出"
+        AudioDeviceInfo.TYPE_IP -> "网络音频设备"
+        AudioDeviceInfo.TYPE_BUS -> "车载音频"
         else -> "外部音频设备"
     }
 }
 
 internal fun outputDeviceLabel(device: AudioDeviceInfo): String {
+    val name = device.productName?.toString()?.takeIf { it.isNotBlank() }
     return when (device.type) {
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "手机扬声器"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> "手机扬声器"
         AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "听筒"
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
         AudioDeviceInfo.TYPE_WIRED_HEADSET -> "有线耳麦"
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "蓝牙音频 · ${device.productName}"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "蓝牙音频" + (name?.let { " · $it" } ?: "")
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        TYPE_BLE_BROADCAST -> "LE Audio" + (name?.let { " · $it" } ?: "")
+        AudioDeviceInfo.TYPE_HEARING_AID -> "助听器" + (name?.let { " · $it" } ?: "")
         AudioDeviceInfo.TYPE_USB_HEADSET,
         AudioDeviceInfo.TYPE_USB_DEVICE,
-        AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB 音频 · ${device.productName}"
+        AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB 音频" + (name?.let { " · $it" } ?: "")
         AudioDeviceInfo.TYPE_HDMI,
         AudioDeviceInfo.TYPE_HDMI_ARC,
-        AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI · ${device.productName}"
-        else -> device.productName?.toString()?.takeIf { it.isNotBlank() } ?: "音频设备"
+        AudioDeviceInfo.TYPE_HDMI_EARC -> "HDMI" + (name?.let { " · $it" } ?: "")
+        AudioDeviceInfo.TYPE_IP -> "网络音频" + (name?.let { " · $it" } ?: "")
+        AudioDeviceInfo.TYPE_BUS -> "车载音频" + (name?.let { " · $it" } ?: "")
+        else -> name ?: "音频设备"
     }
 }
 
