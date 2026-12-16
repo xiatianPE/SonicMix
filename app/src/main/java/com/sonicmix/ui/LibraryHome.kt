@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Menu
@@ -31,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -43,8 +46,7 @@ import dev.chrisbanes.haze.HazeStyle
 import java.util.Locale
 
 /**
- * 曲库歌曲行（参考 Salt Player）：46dp 小圆角封面 · 大字标题 · 第二行「音质标 + 歌手 - 专辑」·
- * 右侧「+」加入歌单、「⋮」更多。当前播放的歌曲整行文字用强调色，不再铺底色。
+ * 曲库歌曲行：封面、标题、BPM 与歌手/专辑信息；右侧保留更多操作。
  */
 @Composable
 internal fun LibraryTrackRow(
@@ -68,7 +70,7 @@ internal fun LibraryTrackRow(
             Text(track.title, color = titleColor, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (bpm != null && bpm > 0) {
-                    Text("$"+"bpm BPM", color = DeckB, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(end = 7.dp))
+                    Text("$bpm BPM", color = DeckB, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(end = 7.dp))
                 }
                 Text(subtitle, color = subColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
