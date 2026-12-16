@@ -31,8 +31,6 @@ import com.sonicmix.library.LyricsRepository
 import com.sonicmix.library.LyricsSourceMode
 import com.sonicmix.playback.DecoderCatalog
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeSource
 import java.text.SimpleDateFormat
 import java.util.Date
