@@ -108,7 +108,7 @@ import java.util.Date
 import java.util.Locale
 
 private const val LYRIC_LOOKAHEAD_MS = 120L
-private val LibraryIndexSections = ('0'..'9').map(Char::toString) + ('A'..'Z').map(Char::toString) + "#"
+private val LibraryIndexSections = listOf("0") + ('A'..'Z').map(Char::toString) + "#"
 private val LibraryPinyinTransliterator by lazy {
     Transliterator.getInstance("Han-Latin; Latin-ASCII")
 }
@@ -118,7 +118,7 @@ private fun librarySortText(value: String): String =
 private fun libraryIndexKey(value: String): String {
     val first = librarySortText(value).firstOrNull() ?: return "#"
     return when {
-        first in '0'..'9' -> first.toString()
+        first in '0'..'9' -> "0"
         first in 'A'..'Z' -> first.toString()
         else -> "#"
     }
