@@ -364,33 +364,26 @@ private class WordBlock(
         glowRadius: Float,
     ) {
         val total = run.width + edge
-        val head = total * p
-        chars.forEachIndexed { k, ch ->
-            // 每个字符的发光窗口 = 扫光过渡带的中心扫过这个字符的左边缘→右边缘的那段时间。
-            // 以前按“字符个数平分时间”，而扫光是按横向距离走的，宽窄不一的字（i / m、中英混排）
-            // 高光会和扫光错开；现在两者用同一条进度，长音里高光始终跟着当前唱到的字。
+        chars.forEach { ch ->
+            // 颜色、悬浮和光晕共用同一个字符局部进度，避免扫光结束后才整词跳白。
+            // local 到达 1 后颜色立即保持亮色；悬浮波峰则自然回落，形成连续的逐字接力。
             val cw = ch.layout.size.width.toFloat().coerceAtLeast(1f)
             val pStart = (ch.x + edge * 0.5f) / total
             val pEnd = (ch.x + cw + edge * 0.5f) / total
-            val local = ((p - pStart) / (pEnd - pStart).coerceAtLeast(0.0001f)).coerceIn(0f, 1f)
+            val localRaw = (p - pStart) / (pEnd - pStart).coerceAtLeast(0.0001f)
+            val local = localRaw.coerceIn(0f, 1f)
+            val passed = smooth01(local)
             val pulse = sin(PI.toFloat() * local).coerceAtLeast(0f)
             val glow = pulse * activeness
             val extraLift = -LYRIC_EMPHASIS_LIFT_DP.dp.toPx() * glow
             val grow = 1f + 0.055f * glow
+            val color = lerp(dim, sung, passed)
             val shadow = if (glow > 0.02f) {
                 Shadow(color = bright.copy(alpha = 0.42f * glow), offset = Offset.Zero, blurRadius = glowRadius * 0.65f * glow)
             } else null
             val topLeft = Offset(run.x + ch.x, run.y)
-            val charWidth = ch.layout.size.width.toFloat().coerceAtLeast(1f)
+            val charWidth = cw
             val pivot = Offset(topLeft.x + charWidth / 2f, topLeft.y + ch.layout.size.height / 2f)
-            val brush = when {
-                p <= 0f -> null
-                p >= 1f -> null
-                else -> Brush.horizontalGradient(
-                    0f to sung, 1f to dim,
-                    startX = head - edge - ch.x, endX = head - ch.x,
-                )
-            }
             // 阴影裁切到当前字符的绘制盒，避免溢出污染相邻字符的独立高光。
             clipRect(
                 left = topLeft.x,
@@ -402,11 +395,7 @@ private class WordBlock(
                     translate(0f, wordLift + extraLift)
                     if (grow != 1f) scale(grow, grow, pivot)
                 }) {
-                    when {
-                        brush != null -> drawText(ch.layout, brush = brush, topLeft = topLeft, shadow = shadow)
-                        p >= 1f -> drawText(ch.layout, color = sung, topLeft = topLeft, shadow = shadow)
-                        else -> drawText(ch.layout, color = dim, topLeft = topLeft, shadow = shadow)
-                    }
+                    drawText(ch.layout, color = color, topLeft = topLeft, shadow = shadow)
                 }
             }
         }
