@@ -562,7 +562,8 @@ fun SonicMixPlayerUi(
                     contentPadding = PaddingValues(
                         start = 12.dp, end = 12.dp,
                         top = statusTop,
-                        bottom = navBottom + 92.dp,
+                        bottom = navBottom + 92.dp +
+                            if (showSearch) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
@@ -700,7 +701,9 @@ fun SonicMixPlayerUi(
                     Modifier.fillMaxSize().sharedBounds(
                         sharedContentState = rememberSharedContentState(key = "player_container"),
                         animatedVisibilityScope = fullPlayerVisibilityScope,
-                        boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
+                        boundsTransform = { _, _ -> tween(480, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
+                        enter = androidx.compose.animation.fadeIn(tween(240)),
+                        exit = androidx.compose.animation.fadeOut(tween(240)),
                     )
                 ) {
                     val current = currentState.value
@@ -721,7 +724,7 @@ fun SonicMixPlayerUi(
                             tintB = animatedSecondary,
                             tintC = animatedTertiary,
                             extras = animatedExtras,
-                            animate = playerFlowMotion,
+                            animate = playerFlowMotion && !isTransitionActive,
                             strength = 1.3f,
                             idle = current == null,
                         )
@@ -810,7 +813,7 @@ fun SonicMixPlayerUi(
                                             .sharedElement(
                                                 state = rememberSharedContentState(key = "album_art_${animatedTrackId}"),
                                                 animatedVisibilityScope = fullPlayerVisibilityScope,
-                                                boundsTransform = { _, _ -> tween(300) },
+                                                boundsTransform = { _, _ -> tween(480, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
                                             ),
                                         corner = 28.dp,
                                         dynamicEnabled = dynamicCoverEnabled,

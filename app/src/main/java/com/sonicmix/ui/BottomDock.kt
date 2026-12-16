@@ -127,8 +127,14 @@ internal fun SharedTransitionScope.BottomDock(
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
 ) {
+        // 键盘弹出时只把底部栏抬到键盘上方，画面本身不动
+        val ime = androidx.compose.foundation.layout.WindowInsets.ime
         Box(
             modifier
+                .offset {
+                    val lift = if (showSearch) (ime.getBottom(this) - navBottom.roundToPx()).coerceAtLeast(0) else 0
+                    androidx.compose.ui.unit.IntOffset(0, -lift)
+                }
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 0.dp)
                 .padding(bottom = navBottom + 8.dp)
@@ -180,7 +186,9 @@ internal fun SharedTransitionScope.BottomDock(
                                 .sharedBounds(
                                     sharedContentState = rememberSharedContentState(key = "player_container"),
                                     animatedVisibilityScope = visibilityScope,
-                                    boundsTransform = { _, _ -> spring(dampingRatio = 0.92f, stiffness = 320f) },
+                                    boundsTransform = { _, _ -> tween(480, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
+                                    enter = androidx.compose.animation.fadeIn(tween(240)),
+                                    exit = androidx.compose.animation.fadeOut(tween(240)),
                                 )
                                 .liquidGlassFrame(capsuleShape)
                                 .clipToBounds()
@@ -264,7 +272,7 @@ internal fun SharedTransitionScope.BottomDock(
                                     val displayTrack = tracks.firstOrNull { it.id == trackId } ?: current
                                     Row(
                                         Modifier.fillMaxWidth()
-                                            .clickable { onOpenNowPlaying() },
+                                            .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { onOpenNowPlaying() },
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
@@ -273,7 +281,7 @@ internal fun SharedTransitionScope.BottomDock(
                                             Modifier.sharedElement(
                                                 state = rememberSharedContentState(key = "album_art_${displayTrack.id}"),
                                                 animatedVisibilityScope = visibilityScope,
-                                                boundsTransform = { _, _ -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow) },
+                                                boundsTransform = { _, _ -> tween(480, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
                                             ),
                                             corner = 12.dp,
                                         )
@@ -290,7 +298,7 @@ internal fun SharedTransitionScope.BottomDock(
                                     Modifier.size(40.dp)
                                         .clip(CircleShape)
                                         .background(Color.Transparent)
-                                        .clickable {
+                                        .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                             onTogglePlayback()
                                         },
