@@ -1,6 +1,5 @@
 package com.sonicmix.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,12 +9,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MyLocation
@@ -35,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -43,21 +38,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonicmix.library.Track
-import com.sonicmix.library.UserPlaylist
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import java.util.Locale
-
-/** 无损音质标识：>= 1.4 Mbps 的无损 → HR（Hi-Res），其余无损 → SQ；有损格式不显示。 */
-private fun qualityTag(track: Track): Pair<String, Color>? {
-    val ext = track.filePath.substringAfterLast('.', "").lowercase(Locale.ROOT)
-    val lossless = ext in setOf("flac", "wav", "ape", "alac", "aiff", "aif", "wv", "dsf", "dff")
-    return when {
-        lossless && track.bitrate >= 1_400_000L -> "HR" to Color(0xFFF2A900)
-        lossless -> "SQ" to Color(0xFF1E88E5)
-        else -> null
-    }
-}
 
 /**
  * 曲库歌曲行（参考 Salt Player）：46dp 小圆角封面 · 大字标题 · 第二行「音质标 + 歌手 - 专辑」·
@@ -67,16 +50,13 @@ private fun qualityTag(track: Track): Pair<String, Color>? {
 internal fun LibraryTrackRow(
     track: Track,
     isCurrent: Boolean,
-    playlists: List<UserPlaylist>,
+    bpm: Int?,
     onClick: () -> Unit,
-    onAddToPlaylist: (UserPlaylist) -> Unit,
 ) {
-    var addMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
     val titleColor = if (isCurrent) DeckA else TextMain
     val subColor = if (isCurrent) DeckA.copy(alpha = .85f) else Muted
-    val tag = qualityTag(track)
     val subtitle = if (track.album.isNotBlank()) "${track.artist} - ${track.album}" else track.artist
 
     Row(
@@ -87,37 +67,10 @@ internal fun LibraryTrackRow(
         Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
             Text(track.title, color = titleColor, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (tag != null) {
-                    Text(
-                        tag.first, color = tag.second, fontSize = 9.5.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(end = 6.dp)
-                            .background(tag.second.copy(alpha = .16f), RoundedCornerShape(3.dp))
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                    )
+                if (bpm != null && bpm > 0) {
+                    Text("$"+"bpm BPM", color = DeckB, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(end = 7.dp))
                 }
                 Text(subtitle, color = subColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Box {
-            Box(
-                Modifier.size(34.dp).clip(CircleShape).clickable { addMenu = true },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.size(24.dp).background(TextMain.copy(alpha = .08f), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Add, "加入播放列表", tint = Muted, modifier = Modifier.size(16.dp))
-                }
-            }
-            DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
-                if (playlists.isEmpty()) {
-                    DropdownMenuItem(text = { Text("还没有播放列表") }, onClick = { addMenu = false }, enabled = false)
-                } else {
-                    playlists.forEach { playlist ->
-                        DropdownMenuItem(
-                            text = { Text("加入「${playlist.name}」") },
-                            onClick = { addMenu = false; onAddToPlaylist(playlist) },
-                        )
-                    }
-                }
             }
         }
         Box {
