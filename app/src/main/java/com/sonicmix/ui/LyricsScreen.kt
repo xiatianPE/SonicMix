@@ -132,14 +132,8 @@ private val LyricTextStyle = TextStyle(
     ),
 )
 
-/** 与主界面底部胶囊一致的纯净 Haze 样式（只做高斯模糊，不叠色）。 */
-private val LyricsCapsuleHazeStyle = HazeStyle(
-    backgroundColor = Color.Transparent,
-    tints = emptyList(),
-    blurRadius = 14.dp,
-    noiseFactor = 0f,
-    fallbackTint = HazeTint(Color.Transparent),
-)
+/** 歌词页与全应用共用主界面的液态玻璃参数。 */
+private val LyricsCapsuleHazeStyle = SonicLiquidGlassHazeStyle
 
 /**
  * 歌词页（Apple Music 风格）。动效参数见 [LyricsMotion.kt]，逐字渲染见 [LyricsLineViews.kt]。
