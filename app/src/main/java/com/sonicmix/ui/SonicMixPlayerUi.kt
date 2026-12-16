@@ -185,6 +185,7 @@ fun SonicMixPlayerUi(
     // HazeState 在页面生命周期内保持稳定，搜索展开/收起只改变覆盖层，不重建背景渲染树。
     val hazeState = remember { HazeState() }
     val settingsHazeState = remember { HazeState() }
+    val playerHazeState = remember { HazeState() } // 播放页自己的 Haze 源：右上角面板的液态玻璃从这里取背景
     val libraryListState = rememberLazyListState() // 提到 key 外面，重建列表时滚动位置不丢
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var playlists by remember(context) { mutableStateOf(PlaylistStore.load(context)) }
@@ -647,7 +648,7 @@ fun SonicMixPlayerUi(
                     val currentDurationMs = durationState.value
                     val bpmById = bpmState.value
                     Box(
-                        Modifier.fillMaxSize().ambientBackground(
+                        Modifier.fillMaxSize().hazeSource(state = playerHazeState).ambientBackground(
                             tintA = animatedPrimary,
                             tintB = animatedSecondary,
                             tintC = animatedTertiary,
@@ -666,7 +667,7 @@ fun SonicMixPlayerUi(
                         label = "cover-breathe"
                     )
                     Column(
-                        Modifier.fillMaxSize().statusBarFade()
+                        Modifier.fillMaxSize().statusBarFade().hazeSource(state = playerHazeState)
                             .verticalScroll(rememberScrollState())
                             .topBarsPadding().navigationBarsPadding()
                             .padding(horizontal = 22.dp).padding(bottom = 18.dp)
@@ -1039,6 +1040,7 @@ fun SonicMixPlayerUi(
                     showOutputDeviceMenu = false
                 },
                 modifier = Modifier.fillMaxSize().topBarsPadding(),
+                hazeState = playerHazeState,
             )
             if (queueVisible) {
                 Box(

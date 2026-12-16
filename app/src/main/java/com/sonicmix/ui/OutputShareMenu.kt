@@ -47,6 +47,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +67,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonicmix.library.Track
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
 
 /**
  * 苹果 AirPlay（音频）风格的图标：两圈同心环 + 中心圆点 + 底部三角。
@@ -137,8 +141,25 @@ internal fun OutputShareMenu(
     onSelectDevice: (Int) -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 播放页背景（Haze 源）的状态；有了它，面板才能和主界面一样做真正的液态玻璃（模糊 + 折射 + 高光描边）。 */
+    hazeState: HazeState? = null,
 ) {
     val context = LocalContext.current
+    val glassSpec = hazeState?.let { state ->
+        val dark = LocalSonicPalette.current.dark
+        remember(state, dark) {
+            LiquidGlassSpec(
+                state,
+                HazeStyle(
+                    backgroundColor = Color.Transparent,
+                    tints = listOf(HazeTint(if (dark) Color.White.copy(alpha = .06f) else Color.White.copy(alpha = .30f))),
+                    blurRadius = 14.dp,
+                    noiseFactor = 0f,
+                    fallbackTint = HazeTint(Color.Transparent),
+                )
+            )
+        }
+    }
     var devices by remember { mutableStateOf<List<AudioDeviceInfo>>(emptyList()) }
 
     DisposableEffect(expanded) {
@@ -187,6 +208,7 @@ internal fun OutputShareMenu(
                 animationSpec = tween(320, easing = FastOutSlowInEasing),
             ),
         ) {
+            CompositionLocalProvider(LocalLiquidGlass provides glassSpec) {
             SurfacePanel(
                 Modifier
                     .width(316.dp)
@@ -195,6 +217,8 @@ internal fun OutputShareMenu(
                 shape = RoundedCornerShape(28.dp),
                 contentPadding = 14.dp,
                 elevation = 14.dp,
+                backdropCornerRadius = 28.dp,
+                refraction = 8.dp,
             ) {
                 Column(
                     Modifier
@@ -271,6 +295,7 @@ internal fun OutputShareMenu(
                         }
                     }
                 }
+            }
             }
         }
     }
