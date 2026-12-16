@@ -71,14 +71,14 @@ internal fun LibraryTrackRow(
             Text(subtitle, color = subColor, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(
-            Modifier.width(48.dp),
+            Modifier.width(56.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (bpm != null && bpm > 0) {
                 Text(
-                    "$bpm",
+                    "$bpm BPM",
                     color = DeckB,
-                    fontSize = 12.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
