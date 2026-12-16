@@ -69,6 +69,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.layout.ContentScale
@@ -630,7 +631,25 @@ fun SonicMixPlayerUi(
                         Modifier.align(Alignment.CenterEnd)
                             .padding(end = 2.dp, top = 86.dp, bottom = 112.dp)
                             .width(18.dp)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .pointerInput(filtered) {
+                                detectVerticalDragGestures { change, _ ->
+                                    change.consume()
+                                    val sectionIndex = (change.position.y / size.height * LibraryIndexSections.size)
+                                        .toInt().coerceIn(LibraryIndexSections.indices)
+                                    val section = LibraryIndexSections[sectionIndex]
+                                    val target = filtered.indexOfFirst { libraryIndexKey(it.title) == section }
+                                    if (target >= 0) {
+                                        val statusHeaderCount = if (
+                                            status == AUDIO_OUTPUT_UNAVAILABLE_STATUS ||
+                                            (status.isNotBlank() && status != "已暂停")
+                                        ) 1 else 0
+                                        uiScope.launch {
+                                            libraryListState.scrollToItem(2 + statusHeaderCount + target)
+                                        }
+                                    }
+                                }
+                            },
                         verticalArrangement = Arrangement.SpaceEvenly,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
