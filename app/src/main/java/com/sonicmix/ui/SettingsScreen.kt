@@ -147,12 +147,12 @@ internal fun SettingsScreen(
                         Spacer(Modifier.height(10.dp))
                         if (settingsPage == null) {
                             val categories = listOf(
-                                "library" to Triple("曲库管理", "扫描音乐、文件访问权限", Icons.Rounded.LibraryMusic),
-                                "appearance" to Triple("外观与个性化", "主题、流光背景、沉浸式状态栏", Icons.Rounded.Palette),
-                                "lyrics" to Triple("歌词与字幕", "歌词显示、在线歌词来源", Icons.Rounded.Subtitles),
-                                "audio" to Triple("播放与音频", "自动音量、输出设备与格式", Icons.Rounded.GraphicEq),
-                                "decoder" to Triple("解码与性能", "解码器模式与设备能力", Icons.Rounded.Memory),
-                                "diagnostics" to Triple("开发者与诊断", "调试工具、运行日志", Icons.Rounded.Terminal)
+                                "library" to Triple("曲库管理", "扫描音乐、文件访问权限", "library"),
+                                "appearance" to Triple("外观与个性化", "主题、流光背景、沉浸式状态栏", "appearance"),
+                                "lyrics" to Triple("歌词与字幕", "歌词显示、在线歌词来源", "lyrics"),
+                                "audio" to Triple("播放与音频", "自动音量、输出设备与格式", "audio"),
+                                "decoder" to Triple("解码与性能", "解码器模式与设备能力", "decoder"),
+                                "diagnostics" to Triple("开发者与诊断", "调试工具、运行日志", "diagnostics")
                             )
                             // 参考图里的图标各自带色；浅色模式仍沿用两种强调色交替
                             val flatIconColors = listOf(
@@ -162,7 +162,7 @@ internal fun SettingsScreen(
                             // 一体化分组：浅色=整块液态玻璃；深色=纯色炭灰大圆角卡片，行与行之间不画分割线
                             SurfacePanel(Modifier.fillMaxWidth()) {
                                 categories.forEachIndexed { index, (key, details) ->
-                                    val (title, description, icon) = details
+                                    val (title, description, iconKey) = details
                                     val accent = if (darkFlat) flatIconColors[index % flatIconColors.size] else if (index % 2 == 0) DeckA else DeckB
                                     Row(
                                         Modifier.fillMaxWidth()
@@ -170,7 +170,7 @@ internal fun SettingsScreen(
                                             .padding(horizontal = if (darkFlat) 22.dp else 16.dp, vertical = if (darkFlat) 20.dp else 14.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        SettingsIconBadge(icon, accent, if (darkFlat) 30.dp else 36.dp)
+                                        SettingsCategoryIcon(iconKey, accent, if (darkFlat) 30.dp else 36.dp)
                                         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                                             Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = if (darkFlat) 18.sp else 15.sp)
                                             Text(description, color = Muted, fontSize = if (darkFlat) 12.sp else 11.sp)
@@ -707,6 +707,93 @@ if (settingsPage == "library") {
                 }
             }
 
+}
+
+/**
+ * SonicMix 设置分类专用图标：自绘几何线稿，避免使用成套的圆角 Material 图标。
+ * 仅替换设置首页六个分类图标，不改变图标容器、颜色体系或页面布局。
+ */
+@Composable
+private fun SettingsCategoryIcon(
+    kind: String,
+    color: Color,
+    size: androidx.compose.ui.unit.Dp,
+) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.075f
+        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        fun p(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(w * x, h * y)
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) {
+            drawLine(color, p(x1, y1), p(x2, y2), strokeWidth = sw, cap = cap)
+        }
+        fun circle(x: Float, y: Float, r: Float) {
+            drawCircle(color, radius = w * r, center = p(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+        }
+        fun path(vararg points: Pair<Float, Float>) {
+            val shape = androidx.compose.ui.graphics.Path().apply {
+                points.forEachIndexed { index, point ->
+                    if (index == 0) moveTo(w * point.first, h * point.second)
+                    else lineTo(w * point.first, h * point.second)
+                }
+            }
+            drawPath(shape, color, style = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = cap, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        }
+        when (kind) {
+            "library" -> {
+                line(.18f, .25f, .82f, .25f)
+                line(.18f, .50f, .68f, .50f)
+                line(.18f, .75f, .82f, .75f)
+                circle(.73f, .50f, .12f)
+                drawCircle(color, w * .035f, p(.73f, .50f))
+            }
+            "appearance" -> {
+                circle(.50f, .50f, .20f)
+                line(.50f, .08f, .50f, .19f)
+                line(.50f, .81f, .50f, .92f)
+                line(.08f, .50f, .19f, .50f)
+                line(.81f, .50f, .92f, .50f)
+                path(.76f to .16f, .80f to .28f, .92f to .32f, .80f to .36f, .76f to .48f, .72f to .36f, .60f to .32f, .72f to .28f, .76f to .16f)
+            }
+            "lyrics" -> {
+                path(.20f to .22f, .34f to .22f, .34f to .38f, .20f to .38f)
+                line(.43f, .29f, .82f, .29f)
+                line(.20f, .55f, .80f, .55f)
+                line(.20f, .75f, .64f, .75f)
+                circle(.78f, .75f, .055f)
+            }
+            "audio" -> {
+                line(.12f, .50f, .25f, .50f)
+                line(.25f, .36f, .25f, .64f)
+                line(.40f, .20f, .40f, .80f)
+                line(.56f, .34f, .56f, .66f)
+                line(.72f, .12f, .72f, .88f)
+                line(.72f, .50f, .89f, .50f)
+            }
+            "decoder" -> {
+                drawRoundRect(
+                    color,
+                    topLeft = p(.28f, .28f),
+                    size = androidx.compose.ui.geometry.Size(w * .44f, h * .44f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * .07f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(sw),
+                )
+                for (v in listOf(.38f, .50f, .62f)) {
+                    line(v, .12f, v, .25f); line(v, .75f, v, .88f)
+                    line(.12f, v, .25f, v); line(.75f, v, .88f, v)
+                }
+                circle(.50f, .50f, .085f)
+            }
+            "diagnostics" -> {
+                path(.18f to .30f, .38f to .50f, .18f to .70f)
+                line(.46f, .70f, .82f, .70f)
+                line(.49f, .58f, .58f, .42f)
+                line(.58f, .42f, .66f, .58f)
+                line(.66f, .58f, .74f, .36f)
+            }
+        }
+    }
 }
 
 /**
