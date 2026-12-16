@@ -160,8 +160,8 @@ internal fun BoxScope.LiquidGlassBackdrop(
      * 避免“先透明/未折射的一帧 → 突然出现模糊折射”造成的整块闪一下（弹出面板用）。
      */
     fadeIn: Boolean = false,
-    /** 玻璃底下垫一层很淡的主题色（浅色=白、深色=黑），保证图标和文字在任何背景色上都看得清。 */
-    legibilityTint: Boolean = true,
+    /** 玻璃材质保持无底色透明；文字与图标对比度由前景色自身保证。 */
+    legibilityTint: Boolean = false,
 ) {
     val appear = remember { Animatable(if (fadeIn) 0f else 1f) }
     if (fadeIn) {
@@ -215,14 +215,6 @@ internal fun BoxScope.LiquidGlassBackdrop(
                 }
                 .hazeEffect(state = hazeState, style = hazeStyle) { blurEnabled = true }
         )
-        if (legibilityTint) {
-            // 在折射/镜像之上再垫一层淡淡的主题色：背景是什么颜色，上面的图标文字都能看清
-            val dark = LocalSonicPalette.current.dark
-            Box(
-                Modifier.matchParentSize()
-                    .background(if (dark) Color.Black.copy(alpha = .26f) else Color.White.copy(alpha = .30f))
-            )
-        }
     }
 }
 
