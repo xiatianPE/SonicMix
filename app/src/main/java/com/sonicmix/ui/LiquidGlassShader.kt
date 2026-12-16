@@ -3,8 +3,6 @@ package com.sonicmix.ui
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
@@ -12,7 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -92,27 +89,14 @@ internal const val LiquidGlassAgsl = """
         shade += 0.008 * smoothstep(0.35, 1.0, (p.y / halfSize.y) * 0.5 + 0.5); // 底部再暗一点
         color.rgb *= half(1.0 - shade);
 
-        // 边缘镜面反射：左上主光带 + 右下较弱的反射焦散。
-        // 距离边缘越近越亮，且只作用于玻璃背景层，不影响文字和图标。
+        // 全周边缘反射：不做方向性高光、不做焦散，只保留沿整个轮廓连续的 Fresnel 反射圈。
+        // edgeDistance 在玻璃内侧从边缘向中心递增，因此反射自然贴着圆角轮廓收窄。
         float edgeDistance = max(-sd, 0.0);
-        float rimBand = 1.0 - smoothstep(0.0, max(rimWidth, 1.0), edgeDistance);
-        float topLight = smoothstep(-0.35, 0.85, facing);
-        float lowerReflection = smoothstep(0.15, 0.95, -facing);
-        float grazing = pow(clamp(1.0 - abs(facing), 0.0, 1.0), 1.7);
-        float rimLight = rimBand * (
-            0.72 * topLight +
-            0.30 * lowerReflection +
-            0.18 * grazing
-        );
-        // 顶部左侧略强、右下略冷，形成有厚度的玻璃边缘。
-        float upperArc = smoothstep(-0.95, 0.25, -normal.y) *
-                         smoothstep(-0.95, 0.10, -normal.x);
-        float3 rimColor = mix(float3(0.78, 0.86, 1.0), float3(1.0), upperArc);
-        color.rgb = clamp(color.rgb + half3(rimColor * rimLight * rimIntensity), 0.0, 1.0);
-
-        // 细窄外沿反射，避免只剩普通白色描边。
-        float innerLine = (1.0 - smoothstep(0.0, max(rimWidth * 0.42, 0.8), edgeDistance));
-        color.rgb = clamp(color.rgb + half3(float3(1.0) * innerLine * rimIntensity * 0.22), 0.0, 1.0);
+        float rimOuter = 1.0 - smoothstep(0.0, max(rimWidth * 2.2, 1.0), edgeDistance);
+        float rimInner = 1.0 - smoothstep(0.0, max(rimWidth * 0.55, 0.7), edgeDistance);
+        float rim = max(rimOuter * 0.42, rimInner * 0.58);
+        // 中性、低饱和反射，不按左上/右下分区，整圈亮度一致。
+        color.rgb = clamp(color.rgb + half3(float3(0.88, 0.92, 1.0) * rim * rimIntensity), 0.0, 1.0);
         return color;
     }
 """
@@ -125,13 +109,6 @@ internal const val LiquidGlassAgsl = """
 internal fun Modifier.liquidGlassFrame(shape: Shape, elevation: Dp = 12.dp): Modifier = this
     .shadow(elevation, shape, clip = false)
     .clip(shape)
-    .border(
-        1.2.dp,
-        Brush.linearGradient(
-            listOf(Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.20f))
-        ),
-        shape,
-    )
 
 /**
  * 液态玻璃的背景层：Haze 高斯模糊 → （API 33+）AGSL 水滴折射 → 轻微压暗。
@@ -168,15 +145,6 @@ internal fun BoxScope.LiquidGlassBackdrop(
                 }
                 .hazeEffect(state = hazeState, style = hazeStyle) { blurEnabled = true }
         )
-        Box(
-            Modifier.matchParentSize().background(
-                Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = 0.055f),
-                    0.38f to Color.Transparent,
-                    1f to Color.White.copy(alpha = 0.018f),
-                )
-            )
-        )
     }
 }
 
@@ -198,6 +166,6 @@ private fun liquidGlassEffect(
     shader.setFloatUniform("dispersion", 1.7f)
     shader.setFloatUniform("lens", 0.022f)
     shader.setFloatUniform("rimWidth", rim)
-    shader.setFloatUniform("rimIntensity", 0.62f)
+    shader.setFloatUniform("rimIntensity", 0.20f)
     return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()
 }
