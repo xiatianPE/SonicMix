@@ -478,6 +478,7 @@ fun SonicMixPlayerUi(
     BackHandler(enabled = ui.hasOverlay) { ui.back() }
     // 后注册的优先：播放队列在最上层，返回键先关它
     BackHandler(enabled = showQueue) { closeQueue() }
+    BackHandler(enabled = showOutputDeviceMenu) { showOutputDeviceMenu = false }
 
     fun skipNextWithFeedback() {
         trackChangeDirection = 1
@@ -682,39 +683,6 @@ fun SonicMixPlayerUi(
                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     showOutputDeviceMenu = true
                                 })
-                                OutputShareMenu(
-                                    expanded = showOutputDeviceMenu,
-                                    track = current,
-                                    selectedDeviceId = selectedOutputDeviceId,
-                                    switching = switchingOutputDevice,
-                                    onDismiss = { showOutputDeviceMenu = false },
-                                    onSelectDevice = { deviceId ->
-                                        if (!switchingOutputDevice) {
-                                            switchingOutputDevice = true
-                                            uiScope.launch {
-                                                val changed = try {
-                                                    withContext(Dispatchers.IO) { com.sonicmix.PlaybackController.peek()?.setOutputDeviceId(deviceId) == true }
-                                                } catch (cancelled: CancellationException) {
-                                                    throw cancelled
-                                                } catch (_: Exception) {
-                                                    false
-                                                }
-                                                switchingOutputDevice = false
-                                                if (changed) selectedOutputDeviceId = deviceId
-                                                else android.widget.Toast.makeText(
-                                                    context,
-                                                    if (deviceId == -1) "切换播放设备失败，已尝试恢复原设备" else "该设备不可用，已尝试恢复原设备",
-                                                    android.widget.Toast.LENGTH_SHORT,
-                                                ).show()
-                                                showOutputDeviceMenu = false
-                                            }
-                                        }
-                                    },
-                                    onShare = {
-                                        current?.let { shareTrackFile(context, it) }
-                                        showOutputDeviceMenu = false
-                                    },
-                                )
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -1037,6 +1005,41 @@ fun SonicMixPlayerUi(
                 )
             }
 
+            // 播放设备 + 分享：页面内的液态玻璃面板（和底部“下一首”卡片同一材质），盖在播放页之上
+            OutputShareMenu(
+                expanded = showOutputDeviceMenu,
+                track = currentState.value,
+                selectedDeviceId = selectedOutputDeviceId,
+                switching = switchingOutputDevice,
+                onDismiss = { showOutputDeviceMenu = false },
+                onSelectDevice = { deviceId ->
+                    if (!switchingOutputDevice) {
+                        switchingOutputDevice = true
+                        uiScope.launch {
+                            val changed = try {
+                                withContext(Dispatchers.IO) { com.sonicmix.PlaybackController.peek()?.setOutputDeviceId(deviceId) == true }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                false
+                            }
+                            switchingOutputDevice = false
+                            if (changed) selectedOutputDeviceId = deviceId
+                            else android.widget.Toast.makeText(
+                                context,
+                                if (deviceId == -1) "切换播放设备失败，已尝试恢复原设备" else "该设备不可用，已尝试恢复原设备",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                            showOutputDeviceMenu = false
+                        }
+                    }
+                },
+                onShare = {
+                    currentState.value?.let { shareTrackFile(context, it) }
+                    showOutputDeviceMenu = false
+                },
+                modifier = Modifier.fillMaxSize().topBarsPadding(),
+            )
             if (queueVisible) {
                 Box(
                     Modifier.fillMaxSize()

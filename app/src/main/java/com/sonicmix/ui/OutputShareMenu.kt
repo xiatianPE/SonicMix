@@ -13,8 +13,20 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,7 +43,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -105,11 +116,16 @@ internal val AirPlayAudioIcon: ImageVector by lazy {
 /**
  * 播放页右上角的统一面板：设备切换 + 分享合二为一。
  *
+ * 不再用 DropdownMenu（它是独立窗口，自带一层方形底色，四角会露出来，也没法用应用的玻璃材质），
+ * 而是直接在页面里叠一张 [SurfacePanel]，和底部“下一首该播放什么？”那张卡片是同一套液态玻璃。
+ * 从右上角按钮处缩放展开，点面板外的任意位置收起。
+ *
  *  ┌ 当前歌曲（封面 / 标题 / 歌手）
  *  ├ 分享音乐文件 ›          ← 调起系统分享面板，发送的是音乐文件本身
  *  └ 播放到：系统默认 / 手机扬声器 / 蓝牙 / LE Audio / USB / 有线 / HDMI / 网络 / 车载 …
  *
  * 面板打开期间会监听设备插拔，列表实时刷新。
+ * 调用处应传入 `Modifier.fillMaxSize().topBarsPadding()`，面板会贴在按钮下方、与页面右边距对齐。
  */
 @Composable
 internal fun OutputShareMenu(
@@ -120,6 +136,7 @@ internal fun OutputShareMenu(
     onDismiss: () -> Unit,
     onSelectDevice: (Int) -> Unit,
     onShare: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var devices by remember { mutableStateOf<List<AudioDeviceInfo>>(emptyList()) }
@@ -142,89 +159,117 @@ internal fun OutputShareMenu(
         }
     }
 
-    val shape = RoundedCornerShape(26.dp)
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        modifier = Modifier
-            .width(320.dp)
-            .background(MenuSurface, shape)
-            .border(1.dp, Hairline, shape),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 520.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 12.dp)
+    Box(modifier) {
+        // 轻微压暗页面，点击空白处收起
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(320)),
+            exit = fadeOut(tween(280)),
         ) {
-            // 当前歌曲
-            if (track != null) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(track, 48.dp, corner = 12.dp)
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(
-                            track.title, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            track.artist.ifBlank { "未知艺术家" }, color = Muted, fontSize = 12.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Box(
+                Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.22f))
+                    .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 58.dp, end = 22.dp),
+            enter = fadeIn(tween(320)) + scaleIn(
+                initialScale = 0.82f,
+                transformOrigin = TransformOrigin(1f, 0f),
+                animationSpec = tween(480, easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)),
+            ),
+            exit = fadeOut(tween(260)) + scaleOut(
+                targetScale = 0.9f,
+                transformOrigin = TransformOrigin(1f, 0f),
+                animationSpec = tween(320, easing = FastOutSlowInEasing),
+            ),
+        ) {
+            SurfacePanel(
+                Modifier
+                    .width(316.dp)
+                    // 面板自己吃掉点击，避免落到下面的“点空白处收起”上
+                    .pointerInput(Unit) { detectTapGestures { } },
+                shape = RoundedCornerShape(28.dp),
+                contentPadding = 14.dp,
+                elevation = 14.dp,
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 480.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    // 当前歌曲
+                    if (track != null) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Cover(track, 50.dp, corner = 12.dp)
+                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                Text(
+                                    track.title, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    track.artist.ifBlank { "未知艺术家" }, color = Muted, fontSize = 13.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(color = Hairline)
+                        Spacer(Modifier.height(6.dp))
+                    }
+
+                    // 分享：直接调起系统分享，发送音乐文件
+                    OutputDeviceMenuRow(
+                        icon = Icons.Rounded.Share,
+                        title = "分享音乐文件",
+                        subtitle = if (track != null) "通过系统分享发送原文件" else "当前没有可分享的歌曲",
+                        selected = false,
+                        enabled = track != null,
+                        chevron = true,
+                        onClick = onShare,
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+                    HorizontalDivider(color = Hairline)
+                    Spacer(Modifier.height(10.dp))
+
+                    // 播放设备
+                    Text(
+                        if (switching) "正在切换输出设备…" else "播放到",
+                        color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+                    )
+                    OutputDeviceMenuRow(
+                        icon = Icons.Rounded.VolumeUp,
+                        title = "系统默认",
+                        subtitle = "由 Android 自动选择当前输出",
+                        selected = selectedDeviceId == -1,
+                        enabled = !switching,
+                        onClick = { onSelectDevice(-1) },
+                    )
+                    devices.forEach { device ->
+                        OutputDeviceMenuRow(
+                            icon = outputDeviceIcon(device),
+                            title = outputDeviceLabel(device),
+                            subtitle = outputDeviceDescription(device),
+                            selected = selectedDeviceId == device.id,
+                            enabled = !switching,
+                            onClick = { onSelectDevice(device.id) },
                         )
                     }
-                }
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider(color = Hairline)
-                Spacer(Modifier.height(8.dp))
-            }
-
-            // 分享：直接调起系统分享，发送音乐文件
-            OutputDeviceMenuRow(
-                icon = Icons.Rounded.Share,
-                title = "分享音乐文件",
-                subtitle = if (track != null) "通过系统分享发送原文件" else "当前没有可分享的歌曲",
-                selected = false,
-                enabled = track != null,
-                accent = true,
-                chevron = true,
-                onClick = onShare,
-            )
-
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(color = Hairline)
-            Spacer(Modifier.height(8.dp))
-
-            // 播放设备
-            Text(
-                if (switching) "正在切换输出设备…" else "播放到",
-                color = Muted, fontSize = 11.sp,
-                modifier = Modifier.padding(start = 6.dp, bottom = 4.dp),
-            )
-            OutputDeviceMenuRow(
-                icon = Icons.Rounded.VolumeUp,
-                title = "系统默认",
-                subtitle = "由 Android 自动选择当前输出",
-                selected = selectedDeviceId == -1,
-                enabled = !switching,
-                onClick = { onSelectDevice(-1) },
-            )
-            devices.forEach { device ->
-                OutputDeviceMenuRow(
-                    icon = outputDeviceIcon(device),
-                    title = outputDeviceLabel(device),
-                    subtitle = outputDeviceDescription(device),
-                    selected = selectedDeviceId == device.id,
-                    enabled = !switching,
-                    onClick = { onSelectDevice(device.id) },
-                )
-            }
-            if (devices.isEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Info, null, tint = Muted, modifier = Modifier.size(18.dp))
-                    Text("暂未发现其他输出设备", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 10.dp))
+                    if (devices.isEmpty()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Info, null, tint = Muted, modifier = Modifier.size(18.dp))
+                            Text("暂未发现其他输出设备", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 10.dp))
+                        }
+                    }
                 }
             }
         }

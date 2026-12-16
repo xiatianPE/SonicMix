@@ -95,9 +95,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 菜单里的统一行样式：40dp 图标块 + 14sp 标题 + 11sp 副标题。
- * 设备行、分享行都用它，选中态用 DeckB 高亮；[accent] 给“动作行”（如分享）一个常驻的强调色图标块；
- * [chevron] 在行尾显示一个箭头，表示点击后会跳到别处。
+ * 面板里的统一行样式：40dp 圆角图标块 + 15sp 标题 + 12sp 副标题。
+ * 配色只用主题的文字色叠半透明，和页面上其他玻璃卡片一致，不再引入金色强调；
+ * 选中行：浅色高亮底 + 白色对勾。[chevron] 表示点击后会跳到别处（如系统分享）。
  */
 @Composable
 internal fun OutputDeviceMenuRow(
@@ -106,36 +106,34 @@ internal fun OutputDeviceMenuRow(
     subtitle: String,
     selected: Boolean,
     enabled: Boolean = true,
-    accent: Boolean = false,
     chevron: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val lit = selected || accent
     Row(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) DeckB.copy(alpha = 0.13f) else Color.Transparent)
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) TextMain.copy(alpha = 0.13f) else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
-                .background(if (lit) DeckB.copy(alpha = 0.16f) else SurfaceHigh),
+            Modifier.size(42.dp).clip(RoundedCornerShape(13.dp))
+                .background(TextMain.copy(alpha = if (selected) 0.20f else 0.10f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = if (lit) DeckB else TextMain.copy(alpha = 0.82f), modifier = Modifier.size(21.dp))
+            Icon(icon, null, tint = TextMain.copy(alpha = if (enabled) .92f else .45f), modifier = Modifier.size(22.dp))
         }
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 6.dp)) {
-            Text(title, color = if (selected) DeckB else TextMain.copy(alpha = if (enabled) 1f else .45f), fontSize = 14.sp,
+            Text(title, color = TextMain.copy(alpha = if (enabled) 1f else .45f), fontSize = 15.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (selected) {
-            Icon(Icons.Rounded.CheckCircle, null, tint = DeckB, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.CheckCircle, null, tint = TextMain, modifier = Modifier.size(22.dp))
         } else if (chevron) {
-            Icon(Icons.Rounded.ChevronRight, null, tint = Muted, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.ChevronRight, null, tint = Muted, modifier = Modifier.size(22.dp))
         }
     }
 }
