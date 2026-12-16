@@ -62,6 +62,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
@@ -460,9 +462,22 @@ fun SonicMixPlayerUi(
         else -> current?.artist.orEmpty()
     }
     var showQueue by rememberSaveable { mutableStateOf(false) }
+    val coverFlight = remember { CoverFlightState() }
+    // 打开 0.64s / 关闭 0.52s，iOS 式曲线：起步柔和、收尾缓慢。封面飞行和面板淡入共用这一个进度。
+    val queueProgress = animateFloatAsState(
+        targetValue = if (showQueue) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (showQueue) 640 else 520,
+            easing = androidx.compose.animation.core.CubicBezierEasing(0.32f, 0.72f, 0f, 1f),
+        ),
+        label = "queue-cover-flight",
+    )
+    val queueVisible by remember { derivedStateOf { showQueue || queueProgress.value > 0f } }
+    fun openQueue() { coverFlight.captureSource(); showQueue = true }
+    fun closeQueue() { coverFlight.captureSource(); showQueue = false }
     BackHandler(enabled = ui.hasOverlay) { ui.back() }
     // 后注册的优先：播放队列在最上层，返回键先关它
-    BackHandler(enabled = showQueue) { showQueue = false }
+    BackHandler(enabled = showQueue) { closeQueue() }
 
     fun skipNextWithFeedback() {
         trackChangeDirection = 1
@@ -792,7 +807,12 @@ fun SonicMixPlayerUi(
                             },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Box(Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) {
+                            Box(
+                                Modifier
+                                    // 队列打开期间，真封面隐藏，由 QueueCoverFlight 接管飞行
+                                    .graphicsLayer { scaleX = coverScale; scaleY = coverScale; alpha = if (queueProgress.value > 0f) 0f else 1f }
+                                    .onGloballyPositioned { coverFlight.coords = it }
+                            ) {
                                 AnimatedContent(
                                     targetState = current!!.id,
                                     transitionSpec = {
@@ -935,7 +955,7 @@ fun SonicMixPlayerUi(
                             onNext = ::skipNextWithFeedback,
                             onTogglePlayback = onTogglePlayback,
                             onPlaybackModeChange = onPlaybackModeChange,
-                            onOpenQueue = { showQueue = true },
+                            onOpenQueue = { openQueue() },
                         )
                         Spacer(Modifier.height(10.dp))
                         SurfacePanel(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
@@ -1085,14 +1105,13 @@ fun SonicMixPlayerUi(
                 )
             }
 
-            AnimatedVisibility(
-                visible = showQueue,
-                enter = androidx.compose.animation.slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it } +
-                    androidx.compose.animation.fadeIn(tween(200)),
-                exit = androidx.compose.animation.slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it } +
-                    androidx.compose.animation.fadeOut(tween(180)),
-            ) {
-                Box(Modifier.fillMaxSize().ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null).topBarsPadding().navigationBarsPadding()) {
+            if (queueVisible) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .graphicsLayer { alpha = queueProgress.value.coerceIn(0f, 1f) }
+                        .ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null)
+                        .topBarsPadding().navigationBarsPadding()
+                ) {
                     PlayQueueScreen(
                         tracks = tracksState.value,
                         displayOrder = displayOrderState.value,
@@ -1102,10 +1121,20 @@ fun SonicMixPlayerUi(
                         onMove = onMoveQueueItem,
                         onClear = onClearQueue,
                         onPlaybackModeChange = onPlaybackModeChange,
-                        onClose = { showQueue = false },
+                        onClose = { closeQueue() },
+                        reveal = { queueProgress.value },
+                        // 飞行结束（或根本没有大封面可飞）时，才显示队列里的真封面
+                        coverVisible = { queueProgress.value >= 1f || coverFlight.sourceBounds == null },
+                        onCoverBounds = { coverFlight.targetBounds = it },
                     )
                 }
             }
+            // 飞行中的封面叠在最上层
+            QueueCoverFlight(
+                track = currentState.value,
+                progress = { queueProgress.value },
+                flight = coverFlight,
+            )
 
             AnimatedVisibility(
                 visible = showPlaylists,

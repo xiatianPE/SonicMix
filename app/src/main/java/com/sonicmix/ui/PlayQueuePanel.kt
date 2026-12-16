@@ -35,10 +35,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +76,9 @@ internal fun PlayQueueScreen(
     onClear: () -> Unit,
     onPlaybackModeChange: (PlaybackMode) -> Unit,
     onClose: () -> Unit,
+    reveal: () -> Float,
+    coverVisible: () -> Boolean,
+    onCoverBounds: (Rect) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -85,6 +92,16 @@ internal fun PlayQueueScreen(
     var dragStartPos by remember { mutableIntStateOf(-1) }
     var dragTotal by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(displayOrder) { if (draggingTrack < 0) order = displayOrder }
+
+    // 打开 / 关闭时：封面先飞，文字、列表、底栏稍后再淡入并上浮
+    val staged: GraphicsLayerScope.() -> Unit = {
+        val r = ((reveal() - 0.30f) / 0.70f).coerceIn(0f, 1f)
+        alpha = r
+        translationY = (1f - r) * 44.dp.toPx()
+    }
+    val textLayer: GraphicsLayerScope.() -> Unit = {
+        alpha = ((reveal() - 0.45f) / 0.55f).coerceIn(0f, 1f)
+    }
 
     val currentTrack = tracks.getOrNull(currentIndex)
     val currentPos = order.indexOf(currentIndex)
@@ -115,8 +132,16 @@ internal fun PlayQueueScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (currentTrack != null) Cover(currentTrack, 60.dp, corner = 12.dp) else Spacer(Modifier.size(60.dp))
-                Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                if (currentTrack != null) {
+                    Cover(
+                        currentTrack, 60.dp,
+                        Modifier
+                            .graphicsLayer { alpha = if (coverVisible()) 1f else 0f }
+                            .onGloballyPositioned { onCoverBounds(it.boundsInRoot()) },
+                        corner = 12.dp,
+                    )
+                } else Spacer(Modifier.size(60.dp))
+                Column(Modifier.weight(1f).padding(start = 16.dp).graphicsLayer(textLayer)) {
                     Text(
                         currentTrack?.title ?: "没有正在播放的歌曲",
                         color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
@@ -164,7 +189,7 @@ internal fun PlayQueueScreen(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().graphicsLayer(staged),
                 contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
             ) {
                 itemsIndexed(order, key = { _, trackIndex -> trackIndex }) { pos, trackIndex ->
@@ -265,7 +290,7 @@ internal fun PlayQueueScreen(
         // ---------- 底部：模式胶囊 + 操作提示 ----------
         HorizontalDivider(Modifier.padding(horizontal = 22.dp), color = Hairline)
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 14.dp),
+            Modifier.fillMaxWidth().graphicsLayer(staged).padding(horizontal = 22.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(

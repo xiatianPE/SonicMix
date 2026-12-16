@@ -21,8 +21,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -112,7 +112,7 @@ internal fun NetEaseTransportRow(
     var hintToken by remember { mutableIntStateOf(0) }
     LaunchedEffect(hintToken) {
         if (hintToken > 0) {
-            delay(1300)
+            delay(1700)
             hintVisible = false
         }
     }
@@ -139,8 +139,8 @@ internal fun NetEaseTransportRow(
                 AnimatedContent(
                     targetState = playbackMode,
                     transitionSpec = {
-                        (fadeIn(tween(190)) + scaleIn(initialScale = 0.72f, animationSpec = tween(220))) togetherWith
-                            (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f, animationSpec = tween(150)))
+                        (fadeIn(tween(340, delayMillis = 60)) + scaleIn(initialScale = 0.7f, animationSpec = tween(420, easing = FastOutSlowInEasing))) togetherWith
+                            (fadeOut(tween(220)) + scaleOut(targetScale = 0.7f, animationSpec = tween(280, easing = FastOutSlowInEasing)))
                     },
                     label = "netease-mode-icon",
                 ) { mode ->
@@ -206,8 +206,8 @@ internal fun NetEaseTransportRow(
         AnimatedVisibility(
             visible = hintVisible,
             modifier = Modifier.align(Alignment.TopCenter).offset(y = (-30).dp),
-            enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.9f, animationSpec = tween(180)),
-            exit = fadeOut(tween(260)),
+            enter = fadeIn(tween(300)) + scaleIn(initialScale = 0.88f, animationSpec = tween(360, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(480)),
         ) {
             Text(
                 hintText,
@@ -249,8 +249,8 @@ internal fun AudioFormatBadge(
     LaunchedEffect(trackKey, label, isMixing) {
         do {
             sweep.snapTo(0f)
-            sweep.animateTo(1f, tween(if (isMixing) 1500 else 1100, easing = FastOutSlowInEasing))
-            if (isMixing) delay(350)
+            sweep.animateTo(1f, tween(if (isMixing) 2400 else 1800, easing = FastOutSlowInEasing))
+            if (isMixing) delay(600)
         } while (isMixing)
     }
 
@@ -312,7 +312,7 @@ internal fun AudioFormatBadge(
         )
         AnimatedContent(
             targetState = label,
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
+            transitionSpec = { fadeIn(tween(420, delayMillis = 80)) togetherWith fadeOut(tween(260)) },
             label = "audio-format-label",
         ) { shown ->
             Text(
