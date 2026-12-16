@@ -860,6 +860,7 @@ fun SonicMixPlayerUi(
                         val previewIndex = lyricIndexState.value
                         Column(
                             Modifier.fillMaxWidth().padding(top = 10.dp)
+                                .height(58.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
