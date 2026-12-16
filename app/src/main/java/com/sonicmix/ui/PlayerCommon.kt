@@ -99,6 +99,15 @@ import kotlinx.coroutines.withContext
 
 internal val PanelShape = RoundedCornerShape(20.dp)
 
+/** 全应用唯一的 Haze 参数：与主界面底部液态玻璃胶囊使用同一套模糊算法和透明背景。 */
+internal val SonicLiquidGlassHazeStyle = HazeStyle(
+    backgroundColor = Color.Transparent,
+    tints = emptyList(),
+    blurRadius = 3.dp,
+    noiseFactor = 0f,
+    fallbackTint = HazeTint(Color.Transparent),
+)
+
 /** 提供后，[SurfacePanel] 会使用与主界面相同的液态玻璃（Haze 模糊 + 折射 + 高光描边）。 */
 internal class LiquidGlassSpec(val state: dev.chrisbanes.haze.HazeState, val style: dev.chrisbanes.haze.HazeStyle)
 internal val LocalLiquidGlass = staticCompositionLocalOf<LiquidGlassSpec?> { null }
@@ -112,7 +121,7 @@ internal fun SurfacePanel(
     onClick: (() -> Unit)? = null,
     // 液态玻璃折射层的圆角必须和外框 shape 一致，否则大圆角面板的边缘会对不上
     backdropCornerRadius: androidx.compose.ui.unit.Dp = 20.dp,
-    refraction: androidx.compose.ui.unit.Dp = 5.dp,
+    refraction: androidx.compose.ui.unit.Dp = 9.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val liquid = LocalLiquidGlass.current
