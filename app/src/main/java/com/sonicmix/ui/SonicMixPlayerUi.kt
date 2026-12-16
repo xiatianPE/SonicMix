@@ -608,15 +608,8 @@ fun SonicMixPlayerUi(
                         LibraryTrackRow(
                             track = track,
                             isCurrent = track.id == current?.id,
-                            playlists = playlists,
+                            bpm = bpmState.value[track.id],
                             onClick = { if (realIndex >= 0) onSelect(realIndex) },
-                            onAddToPlaylist = { playlist ->
-                                val updated = playlists.map { item ->
-                                    if (item.id == playlist.id) item.copy(trackIds = (item.trackIds + track.id).distinct()) else item
-                                }
-                                playlists = updated
-                                PlaylistStore.save(context, updated)
-                            },
                         )
                     }
                 }
