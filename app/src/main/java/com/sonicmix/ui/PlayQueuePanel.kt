@@ -211,14 +211,14 @@ internal fun PlayQueueScreen(
                                     scaleY = 1.02f
                                 }
                             }
-                            .glass(
-                                shape = RoundedCornerShape(20.dp),
-                                lite = true,
-                                tint = when {
-                                    isDragging -> TextMain.copy(alpha = .22f)
-                                    isCurrent -> TextMain.copy(alpha = .14f)
-                                    else -> Color.Transparent
-                                },
+                            // 队列行保持真正透明：不套用全局 rowFill/玻璃底色，让页面流光背景直接透出。
+                            .clip(RoundedCornerShape(20.dp))
+                            .then(
+                                when {
+                                    isDragging -> Modifier.background(TextMain.copy(alpha = .10f), RoundedCornerShape(20.dp))
+                                    isCurrent -> Modifier.background(TextMain.copy(alpha = .055f), RoundedCornerShape(20.dp))
+                                    else -> Modifier
+                                }
                             )
                             .clickable { onPlayAt(trackIndex) }
                             .then(
@@ -297,7 +297,6 @@ internal fun PlayQueueScreen(
             Box(
                 Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(TextMain.copy(alpha = .12f))
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onPlaybackModeChange(nextPlaybackMode(playbackMode))
