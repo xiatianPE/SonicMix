@@ -68,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonicmix.library.Track
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
 
 /**
  * 苹果 AirPlay（音频）风格的图标：两圈同心环 + 中心圆点 + 底部三角。
@@ -127,7 +129,7 @@ internal val AirPlayAudioIcon: ImageVector by lazy {
  *  └ 播放到：系统默认 / 手机扬声器 / 蓝牙 / LE Audio / USB / 有线 / HDMI / 网络 / 车载 …
  *
  * 面板打开期间会监听设备插拔，列表实时刷新。
- * 调用处应传入 `Modifier.fillMaxSize().topBarsPadding()`，面板会贴在按钮下方、与页面右边距对齐。
+ * 调用处应传入 `Modifier.fillMaxSize()`（遮罩铺满含状态栏），面板会贴在按钮下方、与页面右边距对齐。
  */
 @Composable
 internal fun OutputShareMenu(
@@ -143,9 +145,20 @@ internal fun OutputShareMenu(
     hazeState: HazeState? = null,
 ) {
     val context = LocalContext.current
+    // 面板盖在封面和大标题上，需要强模糊 + 主题底色，保证深浅主题下文字都清晰
+    val panelColor = LocalSonicPalette.current.glassSolid
     val glassSpec = hazeState?.let { state ->
-        remember(state) {
-            LiquidGlassSpec(state, SonicLiquidGlassHazeStyle)
+        remember(state, panelColor) {
+            LiquidGlassSpec(
+                state,
+                HazeStyle(
+                    backgroundColor = panelColor.copy(alpha = 1f),
+                    tints = listOf(HazeTint(panelColor.copy(alpha = 0.82f))),
+                    blurRadius = 28.dp,
+                    noiseFactor = 0f,
+                    fallbackTint = HazeTint(panelColor.copy(alpha = 0.96f)),
+                ),
+            )
         }
     }
     var devices by remember { mutableStateOf<List<AudioDeviceInfo>>(emptyList()) }
@@ -184,7 +197,7 @@ internal fun OutputShareMenu(
 
         AnimatedVisibility(
             visible = expanded,
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 58.dp, end = 22.dp),
+            modifier = Modifier.align(Alignment.TopEnd).topBarsPadding().padding(top = 58.dp, end = 22.dp),
             enter = fadeIn(tween(320)) + scaleIn(
                 initialScale = 0.82f,
                 transformOrigin = TransformOrigin(1f, 0f),
@@ -208,6 +221,7 @@ internal fun OutputShareMenu(
                 backdropCornerRadius = 28.dp,
                 refraction = 9.dp,
                 backdropFadeIn = true,
+                backdropReflect = 0f,
             ) {
                 Column(
                     Modifier

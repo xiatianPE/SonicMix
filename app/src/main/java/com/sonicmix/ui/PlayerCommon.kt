@@ -115,7 +115,7 @@ internal val LocalLiquidGlass = staticCompositionLocalOf<LiquidGlassSpec?> { nul
 /** 深色「纯黑 + 扁平炭灰大圆角卡片」模式（设置页）：开启后 [SurfacePanel] 不再画玻璃、描边和投影。 */
 internal val LocalFlatCards = staticCompositionLocalOf { false }
 /** 扁平卡片的圆角：参考图里的大圆角卡片。 */
-internal val FlatCardShape = RoundedCornerShape(28.dp)
+internal val FlatCardShape = RoundedCornerShape(16.dp)
 
 @Composable
 internal fun SurfacePanel(
@@ -128,6 +128,8 @@ internal fun SurfacePanel(
     backdropCornerRadius: androidx.compose.ui.unit.Dp = 20.dp,
     refraction: androidx.compose.ui.unit.Dp = 9.dp,
     backdropFadeIn: Boolean = false,
+    // 水面反射强度；大面板设 0，避免四角出现斜向折痕
+    backdropReflect: Float = 1f,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val liquid = LocalLiquidGlass.current
@@ -158,7 +160,7 @@ internal fun SurfacePanel(
                 .border(0.5.dp, Hairline.copy(alpha = 0.42f), shape)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         ) {
-            LiquidGlassBackdrop(liquid.state, liquid.style, cornerRadius = backdropCornerRadius, refraction = refraction, animated = false, fadeIn = backdropFadeIn)
+            LiquidGlassBackdrop(liquid.state, liquid.style, cornerRadius = backdropCornerRadius, refraction = refraction, animated = false, fadeIn = backdropFadeIn, reflect = backdropReflect)
             Column(Modifier.padding(contentPadding), content = content)
         }
     }
@@ -222,10 +224,10 @@ internal fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        SettingsIconBadge(icon, DeckB)
+        Icon(icon, null, tint = DeckA, modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-            Text(description, color = Muted, fontSize = 11.sp, lineHeight = 15.sp)
+            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+            Text(description, color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
         SonicSwitch(checked, onCheckedChange)
     }
@@ -255,10 +257,7 @@ internal fun <T> SettingsChoiceCards(options: List<ChoiceOption<T>>, selected: T
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { option ->
             val isSelected = option.value == selected
-            val shape = RoundedCornerShape(16.dp)
-            val borderColor by androidx.compose.animation.animateColorAsState(
-                if (isSelected) DeckA.copy(alpha = .60f) else Hairline, tween(200), label = "choice-border"
-            )
+            val shape = RoundedCornerShape(12.dp)
             val fillColor by androidx.compose.animation.animateColorAsState(
                 if (isSelected) DeckA.copy(alpha = .14f) else ChipFill, tween(200), label = "choice-fill"
             )
@@ -266,7 +265,6 @@ internal fun <T> SettingsChoiceCards(options: List<ChoiceOption<T>>, selected: T
                 Modifier.weight(1f).fillMaxHeight()
                     .clip(shape)
                     .background(fillColor)
-                    .border(1.dp, borderColor, shape)
                     .clickable { onSelect(option.value) }
                     .padding(horizontal = 6.dp, vertical = 13.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -293,19 +291,18 @@ internal fun <T> SettingsChoiceCards(options: List<ChoiceOption<T>>, selected: T
 @Composable
 internal fun ThemeModeSelector(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
     val options = listOf(
-        Triple(ThemeMode.SYSTEM, "跟随系统", Icons.Rounded.Smartphone),
-        Triple(ThemeMode.LIGHT, "浅色", Icons.Rounded.LightMode),
-        Triple(ThemeMode.DARK, "深色", Icons.Rounded.DarkMode),
+        Triple(ThemeMode.SYSTEM, "跟随系统", SettingsIcons.System),
+        Triple(ThemeMode.LIGHT, "浅色", SettingsIcons.Light),
+        Triple(ThemeMode.DARK, "深色", SettingsIcons.Dark),
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (mode, label, icon) ->
             val isSelected = mode == selected
-            val chipShape = RoundedCornerShape(16.dp)
+            val chipShape = RoundedCornerShape(12.dp)
             Column(
                 Modifier.weight(1f)
                     .clip(chipShape)
                     .background(if (isSelected) DeckA.copy(alpha = .14f) else ChipFill)
-                    .border(1.dp, if (isSelected) DeckA.copy(alpha = .55f) else Hairline, chipShape)
                     .clickable { onSelect(mode) }
                     .padding(vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -446,11 +443,20 @@ internal fun FlatCircleButton(
     Box(
         modifier.size(size)
             .clip(CircleShape)
-            .background(Color(0xFF0B0B0B), CircleShape)
-            .border(1.dp, Hairline, CircleShape)
+            .background(LocalSonicPalette.current.glassSolid, CircleShape)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription, tint = TextMain, modifier = Modifier.size(size * .5f))
+    }
+}
+
+/** 设置卡片标题：图标 + 文字。 */
+@Composable
+internal fun SettingsTitle(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
+    Row(Modifier.padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = DeckA, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(text, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
 }

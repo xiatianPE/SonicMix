@@ -1112,7 +1112,7 @@ fun SonicMixPlayerUi(
                     currentState.value?.let { shareTrackFile(context, it) }
                     showOutputDeviceMenu = false
                 },
-                modifier = Modifier.fillMaxSize().topBarsPadding(),
+                modifier = Modifier.fillMaxSize(),
                 hazeState = playerHazeState,
             )
             if (queueVisible) {
@@ -1390,7 +1390,7 @@ fun SonicMixPlayerUi(
             ) {
                 DeveloperScreen(
                     onBack = { showDeveloper = false },
-                    modifier = Modifier.ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = false, extras = animatedExtras, idle = current == null),
+                    modifier = Modifier.background(if (LocalSonicPalette.current.dark) Color.Black else Color(0xFFF2F2F7)),
                 )
             }
         }

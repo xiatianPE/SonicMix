@@ -64,11 +64,10 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
             .padding(horizontal = 20.dp)
     ) {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlassIconButton(Icons.Rounded.ArrowBack, "返回", onBack)
+            FlatCircleButton(Icons.Rounded.ArrowBack, "返回", onBack, size = 40.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text("开发者模式", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("DEVELOPER · AUDIO TUNING", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
             }
         }
 
@@ -88,7 +87,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
             Spacer(Modifier.height(4.dp))
             Text(
                 "0 dB 表示限幅器没动；越大说明被压得越狠。放歌时观察，一般想保持在 2 dB 以内。",
-                color = Muted, fontSize = 10.sp, lineHeight = 14.sp
+                color = Muted, fontSize = 12.sp, lineHeight = 17.sp
             )
         }
 
@@ -125,7 +124,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                     Text("按峰值限制提升", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
                     Text(
                         "开：峰值高的歌不会被抬过“天花板 + 限幅余量”，限幅器压得少，但这些歌调目标响度没用。关：永远按目标响度来，想多响有多响，由限幅器兜底（可能压得很明显）。限幅器关闭时这一项始终按“开”处理。",
-                        color = Muted, fontSize = 10.sp, lineHeight = 14.sp
+                        color = Muted, fontSize = 12.sp, lineHeight = 17.sp
                     )
                 }
                 SonicSwitch(checked = v.peakAwareBoost, onCheckedChange = { set(v.copy(peakAwareBoost = it)) })
@@ -164,7 +163,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                     Text("启用限幅器", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
                     Text(
                         "关闭后不做动态压缩，但仍会按混合后的峰值做即时静态衰减；每首歌也会按采样峰值限制增益，因此不会裸奔削波。动态大的歌曲可能会偏小声。",
-                        color = Muted, fontSize = 10.sp, lineHeight = 14.sp
+                        color = Muted, fontSize = 12.sp, lineHeight = 17.sp
                     )
                 }
                 SonicSwitch(checked = v.limiterEnabled, onCheckedChange = { set(v.copy(limiterEnabled = it)) })
@@ -178,7 +177,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
             DevDivider()
             Text(
                 "攻击由 1.5 ms 前瞻窗口内的峰值自动决定，不再使用独立攻击时间；深度压缩时释放会自适应延长至 200–300 ms。",
-                color = Muted, fontSize = 10.sp, lineHeight = 14.sp
+                color = Muted, fontSize = 12.sp, lineHeight = 17.sp
             )
             DevDivider()
             DevSlider("基础释放时间", "默认 100 ms；持续压缩较深时自动延长至 200–300 ms，降低泵感。",
@@ -206,7 +205,7 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
 @Composable
 private fun DevPanel(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(16.dp),
+        Modifier.fillMaxWidth().clip(FlatCardShape).background(LocalSonicPalette.current.glassSolid).padding(16.dp),
         content = content,
     )
 }
@@ -230,7 +229,7 @@ private fun DevSlider(
         Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.weight(1f))
         Text(format.format(value), color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
     }
-    Text(description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+    Text(description, color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
     Slider(
         value = value.coerceIn(range.start, range.endInclusive),
         onValueChange = { raw ->
