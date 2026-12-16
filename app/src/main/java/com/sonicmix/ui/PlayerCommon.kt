@@ -127,6 +127,7 @@ internal fun SurfacePanel(
     // 液态玻璃折射层的圆角必须和外框 shape 一致，否则大圆角面板的边缘会对不上
     backdropCornerRadius: androidx.compose.ui.unit.Dp = 20.dp,
     refraction: androidx.compose.ui.unit.Dp = 9.dp,
+    backdropFadeIn: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val liquid = LocalLiquidGlass.current
@@ -161,7 +162,7 @@ internal fun SurfacePanel(
                 .border(0.5.dp, Hairline, shape)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         ) {
-            LiquidGlassBackdrop(liquid.state, liquid.style, cornerRadius = backdropCornerRadius, refraction = refraction, animated = false)
+            LiquidGlassBackdrop(liquid.state, liquid.style, cornerRadius = backdropCornerRadius, refraction = refraction, animated = false, fadeIn = backdropFadeIn)
             Column(Modifier.padding(contentPadding), content = content)
         }
     }

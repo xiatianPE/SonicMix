@@ -6,6 +6,9 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -97,7 +100,7 @@ internal const val LiquidGlassAgsl = """
         // ───────── 水面反射 ─────────
         // 只保留镜像反射：周围内容上下翻转后带轻微波纹扰动，越靠边越强（菲涅尔）。
         float2 uvp = p / halfSize;                                   // -1..1，上方 y 为负
-        float depth = clamp((-sd) / max(edgeWidth * 1.6, 1.0), 0.0, 1.0); // 边缘 0 -> 内部 1
+        float depth = clamp((-sd) / max(edgeWidth * 1.15, 1.0), 0.0, 1.0); // 边缘 0 -> 内部 1
         float wave = 0.50 * sin(p.x * 0.060 + time * 1.10)
                    + 0.35 * sin(p.x * 0.037 - p.y * 0.050 + time * 0.80)
                    + 0.15 * sin(p.y * 0.110 + time * 1.40);
@@ -106,8 +109,8 @@ internal const val LiquidGlassAgsl = """
         float2 mp = float2(fragCoord.x + wave * 3.0, resolution.y - fragCoord.y + wave * 4.0);
         mp = clamp(mp, lo, hi);
         half4 mirrored = composable.eval(mp);
-        float fres = pow(1.0 - depth, 2.2);
-        color.rgb = mix(color.rgb, mirrored.rgb, half(clamp(fres * 0.34 * reflectStrength, 0.0, 0.6)));
+        float fres = pow(1.0 - depth, 1.7);
+        color.rgb = mix(color.rgb, mirrored.rgb, half(clamp(fres * 0.46 * reflectStrength, 0.0, 0.88)));
 
 
         // 全周边缘反射：不做方向性高光，只保留沿整个轮廓连续的 Fresnel 反射圈。
@@ -149,7 +152,23 @@ internal fun BoxScope.LiquidGlassBackdrop(
     animated: Boolean = true,
     /** 水面反射强度，1 为默认，0 关闭。 */
     reflect: Float = 1f,
+    /** 边缘扭曲强度（放大镜 + 色散）：1 为默认；顶部小按钮用 2 左右更明显。 */
+    distortion: Float = 1f,
+    /**
+     * true：面板刚出现时先用一层不透明的占位底色，等 Haze 取到背景、AGSL 着色器画出第一帧后再淡入玻璃，
+     * 避免“先透明/未折射的一帧 → 突然出现模糊折射”造成的整块闪一下（弹出面板用）。
+     */
+    fadeIn: Boolean = false,
 ) {
+    val appear = remember { Animatable(if (fadeIn) 0f else 1f) }
+    if (fadeIn) {
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            withFrameNanos { }
+            appear.animateTo(1f, tween(260))
+        }
+    }
+    val placeholder = LocalSonicPalette.current.glassSolid
     val shader = remember { if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LiquidGlassAgsl) else null }
     val timeState = remember { mutableFloatStateOf(waterClockSeconds()) }
     if (animated && shader != null) {
@@ -165,10 +184,16 @@ internal fun BoxScope.LiquidGlassBackdrop(
             }
         }
     }
-    Box(Modifier.matchParentSize()) {
+    Box(
+        Modifier.matchParentSize().drawBehind {
+            val a = appear.value
+            if (a < 1f) drawRect(placeholder.copy(alpha = (1f - a) * 0.85f))
+        }
+    ) {
         Box(
             Modifier.matchParentSize()
                 .graphicsLayer {
+                    alpha = appear.value
                     if (shader != null && Build.VERSION.SDK_INT >= 33) {
                         val w = size.width
                         val h = size.height
@@ -181,6 +206,7 @@ internal fun BoxScope.LiquidGlassBackdrop(
                             rim = 2.dp.toPx(),
                             time = timeState.floatValue,
                             reflect = reflect,
+                            distortion = distortion,
                         )
                     }
                 }
@@ -199,6 +225,7 @@ private fun liquidGlassEffect(
     rim: Float,
     time: Float,
     reflect: Float,
+    distortion: Float,
 ): androidx.compose.ui.graphics.RenderEffect? {
     if (w <= 1f || h <= 1f) return null
     // RenderEffect 创建时会快照 uniform，所以必须先设置再创建
@@ -206,8 +233,8 @@ private fun liquidGlassEffect(
     shader.setFloatUniform("cornerRadius", corner)
     shader.setFloatUniform("refraction", refraction)
     shader.setFloatUniform("edgeWidth", minOf(w, h) * 0.46f)
-    shader.setFloatUniform("dispersion", 1.7f)
-    shader.setFloatUniform("lens", 0.022f)
+    shader.setFloatUniform("dispersion", 1.7f * distortion)
+    shader.setFloatUniform("lens", (0.022f * distortion).coerceAtMost(0.12f))
     shader.setFloatUniform("rimWidth", rim)
     shader.setFloatUniform("rimIntensity", 0.20f)
     shader.setFloatUniform("time", time)

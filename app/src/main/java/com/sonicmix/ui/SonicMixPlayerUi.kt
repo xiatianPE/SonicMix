@@ -605,24 +605,19 @@ fun SonicMixPlayerUi(
                     }
                     itemsIndexed(filtered, key = { _, track -> track.id }) { _, track ->
                         val realIndex = indexById[track.id] ?: -1
-                        val isCurrentTrack = track.id == current?.id
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isCurrentTrack) DeckA.copy(alpha = .14f) else Color.Transparent)
-                                .clickable { if (realIndex >= 0) onSelect(realIndex) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Cover(track, 48.dp, corner = 12.dp)
-                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                Text(track.title, color = if (track.id == current?.id) DeckA else TextMain,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-                                Text(track.artist, color = Muted, fontSize = 12.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Text(bpmById[track.id]?.let { "$it BPM" } ?: time(track.durationMs), color = if (bpmById[track.id] != null) DeckB else Muted, fontSize = 10.sp)
-                        }
+                        LibraryTrackRow(
+                            track = track,
+                            isCurrent = track.id == current?.id,
+                            playlists = playlists,
+                            onClick = { if (realIndex >= 0) onSelect(realIndex) },
+                            onAddToPlaylist = { playlist ->
+                                val updated = playlists.map { item ->
+                                    if (item.id == playlist.id) item.copy(trackIds = (item.trackIds + track.id).distinct()) else item
+                                }
+                                playlists = updated
+                                PlaylistStore.save(context, updated)
+                            },
+                        )
                     }
                 }
                 }

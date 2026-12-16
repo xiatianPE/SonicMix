@@ -127,6 +127,9 @@ internal fun LiquidGlassIconButton(
     tint: Color = Color.Unspecified,
     enabled: Boolean = true,
     iconSize: androidx.compose.ui.unit.Dp = 21.dp,
+    refraction: androidx.compose.ui.unit.Dp = 9.dp,
+    distortion: Float = 1f,
+    reflect: Float = 1f,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -144,7 +147,7 @@ internal fun LiquidGlassIconButton(
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        LiquidGlassBackdrop(hazeState, hazeStyle)
+        LiquidGlassBackdrop(hazeState, hazeStyle, refraction = refraction, reflect = reflect, distortion = distortion)
         Icon(
             icon,
             contentDescription = contentDescription,

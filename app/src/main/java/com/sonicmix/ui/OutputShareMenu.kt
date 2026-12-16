@@ -207,6 +207,7 @@ internal fun OutputShareMenu(
                 elevation = 14.dp,
                 backdropCornerRadius = 28.dp,
                 refraction = 9.dp,
+                backdropFadeIn = true,
             ) {
                 Column(
                     Modifier

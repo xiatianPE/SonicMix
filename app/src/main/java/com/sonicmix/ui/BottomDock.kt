@@ -161,6 +161,7 @@ internal fun SharedTransitionScope.BottomDock(
                     contentDescription = "设置",
                     onClick = onOpenSettings,
                     size = 52.dp,
+                    refraction = 14.dp, distortion = 2.3f, reflect = 1.9f,
                 )
                 if (current != null) {
                     val capsuleShape = RoundedCornerShape(50)
@@ -340,6 +341,7 @@ internal fun SharedTransitionScope.BottomDock(
                             onOpenSearch()
                         },
                         size = 52.dp,
+                    refraction = 14.dp, distortion = 2.3f, reflect = 1.9f,
                     )
                 }
             }
