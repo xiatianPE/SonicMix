@@ -60,8 +60,7 @@ internal fun rememberOverlayState(): OverlayState {
     val showLyrics = rememberSaveable { mutableStateOf(false) }
     return remember {
         OverlayState(
-            query, showSearch, showNowPlaying, showSettings, showDeveloper, showPlaylists,
-            selectedPlaylistId, showCreatePlaylist, showAddTracks, renamingPlaylistId, playlistName, showLyrics,
+            query, showSearch, showNowPlaying, showSettings, showDeveloper, showLyrics,
         )
     }
 }
