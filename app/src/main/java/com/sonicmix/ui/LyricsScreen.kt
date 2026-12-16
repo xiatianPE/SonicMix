@@ -560,28 +560,12 @@ private fun LyricsLineItem(
                 textAlign = if (line.alignEnd) TextAlign.End else null,
             )
         }
-        AnimatedVisibility(
-            visible = showTranslation && line.translatedText.isNotBlank(),
-            enter = fadeIn(tween(260, easing = FastOutSlowInEasing)) +
-                expandVertically(
-                    expandFrom = Alignment.Top,
-                    animationSpec = tween(280, easing = FastOutSlowInEasing),
-                ) +
-                slideInVertically(
-                    initialOffsetY = { it / 3 },
-                    animationSpec = tween(280, easing = FastOutSlowInEasing),
-                ),
-            exit = fadeOut(tween(150)) +
-                shrinkVertically(
-                    shrinkTowards = Alignment.Top,
-                    animationSpec = tween(190, easing = FastOutSlowInEasing),
-                ) +
-                slideOutVertically(
-                    targetOffsetY = { -it / 6 },
-                    animationSpec = tween(190, easing = FastOutSlowInEasing),
-                ),
-            label = "lyric-translation-transition",
-        ) {
+        if (line.translatedText.isNotBlank()) {
+            val translationAlpha by animateFloatAsState(
+                targetValue = if (showTranslation && line.translatedText.isNotBlank()) 1f else 0f,
+                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                label = "lyric-translation-alpha",
+            )
             val sweep = translationSweep.value.coerceIn(0f, 1f)
             val translationBright = bright.copy(alpha = .78f)
             val translationDim = bright.copy(alpha = .38f)
@@ -608,7 +592,9 @@ private fun LyricsLineItem(
                     fontWeight = FontWeight.Medium,
                 ),
                 textAlign = if (line.alignEnd) TextAlign.End else null,
-                modifier = Modifier.padding(top = 4.dp).then(
+                modifier = Modifier
+                    .graphicsLayer { alpha = translationAlpha }
+                    .padding(top = 4.dp).then(
                     if (line.alignEnd) Modifier.fillMaxWidth() else Modifier
                 ).then(
                     // 逐字行整体不随行变暗，译文要自己跟着明暗走
