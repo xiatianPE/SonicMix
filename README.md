@@ -94,3 +94,11 @@ The workflow checks out the committed wrapper, installs JDK 17, Android SDK Plat
 13. With output unavailable, verify the library and full player show “音频输出不可用 · 点击重试”; tap “点击重试” and confirm the existing track resumes without restarting the app.
 14. Repeat a route failure while paused; confirm recovery does not unpause playback. Stop/release during backoff and confirm the recovery thread does not reopen the stream afterward.
 15. Verify the Oboe data callback remains free of JNI, locks, logging and heap allocation; confirm RingBuffer producer/consumer ownership and generation-based clear behavior remain unchanged.
+
+## License and third-party notices
+
+SonicMix's original code is licensed under the [Apache License 2.0](LICENSE).
+Third-party libraries and tools retain their own licenses and attribution
+requirements; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The notice
+inventory is based on declared dependencies and must be completed against the
+resolved release runtime dependency graph before binary redistribution.
