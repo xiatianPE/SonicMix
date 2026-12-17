@@ -2,6 +2,12 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.github.jk1.dependency-license-report")
+}
+
+licenseReport {
+    // Only report libraries that are actually packaged in the release app.
+    configurations = arrayOf("releaseRuntimeClasspath")
 }
 
 val releaseKeystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
