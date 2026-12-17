@@ -85,6 +85,9 @@ jobs:
       - name: Verify audio output recovery invariants
         run: python3 scripts/verify_audio_recovery.py
 
+      - name: Generate third-party dependency license inventory
+        run: ./gradlew --no-daemon --no-parallel generateLicenseReport
+
       - name: Build debug, release APK and Android App Bundle
         env:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
@@ -116,6 +119,15 @@ jobs:
             app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload third-party license inventory
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: SonicMix-third-party-license-report-${{ github.sha }}
+          path: build/reports/dependency-license/
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload native build reports
         if: always()
