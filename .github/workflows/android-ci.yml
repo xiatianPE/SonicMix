@@ -1,4 +1,4 @@
-name: Android CI
+name: Android 自动构建与检查
 
 on:
   push:
@@ -11,33 +11,33 @@ permissions:
   contents: read
 
 concurrency:
-  # Push and pull_request events for the same branch share one runner slot.
+  # 同一分支的 push 和 pull_request 共用一个运行名额。
   group: android-ci-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build debug and release artifacts
+    name: 构建并检查安装包
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: 检出代码
         uses: actions/checkout@v5
 
-      - name: Set up JDK 17
+      - name: 配置 JDK 17
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Gradle cache
+      - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set up Android SDK
+      - name: 配置 Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
 
-      - name: Install missing Android SDK, NDK and CMake components
+      - name: 安装缺少的 Android SDK、NDK 和 CMake 组件
         shell: bash
         run: |
           packages=(
@@ -56,10 +56,10 @@ jobs:
           if (( ${#missing[@]} > 0 )); then
             sdkmanager --install "${missing[@]}"
           else
-            echo "All required Android SDK components are already installed."
+            echo "所需的 Android SDK 组件均已安装。"
           fi
 
-      - name: Prepare release signing key
+      - name: 准备 Release 签名密钥
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
@@ -68,12 +68,12 @@ jobs:
         shell: bash
         run: |
           if [[ -z "$SIGNING_KEYSTORE_BASE64" && -z "$SIGNING_KEY_ALIAS" && -z "$SIGNING_STORE_PASSWORD" && -z "$SIGNING_KEY_PASSWORD" ]]; then
-            echo "Signing secrets unavailable; release artifacts will be unsigned (for example, forked pull requests)."
+            echo "未配置签名密钥；Release 安装包将不签名（例如来自 Fork 的拉取请求）。"
             exit 0
           fi
 
           if [[ -z "$SIGNING_KEYSTORE_BASE64" || -z "$SIGNING_KEY_ALIAS" || -z "$SIGNING_STORE_PASSWORD" || -z "$SIGNING_KEY_PASSWORD" ]]; then
-            echo "::error::Release signing secrets are incomplete."
+            echo "::error::Release 签名配置不完整。"
             exit 1
           fi
 
@@ -82,24 +82,30 @@ jobs:
           test -s "$KEYSTORE_PATH"
           echo "SIGNING_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
-      - name: Verify audio output recovery invariants
+      - name: 检查音频输出恢复逻辑
         run: python3 scripts/verify_audio_recovery.py
 
-      - name: Build debug, release APK and Android App Bundle
+      - name: 生成第三方依赖许可证清单
+        run: ./gradlew --no-daemon --no-parallel :app:generateLicenseReport
+
+      - name: 构建 Debug、Release APK 和 AAB
         env:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease
 
-      - name: Report release artifact sizes
-        run: |
-          echo "Release APK:"
-          stat -c '%n %s bytes' app/build/outputs/apk/release/*.apk
-          echo "Release AAB:"
-          stat -c '%n %s bytes' app/build/outputs/bundle/release/*.aab
+      - name: 检查安装包内的第三方许可证和声明
+        run: python3 scripts/verify_third_party_licenses.py
 
-      - name: Upload debug APK
+      - name: 输出 Release 安装包大小
+        run: |
+          echo "Release APK："
+          stat -c '%n %s 字节' app/build/outputs/apk/release/*.apk
+          echo "Release AAB："
+          stat -c '%n %s 字节' app/build/outputs/bundle/release/*.aab
+
+      - name: 上传 Debug APK
         uses: actions/upload-artifact@v5
         with:
           name: SonicMix-app-debug-${{ github.sha }}
@@ -107,7 +113,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload release APK and AAB
+      - name: 上传 Release APK 和 AAB
         uses: actions/upload-artifact@v5
         with:
           name: SonicMix-release-${{ github.sha }}
@@ -117,7 +123,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload native build reports
+      - name: 上传第三方许可证报告
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: SonicMix-third-party-license-report-${{ github.sha }}
+          path: app/build/reports/dependency-license/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: 上传原生构建报告
         if: always()
         uses: actions/upload-artifact@v5
         with:

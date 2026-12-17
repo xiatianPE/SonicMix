@@ -1,94 +1,135 @@
 # SonicMix
 
-SonicMix is an Android local-music-player project targeting Android 10 (API 29) and newer. It uses MediaStore for the library, two MediaCodec decoder decks, and Oboe for native 48 kHz stereo output.
+<p align="center">
+  <strong>面向本地音乐的 Android 播放器</strong><br>
+  基于 Kotlin、Jetpack Compose、MediaCodec 与原生 PCM 音频引擎构建
+</p>
 
-## Toolchain
+SonicMix 是一个专注于本地曲库、流畅播放和无缝混音体验的 Android 音乐播放器。项目以本地音乐文件为核心，通过 MediaStore 管理曲库，使用双路 MediaCodec 解码，并由原生音频引擎完成混音与输出。
 
-- JDK 17
-- Android SDK Platform 35 / Build Tools 35.0.0
-- Android NDK 27.2.12479018
-- CMake 3.22.1
-- Committed Gradle Wrapper: Gradle 8.9
+- **系统要求：** Android 10（API 29）及以上
+- **界面：** Kotlin + Jetpack Compose
+- **解码：** Android MediaCodec，双 Deck 解码
+- **音频输出：** Oboe、AAudio、AudioTrack
+- **音频处理：** PCM 混音、采样率转换、响度增益与前瞻限幅
+- **许可证：** 项目自有代码采用 Apache License 2.0，第三方组件遵循各自许可证
 
-## Oboe dependency: Prefab only
+## 功能与架构
 
-This repository uses **one Oboe integration route**: the Maven Prefab package declared in `app/build.gradle.kts`:
+### 本地曲库与播放
+
+- 通过 MediaStore 扫描和管理设备中的本地音乐。
+- 使用双路 MediaCodec 解码，为切歌和双曲混音提供基础。
+- 支持内嵌标签读取、歌词解析和曲目信息管理。
+- 播放队列、播放状态与会话恢复由独立组件管理。
+
+### AutoMix 与音频处理
+
+- 双 Deck PCM 音频链路，支持两首曲目同时参与混音。
+- 根据曲目分析结果规划过渡，并使用等功率交叉淡化。
+- 支持 PCM 16-bit、Float 和打包 24-bit 解码输出。
+- 单声道转立体声、多声道下混，以及带状态的窗函数 Sinc 重采样。
+- 立体声联动的前瞻限幅器，预分配处理缓冲区，避免实时音频路径分配和加锁。
+
+### 液态玻璃界面与歌词
+
+- 使用 Jetpack Compose 构建播放器和设置界面。
+- 播放界面、动态封面和歌词动效采用独立 UI 组件。
+- 支持内嵌歌词、逐字歌词及 TTML 歌词解析。
+- 界面效果以清晰、克制和播放过程中的连贯性为目标。
+
+## 音频链路
+
+`MediaCodecDeck` → 每个 Deck 独立的无锁 SPSC PCM 环形缓冲区 → `PrototypeMixer` → `PrototypeGainLimiter` → 当前输出后端。
+
+- 每个解码协程是对应环形缓冲区唯一的生产者。
+- Oboe / AAudio 回调负责消费 PCM；AudioTrack 使用独立的高优先级拉取线程。
+- 环形缓冲区通过 generation / acknowledgement 握手机制清理，避免旧解码数据重新写入。
+- 原生实时回调及共享渲染路径不执行 JNI 调用、加锁、日志输出或堆内存分配。
+- 输出路由由 `PlaybackAudioRouter` 统一管理；请求的 AAudio 或 AudioTrack 后端无法启动时，会尝试回退到 Oboe。
+
+更多实现说明见 [音频引擎说明](AUDIO_ENGINE_PROTOTYPE.md)。
+
+## 开发环境
+
+| 工具 | 版本 |
+| --- | --- |
+| JDK | 17 |
+| Android SDK Platform | 35 |
+| Android Build Tools | 35.0.0 |
+| Android NDK | 27.2.12479018 |
+| CMake | 3.22.1 |
+| Gradle Wrapper | 8.9 |
+
+### Oboe 的接入方式
+
+项目只使用 Maven Prefab 方式引入 Oboe，在 `app/build.gradle.kts` 中声明：
 
 ```kotlin
 implementation("com.google.oboe:oboe:1.9.3")
 ```
 
-Prefab is enabled with `android.buildFeatures.prefab = true`, and CMake resolves it using `find_package(oboe REQUIRED CONFIG)`. Do not add an Oboe Git submodule or build a second copy from `third_party/oboe`; the two approaches must not be mixed.
+启用 `android.buildFeatures.prefab = true` 后，由 CMake 的 `find_package(oboe REQUIRED CONFIG)` 查找依赖。不要再添加 Oboe Git 子模块，也不要在 `third_party/oboe` 中重复构建另一份源码。
 
-No `.gitmodules` file is required. The current FIR resampler is implemented in Kotlin and does not introduce SoundTouch or SpeexDSP source dependencies.
+实验性的 AAudio 后端使用 Android NDK 提供的 `<aaudio/AAudio.h>` 和系统 `aaudio` 库，不额外下载或引入第三方库。当前 FIR 重采样器由 Kotlin 实现，没有引入 SoundTouch 或 SpeexDSP 源码依赖。
 
-## Build
+## 构建项目
 
-Linux / macOS:
+Linux / macOS：
 
 ```bash
 ./gradlew --no-daemon assembleDebug assembleRelease bundleRelease
 ```
 
-Before each repair commit, run the same full command; do not keep a commit whose build or CI is red.
-
-Windows:
+Windows：
 
 ```bat
 gradlew.bat --no-daemon assembleDebug
 ```
 
-The Gradle Wrapper files are committed at:
-
-- `gradlew`
-- `gradlew.bat`
-- `gradle/wrapper/gradle-wrapper.jar`
-- `gradle/wrapper/gradle-wrapper.properties`
-
-If the wrapper must be regenerated after changing the Gradle version, use a local Gradle installation once, then commit all wrapper files:
+项目已提交 Gradle Wrapper 文件。若调整 Gradle 版本，应重新生成并一并提交 Wrapper 文件：
 
 ```bash
 gradle wrapper --gradle-version 8.9
 git add gradlew gradlew.bat gradle/wrapper
-git commit -m "Update Gradle wrapper"
+git commit -m "更新 Gradle Wrapper"
 ```
 
-## CI
+## 自动构建与检查
 
-GitHub Actions workflow: `.github/workflows/android-ci.yml`.
+工作流位于 `.github/workflows/android-ci.yml`。GitHub Actions 会自动：
 
-The workflow checks out the committed wrapper, installs JDK 17, Android SDK Platform 35, NDK 27.2.12479018 and CMake 3.22.1, runs `python3 scripts/verify_audio_recovery.py`, then runs `./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease`. It does not install a separate Gradle distribution or generate a wrapper during CI. A successful run uploads the debug APK, release APK and AAB as Actions artifacts.
+1. 检出代码并配置 JDK 17、Android SDK、NDK 和 CMake。
+2. 检查音频输出恢复相关的源码约束。
+3. 生成 Release 运行时依赖的第三方许可证报告。
+4. 构建 Debug APK、Release APK 和 Android App Bundle（AAB）。
+5. 检查安装包中是否包含要求的许可证文本、NOTICE、Public Suffix List 数据和登记的原生库。
+6. 上传安装包及构建、许可证检查报告。
 
-## Audio pipeline notes
+CI 使用仓库提交的 Gradle Wrapper，不会在流水线中另行安装 Gradle 发行版或重新生成 Wrapper。构建成功不代表所有设备上的音频路由和蓝牙行为均已完成实机验证。
 
-- Each MediaCodec decoder coroutine is the sole producer for its deck's lock-free SPSC ring.
-- The Oboe data callback is the sole consumer. It does not allocate, lock, log or call JNI.
-- JNI receives a reused direct `ByteBuffer`; the previous `FloatArray` pin/copy path is removed.
-- Decoder output supports PCM 16-bit, float and packed 24-bit. Channel conversion folds mono to stereo and downmixes multichannel layouts.
-- A stateful 32-tap windowed-sinc FIR converts decoded PCM to 48 kHz. Its phase and history are retained between MediaCodec output buffers.
-- The output bus has a stereo-linked 5 ms look-ahead limiter with instant attack and an 80 ms release.
-- Ring-buffer underruns are counted in native code and periodically logged from the Kotlin control thread.
-- Audio focus supports pause, duck and resume. Becoming-noisy pauses playback; audio-device changes request an Oboe stream restart.
-- The native `engineEnabled_` flag records expected-running intent. Only an explicit `stop()` clears it; a failed open or restart schedules recovery instead of disabling future retries.
-- The dedicated recovery thread retries indefinitely with exponential backoff from 200 ms up to 2 s. After five consecutive failures it reports output unavailable, but keeps retrying; a successful open resets the failure counter.
-- Recovery state is sent to Kotlin from the recovery thread through JNI. The recovery thread attaches to the JVM as needed and detaches afterward. The Oboe data callback never calls JNI, allocates, locks or logs.
-- Kotlin checks `nativeGetStreamState()` before play/resume. Only Oboe `Starting` and `Started` are accepted; any other state triggers a start/restart on `Dispatchers.IO`. If recovery remains unavailable, the library and full player show `音频输出不可用 · 点击重试`.
-- `scripts/verify_audio_recovery.py` is an automatically run source-level regression check for retry intent, capped backoff, JNI thread attachment, play/resume state checks, UI retry wiring, real-time callback restrictions and the RingBuffer generation handshake.
+## 实机验证建议
 
-## Real-device validation checklist
+发布前建议在扬声器、有线耳机和蓝牙设备上检查：
 
-1. Play 44.1 kHz, 48 kHz and 96 kHz stereo files; verify stable pitch, speed and no clicks at format boundaries.
-2. Play a mono file; confirm identical centered output on left and right.
-3. Play 5.1 / 7.1 files if available; confirm center/surround fold-down and no clipping.
-4. Test 16-bit PCM, float PCM and packed 24-bit PCM decoder outputs where device codecs expose them.
-5. Play at least one FLAC, one OGG and one AAC file.
-6. Seek / change tracks repeatedly while both decks are active; check that no old decoder continues writing into the new track's ring.
-7. Raise CPU load and verify underrun logs; confirm playback recovers without crashes.
-8. Mix both decks at high gain and verify the output stays below the limiter ceiling without hard-clamp distortion.
-9. While playing, trigger another app's audio focus gain, transient loss and duck request; verify pause, resume and duck behavior.
-10. Unplug wired headphones, connect/disconnect Bluetooth and switch Bluetooth routes; verify pause on becoming-noisy and automatic Oboe stream recovery.
-11. Lock/unlock the device and background/foreground the app; verify playback and focus state remain coherent.
-12. While playing, disconnect the active output route or disable Bluetooth. Confirm playback position is held, automatic recovery retries continue, and successful recovery resumes from the held position.
-13. With output unavailable, verify the library and full player show “音频输出不可用 · 点击重试”; tap “点击重试” and confirm the existing track resumes without restarting the app.
-14. Repeat a route failure while paused; confirm recovery does not unpause playback. Stop/release during backoff and confirm the recovery thread does not reopen the stream afterward.
-15. Verify the Oboe data callback remains free of JNI, locks, logging and heap allocation; confirm RingBuffer producer/consumer ownership and generation-based clear behavior remain unchanged.
+- 44.1 kHz、48 kHz、96 kHz 及更高采样率音频的音高、速度和稳定性。
+- 单声道、多声道以及 PCM 16-bit、Float、打包 24-bit 输出。
+- FLAC、OGG、AAC 等常见格式的播放。
+- 连续切歌、拖动进度、暂停恢复、单曲循环和 AutoMix 过渡。
+- Oboe、AAudio、AudioTrack 之间的切换，以及设备断开后的恢复。
+- 音频焦点变化、其他应用抢占、降低音量和恢复播放。
+- 高峰值音频下的限幅表现，以及不同响度曲目之间的音量一致性。
+- 输出不可用时的提示、手动重试，以及暂停状态下恢复不会意外开始播放。
+
+CI 通过只能说明自动化检查和构建步骤成功，不能代替上述真机测试。
+
+## 许可证与第三方声明
+
+SonicMix 自有代码采用 [Apache License 2.0](LICENSE)。
+
+第三方库、构建工具及相关资源仍归各自作者所有，并遵循其各自许可证和署名要求。请阅读：
+
+- [第三方依赖版本清单](THIRD_PARTY_DEPENDENCIES.md)
+- [第三方版权与许可证声明](THIRD_PARTY_NOTICES.md)
+
+第三方声明也会随应用安装包一同分发。新增依赖、复制或改编第三方代码、加入素材或二进制文件时，请先确认来源与许可证，并补充对应声明。

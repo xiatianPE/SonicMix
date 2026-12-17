@@ -10,10 +10,11 @@ AAudioOutput::~AAudioOutput() {
     close();
 }
 
-bool AAudioOutput::open(int32_t requestedSampleRate,
+bool AAudioOutput::open(int32_t requestedSampleRate, int32_t requestedDeviceId,
                         PullPcmCallback pull,
                         void* context) noexcept {
     close();
+    errorCode_.store(0, std::memory_order_release);
     if (pull == nullptr) return false;
 
     AAudioStreamBuilder* builder = nullptr;
@@ -30,6 +31,9 @@ bool AAudioOutput::open(int32_t requestedSampleRate,
     AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
     if (requestedSampleRate > 0) {
         AAudioStreamBuilder_setSampleRate(builder, requestedSampleRate);
+    }
+    if (requestedDeviceId >= 0) {
+        AAudioStreamBuilder_setDeviceId(builder, requestedDeviceId);
     }
     AAudioStreamBuilder_setDataCallback(builder, &AAudioOutput::onAudioReady, this);
     AAudioStreamBuilder_setErrorCallback(builder, &AAudioOutput::onErrorAfterClose, this);
@@ -63,10 +67,14 @@ bool AAudioOutput::start() noexcept {
 }
 
 bool AAudioOutput::isRunning() const noexcept {
-    if (stream_ == nullptr) return false;
+    if (stream_ == nullptr || hasError()) return false;
     const aaudio_stream_state_t state = AAudioStream_getState(stream_);
     return state == AAUDIO_STREAM_STATE_STARTING ||
            state == AAUDIO_STREAM_STATE_STARTED;
+}
+
+bool AAudioOutput::hasError() const noexcept {
+    return errorCode_.load(std::memory_order_acquire) != 0;
 }
 
 void AAudioOutput::pause() noexcept {
@@ -103,6 +111,19 @@ int32_t AAudioOutput::latencyFrames() const noexcept {
         queuedFrames, static_cast<int64_t>(INT_MAX)));
 }
 
+int32_t AAudioOutput::deviceId() const noexcept {
+    return stream_ != nullptr ? AAudioStream_getDeviceId(stream_) : -1;
+}
+
+void AAudioOutput::setBluetoothOutput(bool enabled) noexcept {
+    if (stream_ == nullptr) return;
+    const int32_t burst = AAudioStream_getFramesPerBurst(stream_);
+    const int32_t capacity = AAudioStream_getBufferCapacityInFrames(stream_);
+    if (burst <= 0 || capacity <= 0) return;
+    const int32_t bursts = enabled ? 16 : 4;
+    (void)AAudioStream_setBufferSizeInFrames(stream_, std::min(burst * bursts, capacity));
+}
+
 int32_t AAudioOutput::underrunCount() const noexcept {
     return stream_ != nullptr ? AAudioStream_getXRunCount(stream_) : -1;
 }
@@ -134,8 +155,10 @@ aaudio_data_callback_result_t AAudioOutput::onAudioReady(
 }
 
 void AAudioOutput::onErrorAfterClose(
-    AAudioStream*, void*, aaudio_result_t) noexcept {
-    // Stream recovery is owned by PlaybackAudioRouter on a non-audio thread.
+    AAudioStream*, void* userData, aaudio_result_t error) noexcept {
+    // Publish only an atomic error; recovery runs on the controller IO thread.
+    auto* self = static_cast<AAudioOutput*>(userData);
+    if (self != nullptr) self->errorCode_.store(static_cast<int32_t>(error), std::memory_order_release);
 }
 
 } // namespace sonicmix::audio

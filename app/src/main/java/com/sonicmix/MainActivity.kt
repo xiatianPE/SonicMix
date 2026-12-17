@@ -99,6 +99,10 @@ class MainActivity : ComponentActivity() {
             val deckBPositionState = remember(serviceState) {
                 serviceState.map { it.deckBPositionMs }.distinctUntilChanged()
             }.collectAsState(initial = serviceState.value.deckBPositionMs)
+            // 歌词页播放键单独订阅播放/暂停状态，避免被进度快照的 distinctUntilChanged 链路影响。
+            val lyricPlaybackState = remember(serviceState) {
+                serviceState.map { it.isPlaying }.distinctUntilChanged()
+            }.collectAsState(initial = serviceState.value.isPlaying)
             val positionProvider = remember(positionState) { { positionState.value } }
             val deckBPositionProvider = remember(deckBPositionState) { { deckBPositionState.value } }
             com.sonicmix.ui.SonicMixPlayerUi(
@@ -109,6 +113,7 @@ class MainActivity : ComponentActivity() {
                 loudnessDone = state.loudnessDone,
                 loudnessTotal = state.loudnessTotal,
                 isPlaying = state.isPlaying,
+                lyricPlaybackState = lyricPlaybackState,
                 isMixing = state.isMixing,
                 positionMs = positionProvider,
                 deckBPositionMs = deckBPositionProvider,
@@ -118,15 +123,22 @@ class MainActivity : ComponentActivity() {
                 status = state.status,
                 bpmById = state.bpmById,
                 bpmAnalyzing = state.bpmAnalyzing,
-                smartDjEnabled = state.smartDjEnabled,
+                bpmAnalysisDone = state.bpmAnalysisDone,
+                bpmAnalysisTotal = state.bpmAnalysisTotal,
+                bpmAnalysisFound = state.bpmAnalysisFound,
+                bpmAnalysisRunning = state.bpmAnalysisRunning,
+                playbackMode = state.playbackMode,
                 autoMixEnabled = state.autoMixEnabled,
                 activeDeck = state.activeDeck,
                 displayOrder = state.displayOrder,
-                onToggleSmartDJ = c::setSmartDJ,
+                onPlaybackModeChange = c::setPlaybackMode,
                 onSelect = c::selectTrack,
-                onPlayPlaylist = c::playPlaylist,
+                onPlayQueueItem = c::playQueueItem,
+                onMoveQueueItem = c::moveQueueItem,
+                onClearQueue = c::clearUpcomingQueue,
                 onPrevious = c::previousAction,
-                onSeek = { targetMs -> c.seekToPosition(targetMs + state.progressOriginMs) },
+                // 界面上的进度本身就是歌曲内的绝对位置，跳转目标不能再叠加 progressOriginMs
+                onSeek = { targetMs -> c.seekToPosition(targetMs) },
                 onCrossfadeChange = c::setManualCrossfade,
                 onTransitionSecondsChange = c::setTransitionSeconds,
                 onNext = c::nextAction,
@@ -134,6 +146,7 @@ class MainActivity : ComponentActivity() {
                 onAutoMixChange = c::setAutoMix,
                 onRetryAudioOutput = c::retryAudioOutput,
                 onRefresh = c::scanMusic,
+                onAnalyzeBpm = c::analyzeBpm,
             )
         }
     }
@@ -161,7 +174,7 @@ class MainActivity : ComponentActivity() {
         when (requestCode) {
             REQUEST_AUDIO -> {
                 if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-                    c.scanMusic()
+                    if (!c.hasTracks()) c.scanMusic()
                     if (grantResults.getOrNull(1) == PackageManager.PERMISSION_GRANTED) c.onNotificationPermissionGranted()
                 } else {
                     c.setStatusText("没有音乐读取权限")

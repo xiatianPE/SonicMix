@@ -41,7 +41,7 @@ AudioEngine::~AudioEngine(){stop();}
 void AudioEngine::pullThunk(void* context,float* output,int32_t frames) noexcept {
  if(context)static_cast<AudioEngine*>(context)->render(output,frames);
 }
-bool AudioEngine::start(int32_t requestedRate){
+bool AudioEngine::start(int32_t requestedRate,int32_t deviceId){
  std::lock_guard<std::mutex> lock(outputMutex_);
  if(output_ && output_->isRunning())return true;
  if(output_){output_->close();output_.reset();}
@@ -50,14 +50,23 @@ bool AudioEngine::start(int32_t requestedRate){
  paused_.store(true,std::memory_order_release);
  output_.reset(new(std::nothrow) sonicmix::audio::OboeAudioOutput());
  if(!output_)return false;
- if(!output_->open(requestedRate,&AudioEngine::pullThunk,this)||!output_->start()){
+ if(!output_->open(requestedRate,deviceId,&AudioEngine::pullThunk,this)){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
- sampleRate_.store(output_->actualFormat().sampleRate,std::memory_order_release);
- limiter_.setSampleRate(output_->actualFormat().sampleRate);
- return sampleRate()>0;
+ const int32_t actualRate=output_->actualFormat().sampleRate;
+ if(actualRate<=0){
+  output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
+ }
+ mixer_.setSampleRate(actualRate);
+ limiter_.setSampleRate(actualRate);
+ if(!output_->start()){
+  output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
+ }
+ output_->setBluetoothOutput(bluetoothOutput_.load(std::memory_order_acquire));
+ sampleRate_.store(actualRate,std::memory_order_release);
+ return true;
 }
-bool AudioEngine::startAAudio(int32_t requestedRate){
+bool AudioEngine::startAAudio(int32_t requestedRate,int32_t deviceId){
  std::lock_guard<std::mutex> lock(outputMutex_);
  if(output_ && output_->isRunning())return true;
  if(output_){output_->close();output_.reset();}
@@ -66,52 +75,108 @@ bool AudioEngine::startAAudio(int32_t requestedRate){
  paused_.store(true,std::memory_order_release);
  output_.reset(new(std::nothrow) sonicmix::audio::AAudioOutput());
  if(!output_)return false;
- if(!output_->open(requestedRate,&AudioEngine::pullThunk,this)||!output_->start()){
+ if(!output_->open(requestedRate,deviceId,&AudioEngine::pullThunk,this)){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
- sampleRate_.store(output_->actualFormat().sampleRate,std::memory_order_release);
- limiter_.setSampleRate(output_->actualFormat().sampleRate);
- return sampleRate()>0;
+ const int32_t actualRate=output_->actualFormat().sampleRate;
+ if(actualRate<=0){
+  output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
+ }
+ mixer_.setSampleRate(actualRate);
+ limiter_.setSampleRate(actualRate);
+ if(!output_->start()){
+  output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
+ }
+ output_->setBluetoothOutput(bluetoothOutput_.load(std::memory_order_acquire));
+ sampleRate_.store(actualRate,std::memory_order_release);
+ return true;
 }
 bool AudioEngine::startAudioTrack(int32_t rate){
  if(rate<=0)return false;stop();
  sumSqMicro_.store(0,std::memory_order_relaxed);samples_.store(0,std::memory_order_relaxed);
  peak_.store(0,std::memory_order_relaxed);outputFrames_.store(0,std::memory_order_relaxed);limiter_.reset();
- sampleRate_.store(rate,std::memory_order_release);limiter_.setSampleRate(rate);paused_.store(true,std::memory_order_release);return true;
+ sampleRate_.store(rate,std::memory_order_release);mixer_.setSampleRate(rate);limiter_.setSampleRate(rate);paused_.store(true,std::memory_order_release);return true;
 }
 void AudioEngine::stop(){
  std::lock_guard<std::mutex> lock(outputMutex_);
  paused_.store(true,std::memory_order_release);sampleRate_.store(0,std::memory_order_release);
  if(output_){output_->stop();output_->close();output_.reset();}
 }
-bool AudioEngine::push(int deck,const float* pcm,uint32_t frames) noexcept{return deck>=0&&deck<2&&decks_[deck].write(pcm,frames);}
+bool AudioEngine::push(int deck,const float* pcm,uint32_t frames) noexcept{
+ if(deck<0||deck>1||!pcm||!frames)return false;
+ const int32_t configuredRate=sampleRate();
+ const uint32_t rate=static_cast<uint32_t>(configuredRate>0?configuredRate:48'000);
+ if(rate>0){
+  const uint32_t limit=std::min<uint32_t>(CAP,rate*7u/10u);
+  const uint32_t available=std::min<uint32_t>(limit,decks_[deck].available());
+  if(frames>limit-available)return false;
+ }
+ return decks_[deck].write(pcm,frames);
+}
 void AudioEngine::clearDeck(int deck) noexcept{if(deck>=0&&deck<2)decks_[deck].clear();}
 int32_t AudioEngine::sampleRate() const noexcept{return sampleRate_.load(std::memory_order_acquire);}
 bool AudioEngine::isStarted() const noexcept {
  std::lock_guard<std::mutex> lock(outputMutex_);
  return output_ ? output_->isRunning() : sampleRate()>0;
 }
+bool AudioEngine::hasOutputError() const noexcept {
+ std::lock_guard<std::mutex> lock(outputMutex_);
+ return output_ && output_->hasError();
+}
 int32_t AudioEngine::latencyFrames() const noexcept{
  std::lock_guard<std::mutex> lock(outputMutex_);
  return output_?output_->latencyFrames():0;
+}
+void AudioEngine::setBluetoothOutput(bool enabled) noexcept {
+ bluetoothOutput_.store(enabled,std::memory_order_release);
+ std::lock_guard<std::mutex> lock(outputMutex_);
+ if(output_)output_->setBluetoothOutput(enabled);
+}
+int32_t AudioEngine::outputDeviceId() const noexcept {
+ std::lock_guard<std::mutex> lock(outputMutex_);
+ return output_?output_->deviceId():-1;
 }
 void AudioEngine::render(float* output,int32_t frames) noexcept {
  if(!output||frames<=0)return;
  const uint32_t count=std::min<uint32_t>(static_cast<uint32_t>(frames),MAX_CB);
  if(paused_.load(std::memory_order_acquire)){
   decks_[0].serviceClear();decks_[1].serviceClear();
-  std::fill_n(output,static_cast<size_t>(frames)*2,0.0f);
-  outputFrames_.fetch_add(static_cast<uint64_t>(frames),std::memory_order_relaxed);return;
+  std::fill_n(output,static_cast<size_t>(frames)*2,0.0f);return;
  }
- if(mixer_.isCrossfading()){decks_[0].read(a_.data(),count);decks_[1].read(b_.data(),count);}
- else if(mixer_.activeDeck()==0){decks_[0].read(a_.data(),count);decks_[1].serviceClear();std::fill_n(b_.data(),count*2,0.0f);}
- else{decks_[1].read(b_.data(),count);decks_[0].serviceClear();std::fill_n(a_.data(),count*2,0.0f);}
- mixer_.process(a_.data(),b_.data(),mix_.data(),count);limiter_.process(mix_.data(),count*2);
- std::copy_n(mix_.data(),count*2,output);
- if(frames>static_cast<int32_t>(count))std::fill(output+count*2,output+frames*2,0.0f);
- double sumSquares=0.0;float peak=0.0f;
- for(uint32_t i=0;i<count*2;i++){const float v=output[i];sumSquares+=static_cast<double>(v)*v;peak=std::max(peak,std::fabs(v));}
- sumSqMicro_.fetch_add(static_cast<uint64_t>(sumSquares*1000000.0),std::memory_order_relaxed);
+ const uint64_t callbackFrameStart=outputFrames_.load(std::memory_order_relaxed);
+ if(mixer_.isCrossfading()){
+  const int outgoing=mixer_.outgoingDeck();
+  const int incoming=1-outgoing;
+  if(outgoing==0)decks_[0].read(a_.data(),count);else decks_[1].read(b_.data(),count);
+  const uint64_t transitionStart=mixer_.isScheduledTransition()?mixer_.transitionStartFrame():callbackFrameStart;
+  const uint32_t incomingOffset=static_cast<uint32_t>(std::min<uint64_t>(count,transitionStart>callbackFrameStart?transitionStart-callbackFrameStart:0));
+  if(incomingOffset<count){
+   if(incoming==0)decks_[0].read(a_.data()+incomingOffset*2,count-incomingOffset);
+   else decks_[1].read(b_.data()+incomingOffset*2,count-incomingOffset);
+  }
+  if(incomingOffset>0){
+   if(incoming==0)std::fill_n(a_.data(),incomingOffset*2,0.0f);
+   else std::fill_n(b_.data(),incomingOffset*2,0.0f);
+  }
+  if(outgoing==0)std::fill_n(b_.data(),incomingOffset*2,0.0f);else std::fill_n(a_.data(),incomingOffset*2,0.0f);
+ } else if(mixer_.activeDeck()==0){
+  decks_[0].read(a_.data(),count);decks_[1].serviceClear();std::fill_n(b_.data(),count*2,0.0f);
+ } else {
+  decks_[1].read(b_.data(),count);decks_[0].serviceClear();std::fill_n(a_.data(),count*2,0.0f);
+ }
+ mixer_.process(a_.data(),b_.data(),mix_.data(),count,callbackFrameStart);limiter_.process(mix_.data(),count*2);
+ // Copy and collect lightweight peak/RMS telemetry in one pass. This avoids a second
+ // full read of the callback buffer and keeps the real-time path single precision.
+ float sumSquares=0.0f,peak=0.0f;
+ const uint32_t samples=count*2;
+ for(uint32_t i=0;i<samples;i++){
+  const float v=mix_[i];
+  output[i]=v;
+  sumSquares+=v*v;
+  peak=std::max(peak,std::fabs(v));
+ }
+ if(frames>static_cast<int32_t>(count))std::fill(output+samples,output+frames*2,0.0f);
+ sumSqMicro_.fetch_add(static_cast<uint64_t>(static_cast<double>(sumSquares)*1000000.0),std::memory_order_relaxed);
  samples_.fetch_add(count*2,std::memory_order_relaxed);
  float previous=peak_.load(std::memory_order_relaxed);
  while(peak>previous&&!peak_.compare_exchange_weak(previous,peak,std::memory_order_relaxed)){}

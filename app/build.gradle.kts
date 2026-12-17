@@ -2,6 +2,12 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.github.jk1.dependency-license-report")
+}
+
+licenseReport {
+    // Only report libraries that are actually packaged in the release app.
+    configurations = arrayOf("releaseRuntimeClasspath")
 }
 
 val releaseKeystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
@@ -96,6 +102,9 @@ dependencies {
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.palette:palette-ktx:1.0.0")
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1") // Apple 动态封面是 HLS(.m3u8)
+    implementation("androidx.media3:media3-ui:1.5.1")
 
     // Haze 1.x：与当前 Compose 1.7 系列工程兼容，主页底部胶囊使用。
     implementation("dev.chrisbanes.haze:haze:1.5.4")
