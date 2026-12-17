@@ -89,9 +89,20 @@ internal fun SettingsScreen(
                 exit = androidx.compose.animation.fadeOut(tween(180)),
             ) {
                 Box(Modifier.fillMaxSize()) {
-                  // 扁平纯色底：浅色浅灰、深色纯黑
-                  val canvas = if (LocalSonicPalette.current.dark) Color.Black else Color(0xFFF2F2F7)
-                  Box(Modifier.fillMaxSize().hazeSource(hazeState).background(canvas))
+                  // 与主界面共用同一套封面流光背景；设置页仅保持卡片扁平，不再覆盖成纯色底。
+                  Box(
+                      Modifier.fillMaxSize()
+                          .hazeSource(hazeState)
+                          .ambientBackground(
+                              tintA = if (current != null) animatedPrimary else null,
+                              tintB = if (current != null) animatedSecondary else null,
+                              tintC = if (current != null) animatedTertiary else null,
+                              extras = if (current != null) animatedExtras else null,
+                              animate = flowMotion,
+                              strength = 1.3f,
+                              idle = current == null,
+                          )
+                  )
                   CompositionLocalProvider(LocalLiquidGlass provides null, LocalFlatCards provides true) {
                     Column(
                         Modifier.fillMaxSize().statusBarFade()
