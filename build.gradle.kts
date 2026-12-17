@@ -11,10 +11,10 @@ plugins {
 
 // Generate an auditable inventory of the exact Android release runtime dependencies.
 licenseReport {
-    // Set this explicitly because the report task reads the resolved output directory.
-    outputDir = layout.buildDirectory.dir("reports/dependency-license").get().asFile
-    projects = listOf(project(":app"))
-    configurations = listOf("releaseRuntimeClasspath")
+    // The plugin's Kotlin DSL expects a String path and arrays for these properties.
+    outputDir = layout.buildDirectory.dir("reports/dependency-license").get().asFile.absolutePath
+    projects = arrayOf(project(":app"))
+    configurations = arrayOf("releaseRuntimeClasspath")
     renderers = arrayOf<ReportRenderer>(
         InventoryHtmlReportRenderer(),
         CsvReportRenderer()
