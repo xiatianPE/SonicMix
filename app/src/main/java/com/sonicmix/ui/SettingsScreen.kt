@@ -89,19 +89,26 @@ internal fun SettingsScreen(
                 exit = androidx.compose.animation.fadeOut(tween(180)),
             ) {
                 Box(Modifier.fillMaxSize()) {
-                  // 与主界面共用同一套封面流光背景；设置页仅保持卡片扁平，不再覆盖成纯色底。
+                  // 有歌曲时与主界面同步封面流光；无歌曲时统一回到主题默认白/黑底。
+                  val settingsBackground = if (current == null) {
+                      Modifier.background(
+                          if (LocalSonicPalette.current.dark) Color.Black else Color(0xFFF2F2F7)
+                      )
+                  } else {
+                      Modifier.ambientBackground(
+                          tintA = animatedPrimary,
+                          tintB = animatedSecondary,
+                          tintC = animatedTertiary,
+                          extras = animatedExtras,
+                          animate = flowMotion,
+                          strength = 1.3f,
+                          idle = false,
+                      )
+                  }
                   Box(
                       Modifier.fillMaxSize()
                           .hazeSource(hazeState)
-                          .ambientBackground(
-                              tintA = if (current != null) animatedPrimary else null,
-                              tintB = if (current != null) animatedSecondary else null,
-                              tintC = if (current != null) animatedTertiary else null,
-                              extras = if (current != null) animatedExtras else null,
-                              animate = flowMotion,
-                              strength = 1.3f,
-                              idle = current == null,
-                          )
+                          .then(settingsBackground)
                   )
                   CompositionLocalProvider(LocalLiquidGlass provides null, LocalFlatCards provides true) {
                     Column(
