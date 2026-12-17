@@ -92,7 +92,7 @@ internal fun SettingsScreen(
                   // 有歌曲时与主界面同步封面流光；无歌曲时统一回到主题默认白/黑底。
                   val settingsBackground = if (current == null) {
                       Modifier.background(
-                          if (LocalSonicPalette.current.dark) Color.Black else Color(0xFFF2F2F7)
+                          if (LocalSonicPalette.current.dark) Color(0xFF101A2B) else Color(0xFFF0F5FF)
                       )
                   } else {
                       Modifier.ambientBackground(
