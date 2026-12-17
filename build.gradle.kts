@@ -5,12 +5,18 @@ plugins {
     id("com.github.jk1.dependency-license-report") version "3.1.6"
 }
 
+import com.github.jk1.license.render.CsvReportRenderer
+import com.github.jk1.license.render.InventoryHtmlReportRenderer
+import com.github.jk1.license.render.ReportRenderer
+
 // Generate an auditable inventory of the exact Android release runtime dependencies.
 licenseReport {
-    projects = arrayOf(project(":app"))
-    configurations = arrayOf("releaseRuntimeClasspath")
-    renderers = arrayOf(
-        com.github.jk1.license.render.InventoryHtmlReportRenderer(),
-        com.github.jk1.license.render.CsvReportRenderer()
+    // Set this explicitly: the plugin's task reads absoluteOutputDir from this value.
+    outputDir = layout.buildDirectory.dir("reports/dependency-license").get().asFile
+    projects = listOf(project(":app"))
+    configurations = listOf("releaseRuntimeClasspath")
+    renderers = arrayOf<ReportRenderer>(
+        InventoryHtmlReportRenderer(),
+        CsvReportRenderer()
     )
 }
