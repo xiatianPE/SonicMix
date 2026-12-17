@@ -69,17 +69,30 @@ APK/AAB 中包含 `libc++_shared.so`。Android NDK 文档说明该运行库来�
 - AndroidX Media3 1.5.1（ExoPlayer、HLS、UI）— Apache-2.0
 - Haze / Haze Materials 1.5.4 — Apache-2.0
 
-## 构建工具
+## 构建工具与仓库内第三方文件
 
-以下工具用于构建或生成报告，不作为应用运行时依赖随 APK/AAB 一起打包：
+以下工具仅用于开发、构建或生成报告，不作为应用运行时依赖随 APK/AAB 一起打包：
 
-- Android Gradle Plugin 8.7.3
-- Kotlin Gradle plugins 2.1.0
-- Gradle Wrapper 8.9
+- Android Gradle Plugin 8.7.3 — Apache-2.0
+- Kotlin Gradle plugins 2.1.0 — Apache-2.0
+- Gradle 8.9 / Gradle Wrapper（包括仓库中的 `gradle-wrapper.jar` 和 Wrapper 脚本）— Apache-2.0
+- Gradle License Report plugin 3.1.6 — Apache-2.0
 - Android SDK Platform 35 / Build Tools 35.0.0
 - Android NDK 27.2.12479018
 - CMake 3.22.1
-- Gradle License Report plugin 3.1.6（Apache-2.0）
+
+Gradle Wrapper JAR 是 Gradle 提供的构建工具文件，不是 SonicMix 自有代码，也不会进入 APK/AAB；其许可证由上方随包提供的 Apache-2.0 正文覆盖。Android SDK、NDK 和 CMake 是 CI/开发环境工具，本项目不把它们作为应用组件重新分发。
+
+## 源码与资源目录检查
+
+对当前分支的仓库文件树进行复查后：
+
+- 未发现 `third_party/`、Git 子模块，或额外提交的第三方 JAR、AAR、SO 动态库。
+- 未发现单独引入的第三方字体、图片、音频或视频素材文件。
+- 应用启动图标使用仓库内的 Android Vector Drawable XML；没有发现额外的图标素材包。
+- 原生代码通过 Maven Prefab 使用 Oboe；AAudio、Android、log 等链接项来自 Android NDK / 系统平台，不是另外 vendored 的源码库。
+
+这项检查针对当前仓库可见文件和构建配置；它不能仅凭文件名证明每段自有源码都没有参考或改编第三方代码。新增复制代码、素材或二进制依赖时，仍须补充来源、版权声明和对应许可证。
 
 Android 的 MediaCodec、MediaStore、AAudio 等是系统平台 API，不是本项目另外下载并打包的 Maven 第三方库。
 
