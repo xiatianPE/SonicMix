@@ -1,99 +1,80 @@
-SonicMix — Third-Party Software Notices
-==========================================
+SonicMix 第三方软件声明
+========================
 
-This file records third-party components explicitly declared in
-app/build.gradle.kts on the branch where this notice was prepared.
-It is an initial direct-dependency inventory, NOT yet a complete
-resolved-runtime inventory. Gradle plugin, build-tool, transitive,
-platform, and packaged native dependency metadata must also be
-audited before claiming that every shipped component is listed.
+SonicMix 自有代码采用 Apache License 2.0，见根目录 `LICENSE`。此许可只适用于 SonicMix 自有代码，不会改变第三方组件各自的许可。
 
-Direct runtime dependencies currently declared
------------------------------------------------
+## 本次发布包检查结果
 
-1. Google Oboe — com.google.oboe:oboe:1.9.3
-   Copyright: Google and Oboe contributors
-   License: Apache License 2.0
-   Source: https://github.com/google/oboe
-   License text: https://github.com/google/oboe/blob/main/LICENSE
+本次检查对象：2026-12-17 的 GitHub Actions 构建产物，分支 `feature/automix-dsp-upgrade`。
 
-2. Kotlin Coroutines — org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0
-   Copyright: JetBrains s.r.o. and Kotlin Programming Language contributors
-   License: Apache License 2.0
-   Source: https://github.com/Kotlin/kotlinx.coroutines
-   License text: https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt
+- Gradle `releaseRuntimeClasspath` 报告共列出 150 条解析结果；没有发现缺少许可证信息的 Maven 依赖。
+- 报告中的 150 条解析结果均对应 Apache License 2.0。Oboe 报告中的许可证名称显示为 “The Oboe License”，但其上游 LICENSE 文件正文是 Apache License 2.0。
+- 150 条解析结果包含传递依赖、平台变体和 BOM/约束项，不代表 APK 内有 150 个独立库。具体版本清单见 [THIRD_PARTY_DEPENDENCIES.md](THIRD_PARTY_DEPENDENCIES.md)。
+- 已检查 Release APK 和 AAB 的文件清单，发现以下原生库：
 
-3. AndroidX / Jetpack Compose
-   Declared artifacts include:
-   - androidx.compose:compose-bom:2025.02.00 (BOM/platform constraint)
-   - androidx.activity:activity-compose:1.10.0
-   - androidx.core:core-ktx:1.15.0
-   - androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7
-   - androidx.compose.ui:ui
-   - androidx.compose.ui:ui-tooling-preview
-   - androidx.compose.foundation:foundation
-   - androidx.compose.material3:material3
-   - androidx.compose.material:material-icons-extended
-   Copyright: The Android Open Source Project / respective AndroidX contributors
-   License: Generally Apache License 2.0; verify each resolved artifact's
-   embedded metadata and notices for the exact shipped versions.
-   Source: https://developer.android.com/jetpack/androidx
-   License information: https://source.android.com/license
+| 打包文件 | 来源 / 说明 | 许可证 |
+| --- | --- | --- |
+| `liboboe.so` | Google Oboe 1.9.3 | Apache License 2.0 |
+| `libandroidx.graphics.path.so` | AndroidX Graphics Path 1.0.1 | Apache License 2.0 |
+| `libc++_shared.so` | Android NDK 27.2.12479018 的 LLVM libc++ 运行库 | Apache License 2.0 with LLVM Exceptions |
+| `libsonicmix.so` | SonicMix 自有 JNI / C++ 代码 | Apache License 2.0，按项目根目录 LICENSE |
 
-4. Coil — io.coil-kt:coil-compose:2.7.0
-   Copyright: Coil contributors
-   License: Apache License 2.0
-   Source: https://github.com/coil-kt/coil
-   License text: https://github.com/coil-kt/coil/blob/main/LICENSE.txt
+以上原生库在 `arm64-v8a` 和 `x86_64` 两种 ABI 下均有打包。
 
-5. AndroidX Palette — androidx.palette:palette-ktx:1.0.0
-   Copyright: AndroidX contributors
-   License: Apache License 2.0
-   Source: https://developer.android.com/jetpack/androidx
+## 必须单独说明的第三方声明
 
-6. AndroidX Media3 — androidx.media3:media3-exoplayer:1.5.1,
-   androidx.media3:media3-exoplayer-hls:1.5.1,
-   androidx.media3:media3-ui:1.5.1
-   Copyright: The Android Open Source Project / AndroidX contributors
-   License: Apache License 2.0
-   Source: https://github.com/androidx/media
-   License information: https://source.android.com/license
+### OkHttp / Mozilla Public Suffix List
 
-7. Haze — dev.chrisbanes.haze:haze:1.5.4,
-   dev.chrisbanes.haze:haze-materials:1.5.4
-   Copyright: Chris Banes and Haze contributors
-   License: Apache License 2.0 (confirm against the exact published artifact)
-   Source: https://github.com/chrisbanes/haze
+OkHttp 4.12.0 的 JAR 内含 Mozilla Public Suffix List 数据。该数据不是简单地只按 OkHttp 的 Apache 2.0 许可证处理：
 
-Build-time tools and platform APIs
-----------------------------------
+- 数据来源：Public Suffix List，https://publicsuffix.org/list/public_suffix_list.dat
+- 数据许可：Mozilla Public License 2.0（MPL-2.0）
+- OkHttp 随包提供的声明文件：`okhttp3/internal/publicsuffix/NOTICE`
+- 本次 APK 和 AAB 中均检查到了该 NOTICE 文件及 `publicsuffixes.gz` 数据。
 
-- Android Gradle Plugin: com.android.application 8.7.3
-- Kotlin Gradle plugins: 2.1.0
-- Gradle Wrapper: 8.9
-- Android SDK Platform / Build Tools: 35 / 35.0.0
-- Android NDK: 27.2.12479018
-- CMake: 3.22.1
-- Gradle License Report plugin: com.github.jk1.dependency-license-report 3.1.6
-  License: Apache License 2.0 (build-time reporting tool; not shipped in the app)
-  Source: https://github.com/jk1/Gradle-License-Report
-- Android platform APIs used by the app include MediaCodec, MediaStore,
-  AAudio and Android framework APIs. These are platform/toolchain components,
-  not all bundled third-party libraries; their respective terms apply.
+分发时请保留包内 NOTICE，并遵守 MPL-2.0 对该数据文件的适用要求。许可证文本：https://mozilla.org/MPL/2.0/
 
-Important scope notes
---------------------
+### LLVM libc++
 
-- This project license applies to original SonicMix-authored work only.
-  It does not relicense third-party components or override their terms.
-- Each dependency's own LICENSE, NOTICE, copyright, patent and attribution
-  notices remain controlling for that component.
-- This inventory is based on direct declarations, not a completed dependency
-  resolution. Before distributing APK/AAB binaries, run the CI license-report task and
-  review its generated HTML/CSV for the complete releaseRuntimeClasspath.
-  Also inspect the final APK/AAB and native/package inventory for embedded
-  components and NOTICE files that Gradle metadata cannot discover. Add every component
-  that is actually redistributed, its exact version, copyright holder,
-  SPDX identifier, and required notices here.
-- Do not infer a license from a project name or assume all transitive
-  dependencies share the same license.
+APK/AAB 中包含 `libc++_shared.so`。Android NDK 文档说明该运行库来自 LLVM libc++，适用 Apache License 2.0 with LLVM Exceptions。许可证及例外条款：https://llvm.org/LICENSE.txt
+
+### Google Oboe
+
+- 组件：`com.google.oboe:oboe:1.9.3`
+- 上游项目：https://github.com/google/oboe
+- 上游 LICENSE：https://github.com/google/oboe/blob/main/LICENSE
+- 上游 LICENSE 正文为 Apache License 2.0。
+
+## 直接声明的主要依赖
+
+以下是 app/build.gradle.kts 中直接声明的主要依赖；完整的传递依赖和解析版本见 [THIRD_PARTY_DEPENDENCIES.md](THIRD_PARTY_DEPENDENCIES.md)。
+
+- Google Oboe 1.9.3 — Apache-2.0
+- Kotlin Coroutines Android 1.9.0 — Apache-2.0
+- AndroidX / Jetpack Compose（Compose BOM 2025.02.00；实际解析版本见完整清单）— Apache-2.0
+- Coil Compose 2.7.0 — Apache-2.0
+- AndroidX Palette 1.0.0 — Apache-2.0
+- AndroidX Media3 1.5.1（ExoPlayer、HLS、UI）— Apache-2.0
+- Haze / Haze Materials 1.5.4 — Apache-2.0
+
+## 构建工具
+
+以下工具用于构建或生成报告，不作为应用运行时依赖随 APK/AAB 一起打包：
+
+- Android Gradle Plugin 8.7.3
+- Kotlin Gradle plugins 2.1.0
+- Gradle Wrapper 8.9
+- Android SDK Platform 35 / Build Tools 35.0.0
+- Android NDK 27.2.12479018
+- CMake 3.22.1
+- Gradle License Report plugin 3.1.6（Apache-2.0）
+
+Android 的 MediaCodec、MediaStore、AAudio 等是系统平台 API，不是本项目另外下载并打包的 Maven 第三方库。
+
+## 版权与分发注意事项
+
+- 第三方代码的版权属于各自上游作者和贡献者。不能把这些版权归给 SonicMix；应保留上游源码、二进制包及 NOTICE 中适用的版权和归属声明。
+- Apache-2.0 组件的许可证和上游 NOTICE（如有）应按 Apache-2.0 的分发要求保留。根目录 `LICENSE` 是 SonicMix 自有代码的许可证，不代替第三方组件的许可证或 NOTICE。
+- MPL-2.0 适用于 OkHttp 包内的 Public Suffix List 数据；不要把它误写成整个 SonicMix 或整个 OkHttp 都采用 MPL。
+- 每次升级依赖或改变 native 打包内容后，应重新生成 CI 许可证报告，并重新检查 APK/AAB 内的原生库及 NOTICE。
+- 许可证扫描只能识别依赖元数据和可发现的声明，不能自动证明每个上游版权声明都已完整收集。发布前仍应保留并核对各上游发行包中的 LICENSE / NOTICE 文件。
