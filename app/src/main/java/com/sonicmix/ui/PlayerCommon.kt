@@ -138,6 +138,7 @@ internal fun SurfacePanel(
             modifier
                 .clip(flatShape)
                 .background(LocalSonicPalette.current.glassSolid, flatShape)
+                .then(if (LocalSonicPalette.current.dark) Modifier else Modifier.border(1.dp, Hairline, flatShape))
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(contentPadding),
             content = content,
@@ -412,6 +413,7 @@ internal fun FlatCircleButton(
         modifier.size(size)
             .clip(CircleShape)
             .background(LocalSonicPalette.current.glassSolid, CircleShape)
+            .then(if (LocalSonicPalette.current.dark) Modifier else Modifier.border(1.dp, Hairline, CircleShape))
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

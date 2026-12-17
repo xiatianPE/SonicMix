@@ -99,7 +99,7 @@ enum class ThemeMode {
 enum class FlowMode(val key: String, val label: String, val caption: String) {
     PLAYER_ONLY("player", "仅播放页", "播放页与歌词页流动"),
     ALWAYS("always", "总是", "所有页面都流动"),
-    OFF("off", "关闭", "纯色底：浅色为白，深色为深色");
+    OFF("off", "关闭", "纯色底：浅色为灰白，深色为黑");
 
     /** 曲库、设置、歌单等普通页面是否让流光动起来。 */
     val animatesOnHome: Boolean get() = this == ALWAYS
@@ -149,7 +149,7 @@ internal data class SonicPalette(
 
 private val LightPalette = SonicPalette(
     dark = false,
-    background = Color(0xFFF3F4F9),
+    background = Color(0xFFF2F2F7),
     textMain = Color(0xFF14141A),
     textMuted = Color(0xFF6C6C78),
     accentA = Color(0xFFE5457A),
@@ -158,9 +158,9 @@ private val LightPalette = SonicPalette(
     glassBottom = Color(0x85FFFFFF),
     glassSolid = Color(0xEBFFFFFF),
     rowFill = Color(0x94FFFFFF),
-    borderStart = Color(0xF2FFFFFF),
-    borderEnd = Color(0x1F8A8FA8),
-    hairline = Color(0x14000000),
+    borderStart = Color(0x14000000),
+    borderEnd = Color(0x24000000),
+    hairline = Color(0x1A000000),
     chipFill = Color(0x0F1B1B2F),
     shadow = Color(0x331B2038),
     playButton = Color(0xFF14141A),
@@ -434,9 +434,10 @@ internal fun Modifier.ambientBackground(
     strength: Float = 1f,
     extras: State<List<Color>>? = null,
     idle: Boolean = false,
+    plain: Boolean = false,
 ): Modifier {
     val p = LocalSonicPalette.current
-    val flat = LocalFlatBackground.current
+    val flat = LocalFlatBackground.current || plain
     val phase = rememberFlowPhase(animate && !flat)
     val frozen = remember { floatArrayOf(flowClockPhase()) }
     // RuntimeShader is available from API 33. The existing DrawScope renderer remains
@@ -457,7 +458,7 @@ internal fun Modifier.ambientBackground(
     val frozenSec = remember { floatArrayOf(flowClockSeconds()) }
     return drawBehind {
         if (flat) {
-            drawRect(if (p.dark) p.background else Color.White)
+            drawRect(p.background)
             return@drawBehind
         }
         val t = if (phase != null) phase.value.also { frozen[0] = it } else frozen[0]

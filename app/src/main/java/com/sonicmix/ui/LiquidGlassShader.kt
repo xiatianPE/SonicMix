@@ -1,5 +1,6 @@
 package com.sonicmix.ui
 
+import androidx.compose.foundation.border
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -131,9 +132,12 @@ internal const val LiquidGlassAgsl = """
  * 液态玻璃的“外框”：投影 + 裁切 + 斜向高光描边（描边画在内容之上）。
  * 与 [LiquidGlassBackdrop] 配合使用：外框负责形状，Backdrop 作为第一个子元素负责背景。
  */
+@Composable
 internal fun Modifier.liquidGlassFrame(shape: Shape, elevation: Dp = 12.dp): Modifier = this
     .shadow(elevation, shape, clip = false)
     .clip(shape)
+    // 浅色底上透明玻璃几乎看不出轮廓，补一圈淡描边
+    .then(if (LocalSonicPalette.current.dark) Modifier else Modifier.border(1.dp, Hairline, shape))
 
 /**
  * 液态玻璃的背景层：Haze 高斯模糊 → （API 33+）AGSL 水滴折射 → 轻微压暗。

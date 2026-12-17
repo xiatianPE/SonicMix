@@ -103,6 +103,7 @@ internal fun SettingsScreen(
                           animate = flowMotion,
                           strength = 1.3f,
                           idle = false,
+                          plain = !flowMotion,
                       )
                   }
                   Box(
@@ -494,7 +495,7 @@ if (settingsPage == "about") {
                                 options = listOf(
                                     ChoiceOption(FlowMode.PLAYER_ONLY, FlowMode.PLAYER_ONLY.label, "播放页与歌词页", SettingsIcons.PlayerOnly),
                                     ChoiceOption(FlowMode.ALWAYS, FlowMode.ALWAYS.label, "所有页面", SettingsIcons.Always),
-                                    ChoiceOption(FlowMode.OFF, FlowMode.OFF.label, "纯白 / 深色底", SettingsIcons.Off),
+                                    ChoiceOption(FlowMode.OFF, FlowMode.OFF.label, "灰白 / 黑色底", SettingsIcons.Off),
                                 ),
                                 selected = flowMode,
                                 onSelect = {

@@ -110,7 +110,7 @@ private val LibraryIndexSections = listOf("0") + ('A'..'Z').map(Char::toString) 
 private val LibraryPinyinTransliterator by lazy {
     Transliterator.getInstance("Han-Latin; Latin-ASCII")
 }
-private fun librarySortText(value: String): String =
+internal fun librarySortText(value: String): String =
     runCatching { LibraryPinyinTransliterator.transliterate(value).uppercase(Locale.ROOT) }
         .getOrDefault(value.uppercase(Locale.ROOT))
 private fun libraryIndexKey(value: String): String {
@@ -166,6 +166,7 @@ fun SonicMixPlayerUi(
     displayOrder: List<Int>,
     onPlaybackModeChange: (PlaybackMode) -> Unit,
     onSelect: (Int) -> Unit,
+    onPlayPlaylist: (List<Int>) -> Unit,
     onPlayQueueItem: (Int) -> Unit,
     onMoveQueueItem: (Int, Int) -> Unit,
     onClearQueue: () -> Unit,
@@ -474,6 +475,9 @@ fun SonicMixPlayerUi(
         else -> current?.artist.orEmpty()
     }
     var showQueue by rememberSaveable { mutableStateOf(false) }
+    var showBrowser by rememberSaveable { mutableStateOf(false) }
+    // 非空 = 切换胶囊正在显示
+    var switchAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     val coverFlight = remember { CoverFlightState() }
     // 打开 0.64s / 关闭 0.52s，iOS 式曲线：起步柔和、收尾缓慢。封面飞行和面板淡入共用这一个进度。
     val queueProgress = animateFloatAsState(
@@ -535,6 +539,7 @@ fun SonicMixPlayerUi(
                         animate = flowMotion,
                         strength = 1.3f,
                         idle = current == null,
+                        plain = !flowMotion,
                     )
             )
             }
@@ -571,7 +576,9 @@ fun SonicMixPlayerUi(
                             Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("曲库 · ${filtered.size} 首", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Box(Modifier.weight(1f)) {
+                                LibrarySwitchLabel("曲库 · ${filtered.size} 首", onClick = { switchAnchor = it })
+                            }
                             Text(
                                 if (librarySortAscending) "A↓" else "Z↑",
                                 color = TextMain,
@@ -642,6 +649,29 @@ fun SonicMixPlayerUi(
                             )
                         }
                     }
+                }
+                // 资料库画在悬浮栏之下，底部三个控件保持原样可用
+                if (showBrowser && !showSearch && !showNowPlaying && !showSettings) {
+                    LibraryBrowser(
+                        tracks = tracks,
+                        currentId = current?.id,
+                        bpmById = bpmState.value,
+                        onPlay = onPlayPlaylist,
+                        onClose = { showBrowser = false },
+                        onSwitch = { switchAnchor = it },
+                        modifier = Modifier.hazeSource(state = hazeState).ambientBackground(
+                            animate = flowMotion, plain = !flowMotion,
+                        ),
+                    )
+                }
+                switchAnchor?.let { anchor ->
+                    LibrarySwitchCapsule(
+                        anchor = anchor,
+                        hazeState = hazeState,
+                        showBrowser = showBrowser,
+                        onSelect = { showBrowser = it; switchAnchor = null },
+                        onDismiss = { switchAnchor = null },
+                    )
                 }
                 // 三段式对称悬浮栏：左右圆形控制键 + 中央弹性胶囊。
             BottomDock(
@@ -1096,7 +1126,7 @@ fun SonicMixPlayerUi(
                 Box(
                     Modifier.fillMaxSize()
                         .graphicsLayer { alpha = queueProgress.value.coerceIn(0f, 1f) }
-                        .ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = flowMotion, extras = animatedExtras, idle = current == null)
+                        .ambientBackground(animatedPrimary, animatedSecondary, animatedTertiary, animate = playerFlowMotion, extras = animatedExtras, idle = current == null)
                         .topBarsPadding().navigationBarsPadding()
                 ) {
                     PlayQueueScreen(

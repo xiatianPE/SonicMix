@@ -1,5 +1,7 @@
 package com.sonicmix.ui
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,8 +63,14 @@ internal fun LibraryTrackRow(
     val subColor = if (isCurrent) DeckA.copy(alpha = .85f) else Muted
     val subtitle = if (track.album.isNotBlank()) "${track.artist} - ${track.album}" else track.artist
 
+    val divider = Hairline
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 6.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
+        Modifier.fillMaxWidth()
+            .drawBehind {
+                // 行间分隔线，从标题处起（让开封面）
+                drawLine(divider, Offset(66.dp.toPx(), size.height), Offset(size.width, size.height), 1.dp.toPx())
+            }
+            .clickable(onClick = onClick).padding(start = 6.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(track, 46.dp, corner = 8.dp)
