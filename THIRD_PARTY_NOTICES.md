@@ -74,6 +74,9 @@ Build-time tools and platform APIs
 - Android SDK Platform / Build Tools: 35 / 35.0.0
 - Android NDK: 27.2.12479018
 - CMake: 3.22.1
+- Gradle License Report plugin: com.github.jk1.dependency-license-report 3.1.6
+  License: Apache License 2.0 (build-time reporting tool; not shipped in the app)
+  Source: https://github.com/jk1/Gradle-License-Report
 - Android platform APIs used by the app include MediaCodec, MediaStore,
   AAudio and Android framework APIs. These are platform/toolchain components,
   not all bundled third-party libraries; their respective terms apply.
@@ -86,9 +89,10 @@ Important scope notes
 - Each dependency's own LICENSE, NOTICE, copyright, patent and attribution
   notices remain controlling for that component.
 - This inventory is based on direct declarations, not a completed dependency
-  resolution. Before distributing APK/AAB binaries, generate and review the
-  complete releaseRuntimeClasspath and native/package inventory, including
-  all transitive artifacts and any embedded NOTICE files. Add every component
+  resolution. Before distributing APK/AAB binaries, run the CI license-report task and
+  review its generated HTML/CSV for the complete releaseRuntimeClasspath.
+  Also inspect the final APK/AAB and native/package inventory for embedded
+  components and NOTICE files that Gradle metadata cannot discover. Add every component
   that is actually redistributed, its exact version, copyright holder,
   SPDX identifier, and required notices here.
 - Do not infer a license from a project name or assume all transitive
