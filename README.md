@@ -48,7 +48,7 @@ SonicMix 是一个专注于本地曲库、流畅播放和无缝混音体验的 A
 - 原生实时回调及共享渲染路径不执行 JNI 调用、加锁、日志输出或堆内存分配。
 - 输出路由由 `PlaybackAudioRouter` 统一管理；请求的 AAudio 或 AudioTrack 后端无法启动时，会尝试回退到 Oboe。
 
-更多实现说明见 [音频引擎说明](AUDIO_ENGINE_PROTOTYPE.md)。
+输出故障恢复监控由 Kotlin 协程运行在 `Dispatchers.IO`，不阻塞播放和界面线程。更多实现说明见 [音频引擎说明](AUDIO_ENGINE_PROTOTYPE.md)。
 
 ## 开发环境
 
@@ -100,7 +100,7 @@ git commit -m "更新 Gradle Wrapper"
 工作流位于 `.github/workflows/android-ci.yml`。GitHub Actions 会自动：
 
 1. 检出代码并配置 JDK 17、Android SDK、NDK 和 CMake。
-2. 检查音频输出恢复相关的源码约束。
+2. 执行 `scripts/verify_audio_recovery.py`，检查音频输出恢复相关的源码约束。
 3. 生成 Release 运行时依赖的第三方许可证报告。
 4. 构建 Debug APK、Release APK 和 Android App Bundle（AAB）。
 5. 检查安装包中是否包含要求的许可证文本、NOTICE、Public Suffix List 数据和登记的原生库。
