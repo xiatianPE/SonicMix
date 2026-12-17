@@ -121,7 +121,13 @@ internal fun SettingsScreen(
                             FlatCircleButton(
                                 icon = if (settingsPage == null) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
                                 contentDescription = if (settingsPage == null) "关闭设置" else "返回设置",
-                                onClick = { if (settingsPage == null) onClose() else onSettingsPageChange(null) },
+                                onClick = {
+                                    when (settingsPage) {
+                                        null -> onClose()
+                                        "licenses" -> onSettingsPageChange("about")
+                                        else -> onSettingsPageChange(null)
+                                    }
+                                },
                                 size = 40.dp,
                             )
                             Spacer(Modifier.width(14.dp))
@@ -134,6 +140,8 @@ internal fun SettingsScreen(
                                         "audio" -> "播放与音频"
                                         "decoder" -> "解码与性能"
                                         "diagnostics" -> "开发者与诊断"
+                                        "about" -> "关于 SonicMix"
+                                        "licenses" -> "开源许可"
                                         else -> "设置"
                                     },
                                     color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold
@@ -148,7 +156,8 @@ internal fun SettingsScreen(
                                 "lyrics" to Triple("歌词与字幕", "歌词显示、在线歌词来源", "lyrics"),
                                 "audio" to Triple("播放与音频", "自动音量、输出设备与格式", "audio"),
                                 "decoder" to Triple("解码与性能", "解码器模式与设备能力", "decoder"),
-                                "diagnostics" to Triple("开发者与诊断", "调试工具、运行日志", "diagnostics")
+                                "diagnostics" to Triple("开发者与诊断", "调试工具、运行日志", "diagnostics"),
+                                "about" to Triple("关于", "版本信息、项目与开源许可", "about")
                             )
                             // 一体化分组：浅色=整块液态玻璃；深色=纯色炭灰大圆角卡片，行与行之间不画分割线
                             SurfacePanel(Modifier.fillMaxWidth()) {
@@ -174,7 +183,52 @@ internal fun SettingsScreen(
                                 }
                             }
                         }
-if (settingsPage == "library") {
+if (settingsPage == "about") {
+                        SettingsSectionLabel("关于", DeckA, "SonicMix 项目信息与法律声明")
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            SettingsTitle(SettingsIcons.Sliders, "SonicMix")
+                            Text("本地音乐播放器 · Kotlin / Jetpack Compose / C++ 音频引擎", color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+                            Text("项目自有代码采用 Apache License 2.0。第三方组件仍分别遵循各自的许可证与版权声明。", color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 10.dp))
+                            Row(Modifier.fillMaxWidth().clickable { onSettingsPageChange("licenses") }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("开源许可", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Text("查看第三方组件、许可证正文与版权声明", color = Muted, fontSize = 11.sp)
+                                }
+                                Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
+                            }
+                        }
+                        Spacer(Modifier.height(24.dp))
+                    }
+                    if (settingsPage == "licenses") {
+                        val licenseDocs = remember(context) {
+                            listOf(
+                                "Apache License 2.0" to "third_party_licenses/Apache-2.0.txt",
+                                "Mozilla Public License 2.0" to "third_party_licenses/MPL-2.0.txt",
+                                "LLVM Exceptions" to "third_party_licenses/LLVM-exception.txt",
+                                "SonicMix 第三方组件声明" to "THIRD_PARTY_NOTICES.md",
+                            ).map { (title, assetPath) ->
+                                title to runCatching {
+                                    context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                                }.getOrElse { "暂时无法读取该声明文件：$assetPath" }
+                            }
+                        }
+                        Text("本页面展示随安装包分发的许可证正文与第三方声明。各组件版权归其原作者及贡献者所有。", color = Muted, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
+                        licenseDocs.forEach { (title, body) ->
+                            Spacer(Modifier.height(12.dp))
+                            SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 14.dp) {
+                                Text(title, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(8.dp))
+                                HorizontalDivider(color = Hairline)
+                                Spacer(Modifier.height(8.dp))
+                                androidx.compose.foundation.text.selection.SelectionContainer {
+                                    Text(body, color = Muted, fontSize = 10.sp, lineHeight = 14.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(24.dp))
+                    }
+                    if (settingsPage == "library") {
                         SettingsSectionLabel("曲库扫描", DeckA, "管理扫描范围、扫描条件与最近一次结果")
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
