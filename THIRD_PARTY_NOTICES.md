@@ -21,6 +21,18 @@ SonicMix 自有代码采用 Apache License 2.0，见根目录 `LICENSE`。此许
 
 以上原生库在 `arm64-v8a` 和 `x86_64` 两种 ABI 下均有打包。
 
+## 随安装包附带的许可证文本
+
+以下完整许可证文本已放入 `app/src/main/assets/third_party_licenses/`，会随 APK/AAB 一起分发：
+
+- `Apache-2.0.txt`：适用于本清单中标记为 Apache-2.0 的第三方组件；Oboe 的上游 LICENSE 正文也采用 Apache 2.0。
+- `MPL-2.0.txt`：适用于 OkHttp 包内的 Mozilla Public Suffix List 数据。
+- `LLVM-exception.txt`：LLVM libc++ 使用的 Apache 2.0 + LLVM Exceptions 许可文本。
+
+完整第三方声明也随包放在 `assets/THIRD_PARTY_NOTICES.md`。OkHttp 原始包内的 `okhttp3/internal/publicsuffix/NOTICE` 仍保留在 APK/AAB 中，没有用本项目的声明替换。
+
+CI 会在 APK/AAB 构建后检查上述许可证文本、NOTICE、Public Suffix List 数据和已登记的原生库是否确实进入发布包。
+
 ## 必须单独说明的第三方声明
 
 ### OkHttp / Mozilla Public Suffix List
