@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
                 displayOrder = state.displayOrder,
                 onPlaybackModeChange = c::setPlaybackMode,
                 onSelect = c::selectTrack,
+                onPlayPlaylist = c::playPlaylist,
                 onPlayQueueItem = c::playQueueItem,
                 onMoveQueueItem = c::moveQueueItem,
                 onClearQueue = c::clearUpcomingQueue,
