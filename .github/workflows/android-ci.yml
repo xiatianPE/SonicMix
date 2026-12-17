@@ -86,7 +86,7 @@ jobs:
         run: python3 scripts/verify_audio_recovery.py
 
       - name: Generate third-party dependency license inventory
-        run: ./gradlew --no-daemon --no-parallel generateLicenseReport
+        run: ./gradlew --no-daemon --no-parallel :app:generateLicenseReport
 
       - name: Build debug, release APK and Android App Bundle
         env:
@@ -125,7 +125,7 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: SonicMix-third-party-license-report-${{ github.sha }}
-          path: build/reports/dependency-license/
+          path: app/build/reports/dependency-license/
           if-no-files-found: warn
           retention-days: 30
 
