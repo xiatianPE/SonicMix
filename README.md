@@ -59,7 +59,7 @@ git commit -m "Update Gradle wrapper"
 
 GitHub Actions workflow: `.github/workflows/android-ci.yml`.
 
-The workflow checks out the committed wrapper, installs JDK 17, Android SDK Platform 35, NDK 27.2.12479018 and CMake 3.22.1, runs `python3 scripts/verify_audio_recovery.py`, then runs `./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease`. It does not install a separate Gradle distribution or generate a wrapper during CI. A successful run uploads the debug APK, release APK and AAB as Actions artifacts.
+The workflow checks out the committed wrapper, installs JDK 17, Android SDK Platform 35, NDK 27.2.12479018 and CMake 3.22.1, runs `python3 scripts/verify_audio_recovery.py`, generates the `releaseRuntimeClasspath` license report, then runs `./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease`. After packaging, `scripts/verify_third_party_licenses.py` checks that every resolved dependency has a reviewed license declaration and that the APK/AAB contain the required license texts, NOTICE files, Public Suffix List data and registered native libraries. It does not install a separate Gradle distribution or generate a wrapper during CI. A successful run uploads the debug APK, release APK and AAB as Actions artifacts.
 
 ## Audio pipeline notes
 
