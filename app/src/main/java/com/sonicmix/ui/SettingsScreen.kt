@@ -213,16 +213,37 @@ if (settingsPage == "about") {
                                 }.getOrElse { "暂时无法读取该声明文件：$assetPath" }
                             }
                         }
-                        Text("本页面展示随安装包分发的许可证正文与第三方声明。各组件版权归其原作者及贡献者所有。", color = Muted, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
+                        var expandedLicenses by rememberSaveable { mutableStateOf(emptySet<String>()) }
+                        Text("许可证正文默认收起，点击条目查看；各组件版权归其原作者及贡献者所有。", color = Muted, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
                         licenseDocs.forEach { (title, body) ->
-                            Spacer(Modifier.height(12.dp))
+                            val expanded = title in expandedLicenses
+                            Spacer(Modifier.height(8.dp))
                             SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 14.dp) {
-                                Text(title, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.height(8.dp))
-                                HorizontalDivider(color = Hairline)
-                                Spacer(Modifier.height(8.dp))
-                                androidx.compose.foundation.text.selection.SelectionContainer {
-                                    Text(body, color = Muted, fontSize = 10.sp, lineHeight = 14.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                                Row(
+                                    Modifier.fillMaxWidth().clickable {
+                                        expandedLicenses = if (expanded) expandedLicenses - title else expandedLicenses + title
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(title, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(if (expanded) "点击收起正文" else "点击展开正文", color = Muted, fontSize = 11.sp)
+                                    }
+                                    Icon(
+                                        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = if (expanded) "收起" else "展开",
+                                        tint = Muted
+                                    )
+                                }
+                                AnimatedVisibility(visible = expanded) {
+                                    Column {
+                                        Spacer(Modifier.height(10.dp))
+                                        HorizontalDivider(color = Hairline)
+                                        Spacer(Modifier.height(8.dp))
+                                        androidx.compose.foundation.text.selection.SelectionContainer {
+                                            Text(body, color = Muted, fontSize = 10.sp, lineHeight = 14.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                                        }
+                                    }
                                 }
                             }
                         }
