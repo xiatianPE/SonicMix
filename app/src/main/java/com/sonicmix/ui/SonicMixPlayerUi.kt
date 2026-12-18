@@ -772,6 +772,8 @@ remove old                    if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                         onPlay = onPlayPlaylist,
                         onClose = { showBrowser = false },
                         onSwitch = { switchAnchor = it },
+                        hazeState = hazeState,
+                        onScrollStarted = { switchAnchor = null },
                         modifier = Modifier.hazeSource(state = hazeState).ambientBackground(
                             animate = flowMotion, plain = !flowMotion,
                         ),
