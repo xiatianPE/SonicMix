@@ -75,8 +75,8 @@ internal fun LibrarySwitchCapsule(
 
     val capsuleWidth = 176.dp
     val capsuleHeight = 48.dp
-    val indicatorWidth = 78.dp
-    val indicatorHeight = 40.dp
+    val indicatorWidth = 81.9.dp // 比胶囊内的基础指示区域大约 5%，只放大透镜本身
+    val indicatorHeight = 42.dp
     val tabWidthPx = with(density) { 84.dp.toPx() }
     val indicatorInsetPx = with(density) { 3.dp.toPx() }
 
@@ -135,7 +135,7 @@ internal fun LibrarySwitchCapsule(
                 .width(indicatorWidth)
                 .height(indicatorHeight)
                 .graphicsLayer {
-                    translationX = indicatorX.value
+                    translationX = indicatorX.value - with(density) { 1.95.dp.toPx() }
                     scaleX = pressScale.value * stretchX.value
                     scaleY = pressScale.value * stretchY.value
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
@@ -149,7 +149,7 @@ internal fun LibrarySwitchCapsule(
                 refraction = 12.dp,
                 animated = false,
                 reflect = 1f,
-                distortion = 1.35f,
+                distortion = 1.12f,
                 fadeIn = false,
                 legibilityTint = false,
             )
