@@ -106,6 +106,7 @@ internal fun SharedTransitionScope.BottomDock(
     capsuleHazeStyle: HazeStyle,
     navBottom: androidx.compose.ui.unit.Dp,
     showSearch: Boolean,
+    showSettings: Boolean,
     query: String,
     current: Track?,
     showNowPlaying: Boolean,
@@ -158,15 +159,32 @@ internal fun SharedTransitionScope.BottomDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                LiquidGlassIconButton(
-                    hazeState = hazeState,
-                    hazeStyle = capsuleHazeStyle,
-                    icon = Icons.Rounded.Tune,
-                    contentDescription = "设置",
-                    onClick = onOpenSettings,
-                    size = 52.dp,
-                    refraction = 14.dp, distortion = 2.3f, reflect = 1.9f,
-                )
+                AnimatedVisibility(
+                    visible = !showSettings,
+                    enter = androidx.compose.animation.EnterTransition.None,
+                    exit = androidx.compose.animation.ExitTransition.None,
+                ) {
+                    val settingsButtonVisibilityScope = this
+                    Box(
+                        Modifier.size(52.dp).sharedBounds(
+                            sharedContentState = rememberSharedContentState(key = "settings_container"),
+                            animatedVisibilityScope = settingsButtonVisibilityScope,
+                            boundsTransform = { _, _ -> tween(520, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
+                            enter = androidx.compose.animation.fadeIn(tween(180)),
+                            exit = androidx.compose.animation.fadeOut(tween(180)),
+                        )
+                    ) {
+                        LiquidGlassIconButton(
+                            hazeState = hazeState,
+                            hazeStyle = capsuleHazeStyle,
+                            icon = Icons.Rounded.Tune,
+                            contentDescription = "设置",
+                            onClick = onOpenSettings,
+                            size = 52.dp,
+                            refraction = 14.dp, distortion = 2.3f, reflect = 1.9f,
+                        )
+                    }
+                }
                 if (current != null) {
                     val capsuleShape = RoundedCornerShape(50)
                     val miniOffset = remember(current.id) { Animatable(0f) }
