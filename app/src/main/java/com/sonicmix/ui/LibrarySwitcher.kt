@@ -1,7 +1,11 @@
 package com.sonicmix.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,13 +18,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.hapticfeedback.LocalHapticFeedback
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 标题下方的「曲库 ▾ / 资料库 ▾」；点击时回报自己左下角的位置，胶囊就从这里弹出。 */
@@ -40,7 +53,12 @@ internal fun LibrarySwitchLabel(text: String, onClick: (Offset) -> Unit, modifie
     }
 }
 
-/** 液态玻璃切换胶囊。必须画在 Haze 源的外面，才能折射到下面的列表。 */
+/**
+ * 曲库 / 资料库切换弹窗。
+ *
+ * 指示器直接复用 LiquidGlassBackdrop 的 Haze + AGSL 管线；拖动状态只在 graphicsLayer
+ * 中读取，拖动过程中不会因为每个像素的位置变化而重组整个弹窗。
+ */
 @Composable
 internal fun LibrarySwitchCapsule(
     anchor: Offset,
@@ -50,24 +68,174 @@ internal fun LibrarySwitchCapsule(
     onDismiss: () -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
-    // 点胶囊以外的任何地方收起
-    Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismiss))
     val shape = RoundedCornerShape(50)
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    val capsuleWidth = 176.dp
+    val capsuleHeight = 48.dp
+    val indicatorWidth = 78.dp
+    val indicatorHeight = 40.dp
+    val tabWidthPx = with(density) { 84.dp.toPx() }
+    val indicatorInsetPx = with(density) { 3.dp.toPx() }
+
+    val initialIndex = if (showBrowser) 1 else 0
+    val indicatorX = remember { Animatable(indicatorInsetPx + initialIndex * tabWidthPx) }
+    val pressScale = remember { Animatable(1f) }
+    val stretchX = remember { Animatable(1f) }
+    val stretchY = remember { Animatable(1f) }
+    var visualIndex by remember { mutableIntStateOf(initialIndex) }
+    var dragging by remember { mutableStateOf(false) }
+    val latestOnSelect by rememberUpdatedState(onSelect)
+
+    LaunchedEffect(showBrowser) {
+        visualIndex = if (showBrowser) 1 else 0
+        if (!dragging) {
+            indicatorX.animateTo(
+                indicatorInsetPx + visualIndex * tabWidthPx,
+                spring(dampingRatio = 0.72f, stiffness = 420f),
+            )
+        }
+    }
+
+    // 点击弹窗外部收起
+    Box(
+        Modifier.fillMaxSize().clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onDismiss,
+        )
+    )
+
     Box(
         Modifier
             .offset { IntOffset(anchor.x.roundToInt(), anchor.y.roundToInt() + 4.dp.roundToPx()) }
-            .liquidGlassFrame(shape)
+            .width(capsuleWidth)
+            .height(capsuleHeight)
+            .liquidGlassFrame(shape, elevation = 10.dp)
+            .onSizeChanged { /* 固定胶囊尺寸，避免测量状态参与拖动动画 */ }
     ) {
-        LiquidGlassBackdrop(hazeState, SonicLiquidGlassHazeStyle, fadeIn = false, legibilityTint = true)
-        Row(Modifier.padding(4.dp)) {
-            listOf(false to "曲库", true to "资料库").forEach { (browser, label) ->
-                Text(
-                    label,
-                    color = if (browser == showBrowser) DeckA else TextMain,
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(shape).clickable { onSelect(browser) }
-                        .padding(horizontal = 22.dp, vertical = 11.dp),
-                )
+        // 胶囊本体：保留透明玻璃，不使用灰色占位底。
+        LiquidGlassBackdrop(
+            hazeState = hazeState,
+            hazeStyle = SonicLiquidGlassHazeStyle,
+            animated = false,
+            reflect = 0.82f,
+            distortion = 1.05f,
+            fadeIn = false,
+            legibilityTint = true,
+        )
+
+        // 水滴透镜：与胶囊使用同一 Haze / AGSL 着色器，位置与形变独立动画。
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 0.dp)
+                .width(indicatorWidth)
+                .height(indicatorHeight)
+                .graphicsLayer {
+                    translationX = indicatorX.value
+                    scaleX = pressScale.value * stretchX.value
+                    scaleY = pressScale.value * stretchY.value
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                }
+                .clip(shape)
+                .pointerInput(tabWidthPx, indicatorInsetPx) {
+                    val tracker = VelocityTracker()
+                    detectDragGestures(
+                        onDragStart = {
+                            dragging = true
+                            tracker.resetTracking()
+                            scope.launch {
+                                pressScale.animateTo(
+                                    1.20f,
+                                    spring(dampingRatio = 0.62f, stiffness = 500f),
+                                )
+                            }
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            val maxX = indicatorInsetPx + tabWidthPx
+                            val nextX = (indicatorX.value + dragAmount.x)
+                                .coerceIn(indicatorInsetPx, maxX)
+                            scope.launch { indicatorX.snapTo(nextX) }
+
+                            val centerX = nextX + with(density) { indicatorWidth.toPx() } / 2f
+                            val nextIndex = ((centerX - indicatorInsetPx) / tabWidthPx)
+                                .roundToInt().coerceIn(0, 1)
+                            if (nextIndex != visualIndex) {
+                                visualIndex = nextIndex
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+
+                            val speed = abs(tracker.calculateVelocity().x)
+                            val amount = (speed / 9000f).coerceIn(0f, 0.12f)
+                            scope.launch {
+                                stretchX.snapTo(1f + amount)
+                                stretchY.snapTo(1f - amount * 1.55f)
+                            }
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            latestOnSelect(visualIndex == 1)
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            scope.launch {
+                                pressScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 500f))
+                            }
+                            scope.launch {
+                                stretchX.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 380f))
+                                stretchY.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 380f))
+                            }
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            visualIndex = if (showBrowser) 1 else 0
+                            scope.launch {
+                                pressScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 500f))
+                                stretchX.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 380f))
+                                stretchY.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 380f))
+                            }
+                        },
+                    )
+                }
+        ) {
+            LiquidGlassBackdrop(
+                hazeState = hazeState,
+                hazeStyle = SonicLiquidGlassHazeStyle,
+                refraction = 12.dp,
+                animated = false,
+                reflect = 1f,
+                distortion = 1.35f,
+                fadeIn = false,
+                legibilityTint = false,
+            )
+        }
+
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf(false to "曲库", true to "资料库").forEachIndexed { index, (browser, label) ->
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().clip(shape).clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        visualIndex = index
+                        latestOnSelect(browser)
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        color = if (index == visualIndex) DeckA else TextMain,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }
