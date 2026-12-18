@@ -513,6 +513,9 @@ fun SonicMixPlayerUi(
     var showBrowser by rememberSaveable { mutableStateOf(false) }
     // 非空 = 切换胶囊正在显示
     var switchAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    LaunchedEffect(libraryListState.isScrollInProgress) {
+        if (libraryListState.isScrollInProgress) switchAnchor = null
+    }
     val coverFlight = remember { CoverFlightState() }
     // 打开 0.64s / 关闭 0.52s，iOS 式曲线：起步柔和、收尾缓慢。封面飞行和面板淡入共用这一个进度。
     val queueProgress = animateFloatAsState(
@@ -615,43 +618,13 @@ fun SonicMixPlayerUi(
                     // 顶部让出状态栏；底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
                     contentPadding = PaddingValues(
                         start = 12.dp, end = 12.dp,
-                        top = statusTop,
+                        top = statusTop + 92.dp,
                         bottom = navBottom + 92.dp +
                             if (showSearch) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    item(key = "library-title") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("SonicMix", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = TextMain, letterSpacing = (-0.5).sp)
-                            }
-                        }
-                    }
-                    item(key = "library-count") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.weight(1f)) {
-                                LibrarySwitchLabel("曲库 · ${filtered.size} 首", onClick = { switchAnchor = it })
-                            }
-                            Text(
-                                if (librarySortAscending) "A↓" else "Z↑",
-                                color = TextMain,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clip(CircleShape).clickable {
-                                    librarySortAscending = !librarySortAscending
-                                    uiScope.launch { libraryListState.animateScrollToItem(0) }
-                                }.padding(horizontal = 12.dp, vertical = 7.dp),
-                            )
-                        }
-                    }
-                    if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
+remove old                    if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                         item(key = "library-output-unavailable") {
                             AudioOutputUnavailableBanner(onRetryAudioOutput)
                         }
@@ -668,6 +641,34 @@ fun SonicMixPlayerUi(
                         )
                     }
                 }
+                }
+                // 固定在顶部的导航层：列表从其下方滚动，毛玻璃实时模糊背后的曲目内容。
+                if (!showBrowser && !showSearch) {
+                    Box(
+                        Modifier.align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(top = statusTop)
+                            .height(92.dp)
+                            .hazeEffect(state = hazeState, style = SonicLiquidGlassHazeStyle)
+                            .padding(horizontal = 18.dp, vertical = 4.dp)
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text("SonicMix", fontSize = 26.sp, fontWeight = FontWeight.Bold,
+                                color = TextMain, letterSpacing = (-0.5).sp)
+                            Row(Modifier.fillMaxWidth().padding(top = 2.dp, start = 6.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    LibrarySwitchLabel("曲库 · ${filtered.size} 首", onClick = { switchAnchor = it })
+                                }
+                                Text(if (librarySortAscending) "A↓" else "Z↑", color = TextMain,
+                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clip(CircleShape).clickable {
+                                        librarySortAscending = !librarySortAscending
+                                        uiScope.launch { libraryListState.animateScrollToItem(0) }
+                                    }.padding(horizontal = 12.dp, vertical = 7.dp))
+                            }
+                        }
+                    }
                 }
                 if (availableLibrarySections.isNotEmpty() && !showSearch) {
                     Box(
@@ -688,7 +689,7 @@ fun SonicMixPlayerUi(
                                     activeLibrarySection = section
                                     val target = sectionFirstIndex[section] ?: return
                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    libraryListState.requestScrollToItem(2 + statusHeaderCount + target)
+                                    libraryListState.requestScrollToItem(statusHeaderCount + target)
                                 }
                                 detectVerticalDragGestures(
                                     onDragStart = { offset ->
@@ -721,7 +722,7 @@ fun SonicMixPlayerUi(
                                         if (target >= 0) {
                                             val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
                                             uiScope.launch {
-                                                libraryListState.animateScrollToItem(2 + statusHeaderCount + target)
+                                                libraryListState.animateScrollToItem(statusHeaderCount + target)
                                             }
                                         }
                                     }.padding(vertical = 1.dp),
