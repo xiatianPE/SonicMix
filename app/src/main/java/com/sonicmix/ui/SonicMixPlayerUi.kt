@@ -415,6 +415,12 @@ fun SonicMixPlayerUi(
             filtered.forEachIndexed { index, track -> map.putIfAbsent(libraryIndexKey(track.title), index) }
         }
     }
+    // 索引必须与当前列表的实际排序一致；降序时数字/符号分组也会随列表移动。
+    // 只展示存在的分组，避免手指滑过空分组时索引停住、列表不跟手。
+    val availableLibrarySections = remember(sectionFirstIndex) {
+        sectionFirstIndex.entries.sortedBy { it.value }.map { it.key }
+    }
+    var activeLibrarySection by remember { mutableStateOf<String?>(null) }
     // 派生：歌词只在“属于当前曲目”时才可见；否则一律视为空 + 加载中
     // 必须是“读 State 的派生值”而不是在这里算好的普通值：歌词页在子组合里，
     // 捕获普通值会停在旧值（表现为一直转圈 / 歌词出不来）；委托属性捕获的是 State，读取始终是最新的。
@@ -525,6 +531,13 @@ fun SonicMixPlayerUi(
     // 后注册的优先：播放队列在最上层，返回键先关它
     BackHandler(enabled = showQueue) { closeQueue() }
     BackHandler(enabled = showOutputDeviceMenu) { showOutputDeviceMenu = false }
+    BackHandler(enabled = showSettings) {
+        if (settingsPage != null) {
+            settingsPage = if (settingsPage == "licenses") "about" else null
+        } else {
+            showSettings = false
+        }
+    }
 
     fun skipNextWithFeedback() {
         trackChangeDirection = 1
@@ -655,42 +668,50 @@ fun SonicMixPlayerUi(
                     }
                 }
                 }
-                if (filtered.isNotEmpty() && !showSearch) {
+                if (availableLibrarySections.isNotEmpty() && !showSearch) {
                     Column(
                         Modifier.align(Alignment.CenterEnd)
                             .padding(end = 2.dp, top = 86.dp, bottom = 112.dp)
                             .width(18.dp)
                             .fillMaxHeight()
-                            .pointerInput(sectionFirstIndex, status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
-                                // 只在“落到新的字母”时才滚动并给一下触感，而不是每个触摸事件都启动协程。
+                            .pointerInput(availableLibrarySections, status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                                 var lastSection = -1
+                                val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
+                                fun selectSection(y: Float) {
+                                    val sectionIndex = (y / size.height * availableLibrarySections.size)
+                                        .toInt().coerceIn(availableLibrarySections.indices)
+                                    if (sectionIndex == lastSection) return
+                                    lastSection = sectionIndex
+                                    val section = availableLibrarySections[sectionIndex]
+                                    activeLibrarySection = section
+                                    val target = sectionFirstIndex[section] ?: return
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    libraryListState.requestScrollToItem(2 + statusHeaderCount + target)
+                                }
                                 detectVerticalDragGestures(
-                                    onDragStart = { lastSection = -1 },
+                                    onDragStart = { offset ->
+                                        lastSection = -1
+                                        selectSection(offset.y)
+                                    },
+                                    onDragEnd = { activeLibrarySection = null },
+                                    onDragCancel = { activeLibrarySection = null },
                                 ) { change, _ ->
                                     change.consume()
-                                    val sectionIndex = (change.position.y / size.height * LibraryIndexSections.size)
-                                        .toInt().coerceIn(LibraryIndexSections.indices)
-                                    if (sectionIndex != lastSection) {
-                                        val target = sectionFirstIndex[LibraryIndexSections[sectionIndex]] ?: -1
-                                        if (target >= 0) {
-                                            lastSection = sectionIndex
-                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
-                                            libraryListState.requestScrollToItem(2 + statusHeaderCount + target)
-                                        }
-                                    }
+                                    selectSection(change.position.y)
                                 }
                             },
                         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        LibraryIndexSections.forEach { section ->
+                        availableLibrarySections.forEach { section ->
                             Text(
                                 section,
-                                color = Muted,
+                                color = if (activeLibrarySection == section) DeckA else Muted,
+                                fontWeight = if (activeLibrarySection == section) FontWeight.Bold else FontWeight.Normal,
                                 fontSize = 9.sp,
                                 lineHeight = 10.sp,
                                 modifier = Modifier.clickable {
+                                    activeLibrarySection = section
                                     val target = sectionFirstIndex[section] ?: -1
                                     if (target >= 0) {
                                         val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
@@ -733,6 +754,7 @@ fun SonicMixPlayerUi(
                 capsuleHazeStyle = capsuleHazeStyle,
                 navBottom = navBottom,
                 showSearch = showSearch,
+                showSettings = showSettings,
                 query = query,
                 current = current,
                 showNowPlaying = showNowPlaying,
