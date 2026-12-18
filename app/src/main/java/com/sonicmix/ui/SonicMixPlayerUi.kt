@@ -421,6 +421,7 @@ fun SonicMixPlayerUi(
         sectionFirstIndex.entries.sortedBy { it.value }.map { it.key }
     }
     var activeLibrarySection by remember { mutableStateOf<String?>(null) }
+    var activeLibraryIndexY by remember { mutableFloatStateOf(0f) }
     // 派生：歌词只在“属于当前曲目”时才可见；否则一律视为空 + 加载中
     // 必须是“读 State 的派生值”而不是在这里算好的普通值：歌词页在子组合里，
     // 捕获普通值会停在旧值（表现为一直转圈 / 歌词出不来）；委托属性捕获的是 State，读取始终是最新的。
@@ -669,7 +670,7 @@ fun SonicMixPlayerUi(
                 }
                 }
                 if (availableLibrarySections.isNotEmpty() && !showSearch) {
-                    Column(
+                    Box(
                         Modifier.align(Alignment.CenterEnd)
                             .padding(end = 2.dp, top = 86.dp, bottom = 112.dp)
                             .width(18.dp)
@@ -678,6 +679,7 @@ fun SonicMixPlayerUi(
                                 var lastSection = -1
                                 val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
                                 fun selectSection(y: Float) {
+                                    activeLibraryIndexY = y
                                     val sectionIndex = (y / size.height * availableLibrarySections.size)
                                         .toInt().coerceIn(availableLibrarySections.indices)
                                     if (sectionIndex == lastSection) return
@@ -700,28 +702,64 @@ fun SonicMixPlayerUi(
                                     selectSection(change.position.y)
                                 }
                             },
-                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        availableLibrarySections.forEach { section ->
-                            Text(
-                                section,
-                                color = if (activeLibrarySection == section) DeckA else Muted,
-                                fontWeight = if (activeLibrarySection == section) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 9.sp,
-                                lineHeight = 10.sp,
-                                modifier = Modifier.clickable {
-                                    activeLibrarySection = section
-                                    val target = sectionFirstIndex[section] ?: -1
-                                    if (target >= 0) {
-                                        val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
-                                        uiScope.launch {
-                                            libraryListState.animateScrollToItem(2 + statusHeaderCount + target)
+                        Column(
+                            Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            availableLibrarySections.forEach { section ->
+                                Text(
+                                    section,
+                                    color = if (activeLibrarySection == section) DeckA else Muted,
+                                    fontWeight = if (activeLibrarySection == section) FontWeight.Bold else FontWeight.Normal,
+                                    fontSize = 9.sp,
+                                    lineHeight = 10.sp,
+                                    modifier = Modifier.clickable {
+                                        activeLibrarySection = section
+                                        val target = sectionFirstIndex[section] ?: -1
+                                        if (target >= 0) {
+                                            val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
+                                            uiScope.launch {
+                                                libraryListState.animateScrollToItem(2 + statusHeaderCount + target)
+                                            }
                                         }
-                                    }
-                                }.padding(vertical = 1.dp),
-                            )
+                                    }.padding(vertical = 1.dp),
+                                )
+                            }
                         }
+                        AnimatedVisibility(
+                            visible = activeLibrarySection != null,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset(
+                                    x = (-56).dp,
+                                    y = with(LocalDensity.current) {
+                                        (activeLibraryIndexY - 22.dp.toPx()).coerceAtLeast(0f).toDp()
+                                    },
+                                ),
+                            enter = androidx.compose.animation.fadeIn(tween(90)) +
+                                androidx.compose.animation.scaleIn(tween(120), initialScale = .78f),
+                            exit = androidx.compose.animation.fadeOut(tween(100)) +
+                                androidx.compose.animation.scaleOut(tween(100), targetScale = .82f),
+                        ) {
+                            Box(
+                                Modifier.size(44.dp)
+                                    .shadow(12.dp, RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (LocalSonicPalette.current.dark) Color(0xEE24242A) else Color(0xEEF8F8FC))
+                                    .border(1.dp, TextMain.copy(alpha = .16f), RoundedCornerShape(14.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    activeLibrarySection.orEmpty(),
+                                    color = TextMain,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
                     }
                 }
                 // 资料库画在悬浮栏之下，底部三个控件保持原样可用
