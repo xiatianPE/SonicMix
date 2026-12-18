@@ -114,6 +114,7 @@ internal fun LibrarySwitchCapsule(
             .width(capsuleWidth)
             .height(capsuleHeight)
             .liquidGlassFrame(shape, elevation = 10.dp)
+            .clipToBounds()
             .onSizeChanged { /* 固定胶囊尺寸，避免测量状态参与拖动动画 */ }
     ) {
         // 胶囊本体：保留透明玻璃，不使用灰色占位底。
@@ -152,6 +153,39 @@ internal fun LibrarySwitchCapsule(
                 distortion = 1.12f,
                 fadeIn = false,
                 legibilityTint = false,
+            )
+        }
+
+        // 被水滴吸附的选中标签：与透镜共用位置、按压和拖动形变，
+        // 通过轻微放大与纵向压缩模拟凸透镜对文字的吸附折射。
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .width(indicatorWidth)
+                .height(indicatorHeight)
+                .graphicsLayer {
+                    translationX = indicatorX.value - with(density) { 1.95.dp.toPx() }
+                    scaleX = pressScale.value * stretchX.value
+                    scaleY = pressScale.value * stretchY.value
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
+                }
+                .clip(shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                if (visualIndex == 1) "资料库" else "曲库",
+                color = DeckA,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.graphicsLayer {
+                    // 文字中心略微聚拢，边缘随水滴横向拉伸，形成透镜吸附感。
+                    scaleX = 1.10f * stretchX.value
+                    scaleY = 0.92f * stretchY.value
+                    rotationY = if (dragging) {
+                        (stretchX.value - 1f) * 42f
+                    } else 0f
+                    cameraDistance = 24f * density.density
+                },
             )
         }
 
@@ -244,7 +278,8 @@ internal fun LibrarySwitchCapsule(
                 ) {
                     Text(
                         label,
-                        color = if (index == visualIndex) DeckA else TextMain,
+                        // 当前标签由水滴内的折射文字层绘制，避免与原文字重影。
+                        color = if (index == visualIndex) Color.Transparent else TextMain,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
