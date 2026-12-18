@@ -781,7 +781,7 @@ fun SonicMixPlayerUi(
                         anchor = anchor,
                         hazeState = hazeState,
                         showBrowser = showBrowser,
-                        onSelect = { showBrowser = it; switchAnchor = null },
+                        onSelect = { showBrowser = it },
                         onDismiss = { switchAnchor = null },
                     )
                 }
