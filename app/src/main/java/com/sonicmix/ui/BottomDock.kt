@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -150,7 +151,8 @@ internal fun SharedTransitionScope.BottomDock(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 0.dp)
                 .padding(bottom = navBottom + 8.dp)
-                .drawBehind {
+                .drawWithContent {
+                    drawContent()
                     if (dockGlowAlpha > 0.001f) {
                         val radius = 76.dp.toPx()
                         val center = dockTouchPosition
