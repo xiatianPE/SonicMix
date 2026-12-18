@@ -194,7 +194,7 @@ internal fun BoxScope.LiquidGlassBackdrop(
     Box(
         Modifier.matchParentSize().drawBehind {
             val a = appear.value
-            if (a < 1f) drawRect(placeholder.copy(alpha = (1f - a) * 0.85f))
+            if (a < 1f) drawRect(placeholder.copy(alpha = 1f - a))
         }
     ) {
         Box(
