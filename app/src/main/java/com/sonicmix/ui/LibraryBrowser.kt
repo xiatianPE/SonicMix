@@ -5,6 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -35,6 +38,8 @@ internal fun LibraryBrowser(
     onPlay: (List<Int>) -> Unit,
     onClose: () -> Unit,
     onSwitch: (androidx.compose.ui.geometry.Offset) -> Unit,
+    hazeState: HazeState,
+    onScrollStarted: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var tab by rememberSaveable { mutableStateOf(LibraryTab.ALBUM) }
@@ -44,9 +49,18 @@ internal fun LibraryBrowser(
     }
     val songs = groups.firstOrNull { it.first == group }?.second
     val back = { if (group != null) group = null else onClose() }
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) onScrollStarted()
+    }
     BackHandler(onBack = back)
 
-    Column(modifier.fillMaxSize().topBarsPadding().padding(horizontal = 16.dp)) {
+    Column(modifier.fillMaxSize().topBarsPadding()) {
+        Column(
+            Modifier.fillMaxWidth()
+                .hazeEffect(state = hazeState, style = SonicLiquidGlassHazeStyle)
+                .padding(horizontal = 16.dp)
+        ) {
         if (group == null) {
             // 与曲库页同一位置：左上角大标题 + 切换入口
             Text(
@@ -73,10 +87,11 @@ internal fun LibraryBrowser(
                 }
             }
         }
+        }
         // 底部留白，让列表能滚到悬浮栏上方
         val bottom = PaddingValues(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 92.dp)
         key(tab, group) {
-            LazyColumn(contentPadding = bottom) {
+            LazyColumn(state = listState, contentPadding = bottom) {
                 if (songs != null) {
                     itemsIndexed(songs) { position, index ->
                         val track = tracks[index]
