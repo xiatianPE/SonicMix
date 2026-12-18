@@ -167,7 +167,6 @@ internal fun LibrarySwitchCapsule(
                                 .roundToInt().coerceIn(0, 1)
                             if (nextIndex != visualIndex) {
                                 visualIndex = nextIndex
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
 
                             val speed = abs(tracker.calculateVelocity().x)
@@ -179,8 +178,15 @@ internal fun LibrarySwitchCapsule(
                         },
                         onDragEnd = {
                             dragging = false
-                            latestOnSelect(visualIndex == 1)
+                            val settledIndex = visualIndex
+                            latestOnSelect(settledIndex == 1)
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            scope.launch {
+                                indicatorX.animateTo(
+                                    indicatorInsetPx + settledIndex * tabWidthPx,
+                                    spring(dampingRatio = 0.72f, stiffness = 420f),
+                                )
+                            }
                             scope.launch {
                                 pressScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 500f))
                             }
@@ -192,6 +198,12 @@ internal fun LibrarySwitchCapsule(
                         onDragCancel = {
                             dragging = false
                             visualIndex = if (showBrowser) 1 else 0
+                            scope.launch {
+                                indicatorX.animateTo(
+                                    indicatorInsetPx + visualIndex * tabWidthPx,
+                                    spring(dampingRatio = 0.72f, stiffness = 420f),
+                                )
+                            }
                             scope.launch {
                                 pressScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 500f))
                                 stretchX.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 380f))
