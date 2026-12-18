@@ -58,7 +58,7 @@ internal fun LibrarySwitchCapsule(
             .offset { IntOffset(anchor.x.roundToInt(), anchor.y.roundToInt() + 4.dp.roundToPx()) }
             .liquidGlassFrame(shape)
     ) {
-        LiquidGlassBackdrop(hazeState, SonicLiquidGlassHazeStyle, fadeIn = true, legibilityTint = true)
+        LiquidGlassBackdrop(hazeState, SonicLiquidGlassHazeStyle, fadeIn = false, legibilityTint = true)
         Row(Modifier.padding(4.dp)) {
             listOf(false to "曲库", true to "资料库").forEach { (browser, label) ->
                 Text(
