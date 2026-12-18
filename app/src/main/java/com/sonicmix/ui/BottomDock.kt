@@ -135,7 +135,7 @@ internal fun SharedTransitionScope.BottomDock(
         var dockTouchActive by remember { mutableStateOf(false) }
         var dockTouchPosition by remember { mutableStateOf(Offset.Zero) }
         val dockGlowAlpha by animateFloatAsState(
-            targetValue = if (dockTouchActive) 0.78f else 0f,
+            targetValue = if (dockTouchActive) 0.92f else 0f,
             animationSpec = tween(durationMillis = if (dockTouchActive) 85 else 420),
             label = "dock-touch-glow-alpha",
         )
@@ -154,13 +154,13 @@ internal fun SharedTransitionScope.BottomDock(
                 .drawWithContent {
                     drawContent()
                     if (dockGlowAlpha > 0.001f) {
-                        val radius = 76.dp.toPx()
+                        val radius = 48.dp.toPx()
                         val center = dockTouchPosition
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.24f * dockGlowAlpha),
-                                    Color(0xFF9BCBFF).copy(alpha = 0.15f * dockGlowAlpha),
+                                    Color.White.copy(alpha = 0.46f * dockGlowAlpha),
+                                    Color(0xFF9BCBFF).copy(alpha = 0.32f * dockGlowAlpha),
                                     Color.Transparent,
                                 ),
                                 center = center,
@@ -170,8 +170,8 @@ internal fun SharedTransitionScope.BottomDock(
                             center = center,
                         )
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.075f * dockGlowAlpha),
-                            radius = 27.dp.toPx(),
+                            color = Color.White.copy(alpha = 0.14f * dockGlowAlpha),
+                            radius = 16.dp.toPx(),
                             center = center,
                         )
                     }
