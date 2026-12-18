@@ -58,7 +58,7 @@ bool AudioEngine::start(int32_t requestedRate,int32_t deviceId){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
  mixer_.setSampleRate(actualRate);
- limiter_.setSampleRate(actualRate);
+ limiter_.setSampleRate(actualRate);virtualBass_.setSampleRate(actualRate);
  if(!output_->start()){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
@@ -83,7 +83,7 @@ bool AudioEngine::startAAudio(int32_t requestedRate,int32_t deviceId){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
  mixer_.setSampleRate(actualRate);
- limiter_.setSampleRate(actualRate);
+ limiter_.setSampleRate(actualRate);virtualBass_.setSampleRate(actualRate);
  if(!output_->start()){
   output_->close();output_.reset();sampleRate_.store(0,std::memory_order_release);return false;
  }
@@ -95,7 +95,7 @@ bool AudioEngine::startAudioTrack(int32_t rate){
  if(rate<=0)return false;stop();
  sumSqMicro_.store(0,std::memory_order_relaxed);samples_.store(0,std::memory_order_relaxed);
  peak_.store(0,std::memory_order_relaxed);outputFrames_.store(0,std::memory_order_relaxed);limiter_.reset();
- sampleRate_.store(rate,std::memory_order_release);mixer_.setSampleRate(rate);limiter_.setSampleRate(rate);paused_.store(true,std::memory_order_release);return true;
+ sampleRate_.store(rate,std::memory_order_release);mixer_.setSampleRate(rate);limiter_.setSampleRate(rate);virtualBass_.setSampleRate(rate);paused_.store(true,std::memory_order_release);return true;
 }
 void AudioEngine::stop(){
  std::lock_guard<std::mutex> lock(outputMutex_);
@@ -164,7 +164,9 @@ void AudioEngine::render(float* output,int32_t frames) noexcept {
  } else {
   decks_[1].read(b_.data(),count);decks_[0].serviceClear();std::fill_n(a_.data(),count*2,0.0f);
  }
- mixer_.process(a_.data(),b_.data(),mix_.data(),count,callbackFrameStart);limiter_.process(mix_.data(),count*2);
+ mixer_.process(a_.data(),b_.data(),mix_.data(),count,callbackFrameStart);
+ virtualBass_.process(mix_.data(),count);
+ limiter_.process(mix_.data(),count*2);
  // Copy and collect lightweight peak/RMS telemetry in one pass. This avoids a second
  // full read of the callback buffer and keeps the real-time path single precision.
  float sumSquares=0.0f,peak=0.0f;

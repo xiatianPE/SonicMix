@@ -7,6 +7,7 @@
 #include "AudioOutput.h"
 #include "PrototypeMixer.h"
 #include "PrototypeGainLimiter.h"
+#include "PrototypeVirtualBass.h"
 namespace sonicmix::prototype {
 class AudioEngine final {
 public:
@@ -23,6 +24,7 @@ public:
  void setGlobalGain(float g) noexcept {mixer_.setGlobalGain(g);}
  void setLimiterParams(float ceiling,float knee,float attack,float release) noexcept {limiter_.setParams(ceiling,knee,attack,release);}
  void setLimiterEnabled(bool enabled) noexcept {limiter_.setEnabled(enabled);}
+ void setVirtualBass(bool enabled,float amount,float cutoffHz,float lowCutHz) noexcept {virtualBass_.setParams(enabled,amount,cutoffHz,lowCutHz);}
  void setPaused(bool p) noexcept {paused_.store(p,std::memory_order_release);}
  void setBluetoothOutput(bool enabled) noexcept;
  bool isStarted() const noexcept;
@@ -45,7 +47,7 @@ private:
  std::unique_ptr<sonicmix::audio::AudioOutput> output_;
  std::atomic<int32_t>sampleRate_{0};std::atomic<bool>paused_{true},bluetoothOutput_{false};
  std::atomic<uint64_t>outputFrames_{0},sumSqMicro_{0},samples_{0};std::atomic<float>peak_{0};
- Ring decks_[2];Mixer mixer_;GainLimiter limiter_;
+ Ring decks_[2];Mixer mixer_;VirtualBass virtualBass_;GainLimiter limiter_;
  std::array<float,MAX_CB*2>a_{},b_{},mix_{};
 };
 }

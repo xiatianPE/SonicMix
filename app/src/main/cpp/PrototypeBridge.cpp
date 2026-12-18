@@ -60,6 +60,8 @@ Java_com_sonicmix_audio_NewAudioEngineNative_setLimiterParams(JNIEnv*,jobject,jf
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setLimiterEnabled(JNIEnv*,jobject,jboolean enabled){engine.setLimiterEnabled(enabled==JNI_TRUE);}
 extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NewAudioEngineNative_setVirtualBass(JNIEnv*,jobject,jboolean enabled,jfloat amount,jfloat cutoffHz,jfloat lowCutHz){engine.setVirtualBass(enabled==JNI_TRUE,amount,cutoffHz,lowCutHz);}
+extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setPaused(JNIEnv*,jobject,jboolean paused){engine.setPaused(paused==JNI_TRUE);}
 extern "C" JNIEXPORT jint JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_sampleRate(JNIEnv*,jobject){return engine.sampleRate();}
