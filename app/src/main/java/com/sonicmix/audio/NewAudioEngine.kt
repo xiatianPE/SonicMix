@@ -24,6 +24,7 @@ object NewAudioEngineNative {
     external fun setGlobalGain(gain: Float)
     external fun setLimiterParams(ceilingDb: Float, kneeDb: Float, attackMs: Float, releaseMs: Float)
     external fun setLimiterEnabled(enabled: Boolean)
+    external fun setVirtualBass(enabled: Boolean, amount: Float, cutoffHz: Float, lowCutHz: Float)
     external fun setPaused(paused: Boolean)
     external fun sampleRate(): Int
     external fun outputFrames(): Long
@@ -93,6 +94,8 @@ class NewAudioEngine : PcmDeckOutput {
     fun setLimiterParams(ceilingDb: Float, kneeDb: Float, attackMs: Float, releaseMs: Float) =
         NewAudioEngineNative.setLimiterParams(ceilingDb, kneeDb, attackMs, releaseMs)
     fun setLimiterEnabled(enabled: Boolean) = NewAudioEngineNative.setLimiterEnabled(enabled)
+    fun setVirtualBass(enabled: Boolean, amount: Float, cutoffHz: Float, lowCutHz: Float) =
+        NewAudioEngineNative.setVirtualBass(enabled, amount.coerceIn(0f, 1f), cutoffHz, lowCutHz)
     fun setPaused(paused: Boolean) = NewAudioEngineNative.setPaused(paused)
     fun outputFrames() = NewAudioEngineNative.outputFrames()
     fun hasOutputError() = NewAudioEngineNative.hasOutputError()

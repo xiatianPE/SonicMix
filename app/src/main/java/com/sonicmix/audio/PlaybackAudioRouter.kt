@@ -256,6 +256,10 @@ class PlaybackAudioRouter(
         newEngine.setGlobalGain(AudioTuning.dbToLinear(values.globalGainDb))
         newEngine.setLimiterParams(values.ceilingDb, values.kneeDb, values.attackMs, values.releaseMs)
         newEngine.setLimiterEnabled(values.limiterEnabled)
+        newEngine.setVirtualBass(
+            values.virtualBassEnabled, values.virtualBassAmount,
+            values.virtualBassCutoffHz, values.virtualBassLowCutHz,
+        )
         newEngine.setMasterGain(masterGainValue)
     }
 

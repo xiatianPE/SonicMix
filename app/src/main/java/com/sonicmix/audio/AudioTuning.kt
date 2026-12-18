@@ -30,6 +30,14 @@ object AudioTuning {
         val releaseMs: Float = 100f,
         // Deck pre-buffer before a fresh track starts
         val primeMs: Float = 150f,
+        // Virtual bass (missing-fundamental harmonics for small speakers); applied before the limiter
+        val virtualBassEnabled: Boolean = false,
+        /** Harmonic strength, 0..1. */
+        val virtualBassAmount: Float = 0.5f,
+        /** Upper edge of the bass band that gets extended, in Hz. */
+        val virtualBassCutoffHz: Float = 120f,
+        /** Lowest frequency the speaker can reproduce; content below is replaced by harmonics, in Hz. */
+        val virtualBassLowCutHz: Float = 50f,
     )
 
     val PRESET_CLEAN = Values(
@@ -86,6 +94,10 @@ object AudioTuning {
             attackMs = p.getFloat("attackMs", d.attackMs),
             releaseMs = p.getFloat("releaseMs", d.releaseMs),
             primeMs = p.getFloat("primeMs", d.primeMs),
+            virtualBassEnabled = p.getBoolean("virtualBassEnabled", d.virtualBassEnabled),
+            virtualBassAmount = p.getFloat("virtualBassAmount", d.virtualBassAmount),
+            virtualBassCutoffHz = p.getFloat("virtualBassCutoffHz", d.virtualBassCutoffHz),
+            virtualBassLowCutHz = p.getFloat("virtualBassLowCutHz", d.virtualBassLowCutHz),
         )
     }
 
@@ -107,6 +119,10 @@ object AudioTuning {
             .putFloat("attackMs", next.attackMs)
             .putFloat("releaseMs", next.releaseMs)
             .putFloat("primeMs", next.primeMs)
+            .putBoolean("virtualBassEnabled", next.virtualBassEnabled)
+            .putFloat("virtualBassAmount", next.virtualBassAmount)
+            .putFloat("virtualBassCutoffHz", next.virtualBassCutoffHz)
+            .putFloat("virtualBassLowCutHz", next.virtualBassLowCutHz)
             .putInt("tuningVersion", TUNING_VERSION)
             .apply()
         onChanged?.invoke()
