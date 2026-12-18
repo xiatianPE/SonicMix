@@ -1327,5 +1327,3 @@ fun SonicMixPlayerUi(
         }
     }
 }
-
-}
