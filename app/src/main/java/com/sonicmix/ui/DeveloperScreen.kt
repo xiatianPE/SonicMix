@@ -103,13 +103,13 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
                 ).forEach { (label, preset) ->
                     Box(
                         Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(ChipFill)
-                            .clickable { set(preset) }.padding(vertical = 12.dp),
+                            .clickable { set(preset.withVirtualBassOf(v)) }.padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center
                     ) { Text(label, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text("预设会覆盖下面所有参数；之后仍可单独微调。", color = Muted, fontSize = 10.sp)
+            Text("预设会覆盖下面除“虚拟低音”外的所有参数；之后仍可单独微调。", color = Muted, fontSize = 10.sp)
         }
 
         Spacer(Modifier.height(18.dp))
@@ -185,6 +185,31 @@ internal fun DeveloperScreen(onBack: () -> Unit, modifier: Modifier = Modifier) 
         }
 
         Spacer(Modifier.height(18.dp))
+        Text("虚拟低音", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
+        DevPanel {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("启用虚拟低音", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    Text(
+                        "给小喇叭用：扬声器放不出的低频，用它的谐波让大脑“脑补”出低音感。会同时削掉下限频率以下的原始低频以保护喇叭。耳机和大音箱本身不缺低频，建议关闭。",
+                        color = Muted, fontSize = 12.sp, lineHeight = 17.sp
+                    )
+                }
+                SonicSwitch(checked = v.virtualBassEnabled, onCheckedChange = { set(v.copy(virtualBassEnabled = it)) })
+            }
+            DevDivider()
+            DevSlider("强度", "谐波叠加量。过大会显得浑浊、有嗡嗡声。",
+                v.virtualBassAmount, 0f..1f, 0.05f, "%.2f") { set(v.copy(virtualBassAmount = it)) }
+            DevDivider()
+            DevSlider("低音上限", "要扩展的低频段上沿；谐波会落在其 1.5–3 倍范围内。",
+                v.virtualBassCutoffHz, 60f..250f, 5f, "%.0f Hz") { set(v.copy(virtualBassCutoffHz = it)) }
+            DevDivider()
+            DevSlider("扬声器下限", "设备真正放得出的最低频率，手机内置喇叭通常 80–150 Hz。低于此频率的原始信号会被衰减并由谐波替代。",
+                v.virtualBassLowCutHz, 20f..150f, 5f, "%.0f Hz") { set(v.copy(virtualBassLowCutHz = it)) }
+        }
+
+        Spacer(Modifier.height(18.dp))
         Text("播放缓冲", color = DeckA, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
         DevPanel {
@@ -239,3 +264,10 @@ private fun DevSlider(
         valueRange = range,
     )
 }
+
+private fun AudioTuning.Values.withVirtualBassOf(other: AudioTuning.Values) = copy(
+    virtualBassEnabled = other.virtualBassEnabled,
+    virtualBassAmount = other.virtualBassAmount,
+    virtualBassCutoffHz = other.virtualBassCutoffHz,
+    virtualBassLowCutHz = other.virtualBassLowCutHz,
+)
