@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.Build
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -37,8 +39,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-internal fun SettingsScreen(
+internal fun SharedTransitionScope.SettingsScreen(
     settingsUiState: SettingsUiState,
     hazeState: HazeState,
     showSettings: Boolean,
@@ -88,7 +91,16 @@ internal fun SettingsScreen(
                 enter = androidx.compose.animation.fadeIn(tween(240)),
                 exit = androidx.compose.animation.fadeOut(tween(180)),
             ) {
-                Box(Modifier.fillMaxSize()) {
+                val settingsVisibilityScope = this
+                Box(
+                    Modifier.fillMaxSize().sharedBounds(
+                        sharedContentState = rememberSharedContentState(key = "settings_container"),
+                        animatedVisibilityScope = settingsVisibilityScope,
+                        boundsTransform = { _, _ -> tween(520, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
+                        enter = androidx.compose.animation.fadeIn(tween(180)),
+                        exit = androidx.compose.animation.fadeOut(tween(180)),
+                    )
+                ) {
                   // 有歌曲时与主界面同步封面流光；无歌曲时统一回到主题默认白/黑底。
                   val settingsBackground = if (current == null) {
                       Modifier.background(
