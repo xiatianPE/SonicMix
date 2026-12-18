@@ -624,7 +624,7 @@ fun SonicMixPlayerUi(
                     ),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-remove old                    if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
+                    if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                         item(key = "library-output-unavailable") {
                             AudioOutputUnavailableBanner(onRetryAudioOutput)
                         }
