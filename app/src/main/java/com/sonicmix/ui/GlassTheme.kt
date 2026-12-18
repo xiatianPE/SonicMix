@@ -403,17 +403,37 @@ private fun setShaderColor(shader: RuntimeShader, name: String, color: Color) {
 }
 
 private const val FLOW_PERIOD_MS = 16_000L
+/** 流光相位最小更新间隔；改成 33_000_000L 约为 30fps，更省电。 */
+private const val FLOW_MIN_FRAME_INTERVAL_NS = 16_000_000L
 
 /** 所有流光背景共用同一个时钟：页面切换时光团位置一致，不会断层。 */
-private fun flowClockPhase(): Float =
-    (android.os.SystemClock.uptimeMillis() % FLOW_PERIOD_MS).toFloat() / FLOW_PERIOD_MS
+private fun flowClockPhase(pausedMs: Long = 0L): Float =
+    ((android.os.SystemClock.uptimeMillis() - pausedMs) % FLOW_PERIOD_MS).toFloat() / FLOW_PERIOD_MS
+
+/** 背景因“暂停”而累计停掉的毫秒数：恢复时从停下的位置接着流，不会因墙钟前进而突然跳位。 */
+private class FlowPause { var offsetMs = 0L }
 
 @Composable
-private fun rememberFlowPhase(animate: Boolean): State<Float>? {
+private fun rememberFlowPhase(animate: Boolean, pause: FlowPause, pauseWhen: (() -> Boolean)?): State<Float>? {
     if (!animate) return null
-    val phase = remember { mutableFloatStateOf(flowClockPhase()) }
+    val phase = remember { mutableFloatStateOf(flowClockPhase(pause.offsetMs)) }
+    val pauseWhenState = rememberUpdatedState(pauseWhen)
     LaunchedEffect(Unit) {
-        while (true) withFrameNanos { phase.floatValue = flowClockPhase() }
+        var lastNanos = 0L
+        var holdUntil = 0L
+        var lastWrite = 0L
+        while (true) withFrameNanos { now ->
+            val dt = if (lastNanos == 0L) 0L else now - lastNanos
+            lastNanos = now
+            // 滚动期间暂停；停止后再等 180 ms 才恢复，避免手指一抬就闪回动画。
+            if (pauseWhenState.value?.invoke() == true) holdUntil = now + 180_000_000L
+            if (now < holdUntil) pause.offsetMs += dt / 1_000_000L   // 不写 phase：背景不重绘，GPU 腾给滚动
+            // 流光漂移很慢：120Hz 屏上把重绘限到约 60fps，背景着色器和 Haze 重新模糊的负担减半；60Hz 屏不受影响。
+            else if (now - lastWrite >= FLOW_MIN_FRAME_INTERVAL_NS) {
+                lastWrite = now
+                phase.floatValue = flowClockPhase(pause.offsetMs)
+            }
+        }
     }
     return phase
 }
@@ -435,10 +455,13 @@ internal fun Modifier.ambientBackground(
     extras: State<List<Color>>? = null,
     idle: Boolean = false,
     plain: Boolean = false,
+    /** 返回 true 时暂停流动（例如列表正在滚动）；暂停期间背景不重绘，恢复后从原位置接着流。 */
+    pauseWhen: (() -> Boolean)? = null,
 ): Modifier {
     val p = LocalSonicPalette.current
     val flat = LocalFlatBackground.current || plain
-    val phase = rememberFlowPhase(animate && !flat)
+    val flowPause = remember { FlowPause() }
+    val phase = rememberFlowPhase(animate && !flat, flowPause, pauseWhen)
     val frozen = remember { floatArrayOf(flowClockPhase()) }
     // RuntimeShader is available from API 33. The existing DrawScope renderer remains
     // the API 29–32 fallback and is also used when a device cannot create the shader.
@@ -456,13 +479,14 @@ internal fun Modifier.ambientBackground(
     val slotA = remember { ArtShaderSlot() }
     val slotB = remember { ArtShaderSlot() }
     val frozenSec = remember { floatArrayOf(flowClockSeconds()) }
+    val vivid = remember { Array(5) { VividTintSlot() } }
     return drawBehind {
         if (flat) {
             drawRect(p.background)
             return@drawBehind
         }
         val t = if (phase != null) phase.value.also { frozen[0] = it } else frozen[0]
-        val ts = if (phase != null) flowClockSeconds().also { frozenSec[0] = it } else frozenSec[0]
+        val ts = if (phase != null) flowClockSeconds(flowPause.offsetMs).also { frozenSec[0] = it } else frozenSec[0]
         if (idle) {
             drawIdleWhite(t)
             return@drawBehind
@@ -492,20 +516,29 @@ internal fun Modifier.ambientBackground(
         val h = size.height
         val r = maxOf(w, h)
         val tau = (2.0 * PI).toFloat()
-        val a = vividTint(tintA?.value ?: p.orbA, p.dark)
-        val b = vividTint(tintB?.value ?: p.orbB, p.dark)
-        val c = vividTint(tintC?.value ?: p.orbC, p.dark)
-        val ex = extras?.value?.takeIf { it.size >= 3 }?.map { vividTint(it, p.dark) }
+        // 逐帧绘制路径：取色只在封面颜色真正变化时才重算（vividTint 要分配数组并做 HSL 转换），
+        // 其余帧直接读缓存，避免 60/120 fps 下每秒数百次的小对象分配与 GC 抖动。
+        val dark = p.dark
+        val a = vivid[0].get(tintA?.value ?: p.orbA, dark)
+        val b = vivid[1].get(tintB?.value ?: p.orbB, dark)
+        val c = vivid[2].get(tintC?.value ?: p.orbC, dark)
+        val exList = extras?.value?.takeIf { it.size >= 3 }
+        val hasEx = exList != null
+        val e0 = if (hasEx) vivid[3].get(exList!![0], dark) else Color.Unspecified
+        val e1 = if (hasEx) vivid[4].get(exList!![1], dark) else Color.Unspecified
+        // 五个色位：有三枚副色时为 a, e0, b, e1, c；否则为 a, b, c, (a+b)/2, (b+c)/2
+        val cB = if (hasEx) e0 else b
+        val cC = if (hasEx) b else c
+        val cD = if (hasEx) e1 else lerp(a, b, .5f)
+        val cE = if (hasEx) c else lerp(b, c, .5f)
         if (flowShader != null) {
-            val colors = if (ex != null) listOf(a, ex[0], b, ex[1], c)
-                         else listOf(a, b, c, lerp(a, b, .5f), lerp(b, c, .5f))
             flowShader.setFloatUniform("uResolution", w, h)
             flowShader.setFloatUniform("uTime", t * (2f * PI.toFloat()))
-            setShaderColor(flowShader, "uColorA", colors[0])
-            setShaderColor(flowShader, "uColorB", colors[1])
-            setShaderColor(flowShader, "uColorC", colors[2])
-            setShaderColor(flowShader, "uColorD", colors[3])
-            setShaderColor(flowShader, "uColorE", colors[4])
+            setShaderColor(flowShader, "uColorA", a)
+            setShaderColor(flowShader, "uColorB", cB)
+            setShaderColor(flowShader, "uColorC", cC)
+            setShaderColor(flowShader, "uColorD", cD)
+            setShaderColor(flowShader, "uColorE", cE)
             flowShader.setFloatUniform("uDark", if (p.dark) 1f else 0f)
             shaderPaint.shader = flowShader
             drawIntoCanvas { canvas ->
@@ -513,8 +546,7 @@ internal fun Modifier.ambientBackground(
             }
             return@drawBehind
         }
-        val cols = if (ex != null) listOf(a, ex[0], b, ex[1], c)
-                   else listOf(a, b, c, lerp(a, b, .5f), lerp(b, c, .5f))
+        val cols = listOf(a, cB, cC, cD, cE)
         // 底色：深色模式用近黑，浅色模式用极浅的雾白，色块在上面晕染
         drawRect(if (p.dark) Color(0xFF060609) else Color(0xFFF7F7FA))
         val blend = if (p.dark) BlendMode.Screen else BlendMode.SrcOver
@@ -545,8 +577,8 @@ private class ArtShaderSlot {
 }
 
 /** 流光时钟（秒）：周期取 2 小时，缓慢的运动不会出现 16 秒一次的循环跳变。 */
-private fun flowClockSeconds(): Float =
-    (android.os.SystemClock.uptimeMillis() % 7_200_000L) / 1000f
+private fun flowClockSeconds(pausedMs: Long = 0L): Float =
+    ((android.os.SystemClock.uptimeMillis() - pausedMs) % 7_200_000L) / 1000f
 
 /**
  * 苹果式封面流光：三层不同缩放/旋转速度的封面小图，叠加缓慢的域扭曲，
@@ -653,6 +685,19 @@ private fun DrawScope.drawArtFallback(
         layer(bmp, k * .55f, 1.1f, 1.8f, 4f, .10f, .15f)
     }
     drawRect(if (dark) Color.Black.copy(alpha = .22f) else Color.White.copy(alpha = .38f))
+}
+
+/** [vividTint] 的单色位缓存：输入颜色和明暗没变就直接返回上次的结果。 */
+private class VividTintSlot {
+    private var src = Color.Unspecified
+    private var darkTheme = false
+    private var out = Color.Unspecified
+    fun get(color: Color, dark: Boolean): Color {
+        if (out == Color.Unspecified || color != src || dark != darkTheme) {
+            src = color; darkTheme = dark; out = vividTint(color, dark)
+        }
+        return out
+    }
 }
 
 /** 把封面取色统一调成鲜明但不刺眼：保证饱和度，亮度落在合适区间；近乎灰色的颜色保持中性。 */

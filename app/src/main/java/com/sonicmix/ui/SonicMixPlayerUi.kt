@@ -110,9 +110,18 @@ private val LibraryIndexSections = listOf("0") + ('A'..'Z').map(Char::toString) 
 private val LibraryPinyinTransliterator by lazy {
     Transliterator.getInstance("Han-Latin; Latin-ASCII")
 }
-internal fun librarySortText(value: String): String =
-    runCatching { LibraryPinyinTransliterator.transliterate(value).uppercase(Locale.ROOT) }
+// 拼音转写很贵（ICU Transliterator），而排序比较器每次比较都会调用它。
+// 按字符串缓存结果：同一首歌的标题/歌手只转写一次，排序、搜索、索引条拖动全部命中缓存。
+private val LibrarySortTextCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+internal fun librarySortText(value: String): String {
+    LibrarySortTextCache[value]?.let { return it }
+    val result = runCatching { LibraryPinyinTransliterator.transliterate(value).uppercase(Locale.ROOT) }
         .getOrDefault(value.uppercase(Locale.ROOT))
+    if (LibrarySortTextCache.size > 50_000) LibrarySortTextCache.clear() // 上限保护，避免无限增长
+    LibrarySortTextCache[value] = result
+    return result
+}
+private class LibrarySortKey(val section: Int, val title: String, val artist: String)
 private fun libraryIndexKey(value: String): String {
     val first = librarySortText(value).firstOrNull() ?: return "#"
     return when {
@@ -345,10 +354,12 @@ fun SonicMixPlayerUi(
             readAudioInfo(context, current.uri)
         }
     }
-    val queuePosition = displayOrder.indexOf(currentIndex)
+    val queuePosition = remember(displayOrder, currentIndex) { displayOrder.indexOf(currentIndex) }
     val nextIndex = if (queuePosition >= 0 && queuePosition + 1 < displayOrder.size) displayOrder[queuePosition + 1] else -1
     val next = tracks.getOrNull(nextIndex)
-    val upcomingQueue = if (queuePosition >= 0) displayOrder.drop(queuePosition + 1) else displayOrder
+    val upcomingQueue = remember(displayOrder, queuePosition) {
+        if (queuePosition >= 0) displayOrder.drop(queuePosition + 1) else displayOrder
+    }
     // 当前曲目播放时预载下一首歌词；结果按曲目身份绑定，队列变化不会串歌。
     LaunchedEffect(next?.id, next?.filePath, onlineLyricsEnabled, lyricsSourceMode, allFilesAccess) {
         val upcoming = next
@@ -378,14 +389,31 @@ fun SonicMixPlayerUi(
     val indexById = remember(tracks) {
         HashMap<Long, Int>(tracks.size * 2).also { map -> tracks.forEachIndexed { index, track -> map[track.id] = index } }
     }
-    val filtered = remember(tracks, query, librarySortAscending) {
-        val source = if (query.isBlank()) tracks else tracks.filter {
-            it.title.contains(query, true) || it.artist.contains(query, true)
+    // 排序键每首歌只算一次（tracks 变化才重算）；之后每次输入搜索词 / 切换升降序只做纯比较，不再转写拼音。
+    val keyedTracks = remember(tracks) {
+        tracks.map { track ->
+            val titleKey = librarySortText(track.title)
+            track to LibrarySortKey(
+                section = LibraryIndexSections.indexOf(libraryIndexKey(track.title)),
+                title = titleKey,
+                artist = librarySortText(track.artist),
+            )
         }
-        val comparator = compareBy<Track> { LibraryIndexSections.indexOf(libraryIndexKey(it.title)) }
-            .thenBy { librarySortText(it.title) }
-            .thenBy { librarySortText(it.artist) }
-        source.sortedWith(if (librarySortAscending) comparator else comparator.reversed())
+    }
+    val filtered = remember(keyedTracks, query, librarySortAscending) {
+        val source = if (query.isBlank()) keyedTracks else keyedTracks.filter { (track, _) ->
+            track.title.contains(query, true) || track.artist.contains(query, true)
+        }
+        val comparator = compareBy<Pair<Track, LibrarySortKey>> { it.second.section }
+            .thenBy { it.second.title }
+            .thenBy { it.second.artist }
+        source.sortedWith(if (librarySortAscending) comparator else comparator.reversed()).map { it.first }
+    }
+    // 字母 → 列表中第一首的位置：索引条拖动时 O(1) 查表，不再每个触摸事件线性扫描整张曲库。
+    val sectionFirstIndex = remember(filtered) {
+        HashMap<String, Int>(64).also { map ->
+            filtered.forEachIndexed { index, track -> map.putIfAbsent(libraryIndexKey(track.title), index) }
+        }
     }
     // 派生：歌词只在“属于当前曲目”时才可见；否则一律视为空 + 加载中
     // 必须是“读 State 的派生值”而不是在这里算好的普通值：歌词页在子组合里，
@@ -489,6 +517,8 @@ fun SonicMixPlayerUi(
         label = "queue-cover-flight",
     )
     val queueVisible by remember { derivedStateOf { showQueue || queueProgress.value > 0f } }
+    // 队列完全展开后会盖住播放页：这时播放页底下的流光不再需要画（只在跨过 1f 的瞬间重组，不会逐帧重组）。
+    val queueCoversPlayer by remember { derivedStateOf { queueProgress.value >= 1f } }
     fun openQueue() { coverFlight.captureSource(); showQueue = true }
     fun closeQueue() { coverFlight.captureSource(); showQueue = false }
     BackHandler(enabled = ui.hasOverlay) { ui.back() }
@@ -508,6 +538,20 @@ fun SonicMixPlayerUi(
         onPrevious()
     }
 
+    // 播放页 / 歌词页 / 设置页 / 开发者页完全盖住曲库后，曲库底下的流光改画纯色：
+    // 只暂停动画不够——别的页面一动，被盖住的着色器仍会被 GPU 逐帧重放。
+    // 延迟 650ms 再切换，避开这些页面淡入的过程，不会露出突变；开始关闭时立刻恢复。
+    val fullOverlayOpen = (showNowPlaying && current != null) || (showLyrics && current != null) ||
+        showSettings || showDeveloper
+    var libraryBackdropIdle by remember { mutableStateOf(false) }
+    LaunchedEffect(fullOverlayOpen) {
+        if (fullOverlayOpen) {
+            kotlinx.coroutines.delay(650L)
+            libraryBackdropIdle = true
+        } else {
+            libraryBackdropIdle = false
+        }
+    }
     // 没有音乐状态（还没有选中任何歌曲）时整套界面呈现「高级白」；用户在设置里显式选了深色则尊重选择。
     val idleWhite = current == null && themeMode != ThemeMode.DARK
     SonicTheme(themeMode, forceLight = idleWhite, backdrop = null, flatBackground = flowMode == FlowMode.OFF) {
@@ -539,7 +583,9 @@ fun SonicMixPlayerUi(
                         animate = flowMotion,
                         strength = 1.3f,
                         idle = current == null,
-                        plain = !flowMotion,
+                        plain = !flowMotion || libraryBackdropIdle,
+                        // 曲库滚动时暂停流光：背景不再每帧重绘/重新模糊，GPU 全部让给列表滚动
+                        pauseWhen = { libraryListState.isScrollInProgress },
                     )
             )
             }
@@ -596,12 +642,14 @@ fun SonicMixPlayerUi(
                             AudioOutputUnavailableBanner(onRetryAudioOutput)
                         }
                     }
-                    itemsIndexed(filtered, key = { _, track -> track.id }) { _, track ->
+                    itemsIndexed(filtered, key = { _, track -> track.id }, contentType = { _, _ -> "track" }) { _, track ->
                         val realIndex = indexById[track.id] ?: -1
+                        // BPM 分析期间 map 会频繁更新；每行只订阅自己那一项，别的行不会跟着重组。
+                        val rowBpm by remember(track.id) { derivedStateOf { bpmState.value[track.id] } }
                         LibraryTrackRow(
                             track = track,
                             isCurrent = track.id == current?.id,
-                            bpm = bpmState.value[track.id],
+                            bpm = rowBpm,
                             onClick = { if (realIndex >= 0) onSelect(realIndex) },
                         )
                     }
@@ -613,17 +661,22 @@ fun SonicMixPlayerUi(
                             .padding(end = 2.dp, top = 86.dp, bottom = 112.dp)
                             .width(18.dp)
                             .fillMaxHeight()
-                            .pointerInput(filtered) {
-                                detectVerticalDragGestures { change, _ ->
+                            .pointerInput(sectionFirstIndex, status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
+                                // 只在“落到新的字母”时才滚动并给一下触感，而不是每个触摸事件都启动协程。
+                                var lastSection = -1
+                                detectVerticalDragGestures(
+                                    onDragStart = { lastSection = -1 },
+                                ) { change, _ ->
                                     change.consume()
                                     val sectionIndex = (change.position.y / size.height * LibraryIndexSections.size)
                                         .toInt().coerceIn(LibraryIndexSections.indices)
-                                    val section = LibraryIndexSections[sectionIndex]
-                                    val target = filtered.indexOfFirst { libraryIndexKey(it.title) == section }
-                                    if (target >= 0) {
-                                        val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
-                                        uiScope.launch {
-                                            libraryListState.scrollToItem(2 + statusHeaderCount + target)
+                                    if (sectionIndex != lastSection) {
+                                        val target = sectionFirstIndex[LibraryIndexSections[sectionIndex]] ?: -1
+                                        if (target >= 0) {
+                                            lastSection = sectionIndex
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
+                                            libraryListState.requestScrollToItem(2 + statusHeaderCount + target)
                                         }
                                     }
                                 }
@@ -638,7 +691,7 @@ fun SonicMixPlayerUi(
                                 fontSize = 9.sp,
                                 lineHeight = 10.sp,
                                 modifier = Modifier.clickable {
-                                    val target = filtered.indexOfFirst { libraryIndexKey(it.title) == section }
+                                    val target = sectionFirstIndex[section] ?: -1
                                     if (target >= 0) {
                                         val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
                                         uiScope.launch {
@@ -738,6 +791,7 @@ fun SonicMixPlayerUi(
                             animate = playerFlowMotion && !isTransitionActive,
                             strength = 1.3f,
                             idle = current == null,
+                            plain = queueCoversPlayer,
                         )
                     )
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .00f), Ink.copy(alpha = .08f), Ink.copy(alpha = .34f)))))
@@ -819,7 +873,8 @@ fun SonicMixPlayerUi(
                                     },
                                     label = "track-artwork-swipe",
                                 ) { animatedTrackId ->
-                                    val animatedTrack = tracks.firstOrNull { it.id == animatedTrackId } ?: current!!
+                                    val animatedTrack = indexById[animatedTrackId]?.let(tracks::getOrNull)?.takeIf { it.id == animatedTrackId }
+                                        ?: tracks.firstOrNull { it.id == animatedTrackId } ?: current!!
                                     Cover(
                                         animatedTrack, coverSize,
                                         Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow)

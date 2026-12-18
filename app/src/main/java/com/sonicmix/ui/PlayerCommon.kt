@@ -202,15 +202,20 @@ internal fun SonicSwitch(
         if (checked) 20.dp else 0.dp,
         spring(dampingRatio = .72f, stiffness = Spring.StiffnessMedium), label = "switch-thumb"
     )
+    // 动画值只在绘制 / 布局阶段读取（lambda 形式），弹簧位移和变色期间不会逐帧重组整个开关。
     Box(
         modifier.size(width = 51.dp, height = 31.dp)
             .alpha(if (enabled) 1f else .45f)
             .clip(CircleShape)
-            .background(track)
+            .drawBehind { drawRect(track) }
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(2.dp)
     ) {
-        Box(Modifier.offset(x = thumbX).size(27.dp).shadow(3.dp, CircleShape).background(Color.White, CircleShape))
+        Box(
+            Modifier
+                .offset { androidx.compose.ui.unit.IntOffset(thumbX.roundToPx(), 0) }
+                .size(27.dp).shadow(3.dp, CircleShape).background(Color.White, CircleShape)
+        )
     }
 }
 
