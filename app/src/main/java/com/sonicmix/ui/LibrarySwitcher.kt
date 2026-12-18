@@ -103,11 +103,18 @@ internal fun LibrarySwitchCapsule(
 
     // 点击弹窗外部收起
     Box(
-        Modifier.fillMaxSize().clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClick = onDismiss,
-        )
+        Modifier.fillMaxSize()
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = onDismiss,
+                    onDragCancel = onDismiss,
+                ) { change, _ -> change.consume() }
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
     )
 
     Box(
