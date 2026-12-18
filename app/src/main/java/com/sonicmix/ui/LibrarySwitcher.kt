@@ -141,6 +141,22 @@ internal fun LibrarySwitchCapsule(
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin.Center
                 }
                 .clip(shape)
+
+        ) {
+            LiquidGlassBackdrop(
+                hazeState = hazeState,
+                hazeStyle = SonicLiquidGlassHazeStyle,
+                refraction = 12.dp,
+                animated = false,
+                reflect = 1f,
+                distortion = 1.35f,
+                fadeIn = false,
+                legibilityTint = false,
+            )
+        }
+
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 4.dp)
                 .pointerInput(tabWidthPx, indicatorInsetPx) {
                     val tracker = VelocityTracker()
                     detectDragGestures(
@@ -211,22 +227,7 @@ internal fun LibrarySwitchCapsule(
                             }
                         },
                     )
-                }
-        ) {
-            LiquidGlassBackdrop(
-                hazeState = hazeState,
-                hazeStyle = SonicLiquidGlassHazeStyle,
-                refraction = 12.dp,
-                animated = false,
-                reflect = 1f,
-                distortion = 1.35f,
-                fadeIn = false,
-                legibilityTint = false,
-            )
-        }
-
-        Row(
-            Modifier.fillMaxSize().padding(horizontal = 4.dp),
+                },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             listOf(false to "曲库", true to "资料库").forEachIndexed { index, (browser, label) ->
