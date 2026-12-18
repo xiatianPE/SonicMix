@@ -624,8 +624,8 @@ fun SonicMixPlayerUi(
                     ),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
-                        item(key = "library-output-unavailable") {
+                    item(key = "library-output-unavailable") {
+                        if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                             AudioOutputUnavailableBanner(onRetryAudioOutput)
                         }
                     }
@@ -689,7 +689,7 @@ fun SonicMixPlayerUi(
                                     activeLibrarySection = section
                                     val target = sectionFirstIndex[section] ?: return
                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    libraryListState.requestScrollToItem(statusHeaderCount + target)
+                                    libraryListState.requestScrollToItem(1 + target)
                                 }
                                 detectVerticalDragGestures(
                                     onDragStart = { offset ->
@@ -722,7 +722,7 @@ fun SonicMixPlayerUi(
                                         if (target >= 0) {
                                             val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
                                             uiScope.launch {
-                                                libraryListState.animateScrollToItem(statusHeaderCount + target)
+                                                libraryListState.animateScrollToItem(1 + target)
                                             }
                                         }
                                     }.padding(vertical = 1.dp),
