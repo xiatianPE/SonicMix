@@ -62,7 +62,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.layout.ContentScale
@@ -126,6 +129,16 @@ internal fun SharedTransitionScope.BottomDock(
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
 ) {
+        // 一颗共享的触摸光斑覆盖整个底部悬浮栏：从设置键连续跟随到搜索键/展开搜索框。
+        // 位置状态只在 drawBehind 中读取，手指移动不会触发底栏内容重组。
+        var dockTouchActive by remember { mutableStateOf(false) }
+        var dockTouchPosition by remember { mutableStateOf(Offset.Zero) }
+        val dockGlowAlpha by animateFloatAsState(
+            targetValue = if (dockTouchActive) 0.78f else 0f,
+            animationSpec = tween(durationMillis = if (dockTouchActive) 85 else 420),
+            label = "dock-touch-glow-alpha",
+        )
+        val dockEdgeWidth = with(LocalDensity.current) { 66.dp.toPx() }
         // 键盘弹出时只把底部栏抬到键盘上方，画面本身不动
         val ime = androidx.compose.foundation.layout.WindowInsets.ime
         Box(
@@ -137,6 +150,51 @@ internal fun SharedTransitionScope.BottomDock(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 0.dp)
                 .padding(bottom = navBottom + 8.dp)
+                .drawBehind {
+                    if (dockGlowAlpha > 0.001f) {
+                        val radius = 76.dp.toPx()
+                        val center = dockTouchPosition
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.24f * dockGlowAlpha),
+                                    Color(0xFF9BCBFF).copy(alpha = 0.15f * dockGlowAlpha),
+                                    Color.Transparent,
+                                ),
+                                center = center,
+                                radius = radius,
+                            ),
+                            radius = radius,
+                            center = center,
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.075f * dockGlowAlpha),
+                            radius = 27.dp.toPx(),
+                            center = center,
+                        )
+                    }
+                }
+                .pointerInput(hapticFeedback, dockEdgeWidth) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(
+                            requireUnconsumed = false,
+                            pass = PointerEventPass.Initial,
+                        )
+                        dockTouchPosition = down.position
+                        dockTouchActive = true
+                        if (down.position.x <= dockEdgeWidth ||
+                            down.position.x >= size.width - dockEdgeWidth
+                        ) {
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            dockTouchPosition = change.position
+                        } while (change.pressed)
+                        dockTouchActive = false
+                    }
+                }
         ) {
             val dockContentProgress by animateFloatAsState(
                 targetValue = if (showSearch) 0f else 1f,
@@ -360,10 +418,7 @@ internal fun SharedTransitionScope.BottomDock(
                         hazeStyle = capsuleHazeStyle,
                         icon = Icons.Rounded.Search,
                         contentDescription = "搜索",
-                        onClick = {
-                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenSearch()
-                        },
+                        onClick = onOpenSearch,
                         size = 52.dp,
                     refraction = 14.dp, distortion = 2.3f, reflect = 1.9f,
                     )
