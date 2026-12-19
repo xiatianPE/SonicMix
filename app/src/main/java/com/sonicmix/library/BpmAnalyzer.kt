@@ -268,7 +268,7 @@ object BpmAnalyzer {
                 highSquareSum += highBand * highBand
                 samplesInBucket++
             }
-            if (samplesInBucket > 0) energy.add(sqrt((lowSquareSum + highSquareSum) / samplesInBucket))
+            if (samplesInBucket > 0 && energySize < energy.size) energy[energySize++] = sqrt((lowSquareSum + highSquareSum) / samplesInBucket)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
