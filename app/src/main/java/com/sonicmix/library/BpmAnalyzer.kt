@@ -98,6 +98,7 @@ object BpmAnalyzer {
         durationMs: Long = 0L,
     ): TrackBeatAnalysis? {
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+        val taggedBpm = EmbeddedTagReader.readBpm(context, uri)
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         val energy = ArrayList<Double>(durationMs.takeIf { it > 0 }?.let { (it / ENVELOPE_MS).toInt().coerceAtMost(120_000) } ?: 2400)
@@ -108,6 +109,8 @@ object BpmAnalyzer {
         var samplesInBucket = 0
         var squareSum = 0.0
         var bucketTarget = 441
+        var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
+        val deadlineNs = System.nanoTime() + 20_000_000_000L
         try {
             extractor.setDataSource(context, uri, null)
             var selected = -1
@@ -121,7 +124,7 @@ object BpmAnalyzer {
                     break
                 }
             }
-            if (selected < 0 || format == null) return null
+            if (selected < 0 || format == null) return taggedBpm?.let { tagOnly(it) }
             extractor.selectTrack(selected)
             sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
             channels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1) else 2
@@ -133,11 +136,12 @@ object BpmAnalyzer {
             var idleSpins = 0
             while (!outputEos) {
                 currentCoroutineContext().ensureActive()
-                // 解码器卡住（既不出数据也不报 EOS）时不要无限空转，约 8 秒后放弃这首。
-                if (idleSpins > 800) return null
+                if (System.nanoTime() >= deadlineNs || idleSpins > 300) return null
+                var madeProgress = false
                 if (!inputEos) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
+                        madeProgress = true
                         val input = codec.getInputBuffer(inputIndex)!!
                         input.clear()
                         val size = extractor.readSampleData(input, 0)
@@ -155,19 +159,22 @@ object BpmAnalyzer {
                         val outFormat = codec.outputFormat
                         sampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                        pcmEncoding = if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                            outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
                         bucketTarget = (sampleRate * ENVELOPE_MS / 1000L).toInt().coerceAtLeast(1)
+                        madeProgress = true
                     }
                     else -> if (outputIndex < 0) {
-                        if (inputEos) idleSpins++
+                        // No output this round; input progress is evaluated below.
                     } else {
-                        idleSpins = 0
+                        madeProgress = true
+                        currentCoroutineContext().ensureActive()
                         val buffer = codec.getOutputBuffer(outputIndex)
                         if (buffer != null && info.size > 0) {
                             buffer.position(info.offset)
                             buffer.limit(info.offset + info.size)
                             val pcm = buffer.slice().order(ByteOrder.LITTLE_ENDIAN)
-                            val encoding = if (codec.outputFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
-                                codec.outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
+                            val encoding = pcmEncoding
                             val bytesPerSample = when (encoding) {
                                 AudioFormat.ENCODING_PCM_16BIT -> 2
                                 AudioFormat.ENCODING_PCM_FLOAT,
@@ -180,7 +187,6 @@ object BpmAnalyzer {
                                 val frameBytes = channels * bytesPerSample
                                 val frames = info.size / frameBytes
                                 for (frame in 0 until frames) {
-                                    if ((frame and 1023) == 0) currentCoroutineContext().ensureActive()
                                     var mono = 0.0
                                     for (channel in 0 until channels) {
                                         val offset = frame * frameBytes + channel * bytesPerSample
@@ -216,6 +222,7 @@ object BpmAnalyzer {
                         codec.releaseOutputBuffer(outputIndex, false)
                     }
                 }
+                if (madeProgress) idleSpins = 0 else idleSpins++
             }
             if (samplesInBucket > 0) energy.add(sqrt(squareSum / samplesInBucket))
         } catch (cancelled: CancellationException) {
@@ -227,8 +234,29 @@ object BpmAnalyzer {
             try { codec?.release() } catch (_: Throwable) {}
             extractor.release()
         }
-        return estimateFromEnvelope(energy, durationMs.takeIf { it > 0L } ?: energy.size * ENVELOPE_MS)
+        val estimated = estimateFromEnvelope(energy, durationMs.takeIf { it > 0L } ?: energy.size * ENVELOPE_MS)
+        if (taggedBpm != null) {
+            return if (estimated != null && estimated.beatPeriodMs > 0.0) {
+                estimated.copy(bpm = taggedBpm, confidence = 0.6f)
+            } else {
+                tagOnly(taggedBpm)
+            }
+        }
+        return estimated
     }
+
+    private fun tagOnly(bpm: Double) = TrackBeatAnalysis(
+        bpm = bpm,
+        beatPeriodMs = 0.0,
+        firstBeatMs = 0.0,
+        outroStartMs = null,
+        energyDropStartMs = null,
+        confidence = 0.6f,
+        lateBeatPeriodMs = 0.0,
+        lateAnchorMs = 0.0,
+        lateAnchorBeatIndex = 0,
+        introSilenceMs = 0L,
+    )
 
     private fun estimateFromEnvelope(envelope: List<Double>, durationMs: Long): TrackBeatAnalysis? {
         if (envelope.size < 500) return null
