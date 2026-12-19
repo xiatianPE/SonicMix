@@ -142,6 +142,7 @@ internal fun LiquidGlassIconButton(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .size(size)
             .liquidGlassFrame(CircleShape)
+            .glassTouchSpot()
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

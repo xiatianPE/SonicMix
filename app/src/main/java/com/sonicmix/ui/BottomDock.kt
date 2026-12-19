@@ -52,6 +52,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -134,14 +137,19 @@ internal fun SharedTransitionScope.BottomDock(
         // 位置状态只在 drawBehind 中读取，手指移动不会触发底栏内容重组。
         var dockTouchActive by remember { mutableStateOf(false) }
         var dockTouchPosition by remember { mutableStateOf(Offset.Zero) }
-        val dockGlowAlpha by animateFloatAsState(
+        val dockGlowAlphaState = animateFloatAsState(
             targetValue = if (dockTouchActive) 0.92f else 0f,
             animationSpec = tween(durationMillis = if (dockTouchActive) 85 else 420),
             label = "dock-touch-glow-alpha",
         )
+        // 光斑改为“每块玻璃各自画、各自裁切”，只会出现在玻璃里面。
+        val touchSpot = remember { GlassTouchSpot() }
+        touchSpot.alphaState = dockGlowAlphaState
+        var dockOrigin by remember { mutableStateOf(Offset.Zero) }
         val dockEdgeWidth = with(LocalDensity.current) { 66.dp.toPx() }
         // 键盘弹出时只把底部栏抬到键盘上方，画面本身不动
         val ime = androidx.compose.foundation.layout.WindowInsets.ime
+        CompositionLocalProvider(LocalGlassTouchSpot provides touchSpot) {
         Box(
             modifier
                 .offset {
@@ -151,31 +159,7 @@ internal fun SharedTransitionScope.BottomDock(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 0.dp)
                 .padding(bottom = navBottom + 8.dp)
-                .drawWithContent {
-                    drawContent()
-                    if (dockGlowAlpha > 0.001f) {
-                        val radius = 48.dp.toPx()
-                        val center = dockTouchPosition
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.46f * dockGlowAlpha),
-                                    Color(0xFF9BCBFF).copy(alpha = 0.32f * dockGlowAlpha),
-                                    Color.Transparent,
-                                ),
-                                center = center,
-                                radius = radius,
-                            ),
-                            radius = radius,
-                            center = center,
-                        )
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.14f * dockGlowAlpha),
-                            radius = 16.dp.toPx(),
-                            center = center,
-                        )
-                    }
-                }
+                .onGloballyPositioned { dockOrigin = it.positionInRoot() }
                 .pointerInput(hapticFeedback, dockEdgeWidth) {
                     awaitEachGesture {
                         val down = awaitFirstDown(
@@ -183,6 +167,7 @@ internal fun SharedTransitionScope.BottomDock(
                             pass = PointerEventPass.Initial,
                         )
                         dockTouchPosition = down.position
+                        touchSpot.rootPosition = dockOrigin + down.position
                         dockTouchActive = true
                         if (down.position.x <= dockEdgeWidth ||
                             down.position.x >= size.width - dockEdgeWidth
@@ -193,6 +178,7 @@ internal fun SharedTransitionScope.BottomDock(
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             dockTouchPosition = change.position
+                            touchSpot.rootPosition = dockOrigin + change.position
                         } while (change.pressed)
                         dockTouchActive = false
                     }
@@ -267,6 +253,7 @@ internal fun SharedTransitionScope.BottomDock(
                                     exit = androidx.compose.animation.fadeOut(tween(240)),
                                 )
                                 .liquidGlassFrame(capsuleShape)
+                                .glassTouchSpot()
                                 .clipToBounds()
                                 .pointerInput(current.id) {
                                     var dragDistance = 0f
@@ -392,7 +379,7 @@ internal fun SharedTransitionScope.BottomDock(
                     }
                 } else {
                     val emptyShape = RoundedCornerShape(50)
-                    Box(Modifier.weight(1f).height(56.dp).liquidGlassFrame(emptyShape)) {
+                    Box(Modifier.weight(1f).height(56.dp).liquidGlassFrame(emptyShape).glassTouchSpot()) {
                     LiquidGlassBackdrop(hazeState, capsuleHazeStyle)
                     Row(
                         Modifier.fillMaxSize().padding(horizontal = 14.dp),
@@ -444,7 +431,7 @@ internal fun SharedTransitionScope.BottomDock(
                     animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
                 ) + androidx.compose.animation.fadeOut(tween(110)),
             ) {
-                Box(Modifier.fillMaxWidth().height(56.dp).clipToBounds().liquidGlassFrame(RoundedCornerShape(50))) {
+                Box(Modifier.fillMaxWidth().height(56.dp).clipToBounds().liquidGlassFrame(RoundedCornerShape(50)).glassTouchSpot()) {
                 LiquidGlassBackdrop(hazeState, capsuleHazeStyle)
                 Row(
                     Modifier.fillMaxSize().padding(horizontal = 8.dp),
@@ -474,5 +461,6 @@ internal fun SharedTransitionScope.BottomDock(
                 }
                 }
             }
+        }
         }
 }
