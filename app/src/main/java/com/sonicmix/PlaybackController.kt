@@ -65,6 +65,10 @@ private data class AutoMixPlan(
     val targetStartMs: Long,
     val tempoSpeed: Float,
     val beatCount: Int,
+    /** 低频交接点相对淡入起点的毫秒偏移，落在旧歌的下拍上；0 表示用默认的“中点”。 */
+    val bassSwapCenterMs: Long = 0L,
+    /** 低频交接窗口的半宽（约半拍）；0 表示用默认宽度。 */
+    val bassSwapHalfWidthMs: Long = 0L,
 )
 
 class PlaybackController private constructor(context: Context) : PlaybackActions {
@@ -355,6 +359,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         lastOutputXRunCount = xRuns
                     }
                 }
+                advanceTempoGlide(now)
                 updatePlaybackPosition()
                 lastClock = now
                 if (sessionRestorer.isSaveDue(now)) {
@@ -369,18 +374,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     val fraction = (elapsedMixFrames.toDouble() * 1_000.0 /
                         (outputRate.toDouble() * mixDurationMs.coerceAtLeast(1L))).toFloat().coerceIn(0f, 1f)
                     // Native DSP evaluates the equal-power curve per output sample.
-                    // Only the decoder's WSOLA ratio is updated here, with a smoothstep ramp.
-                    val queuedLeadMs = if (audioEngine.outputFrames() >= mixTargetAnchorFrames) {
-                        audioEngine.bufferedFrames(mixTargetDeck).coerceAtLeast(0).toDouble() *
-                            1_000.0 / outputRate
-                    } else 0.0
-                    val elapsedMixMs = elapsedMixFrames.toDouble() * 1_000.0 / outputRate
-                    val stretchProgress = ((elapsedMixMs + queuedLeadMs) /
-                        mixDurationMs.coerceAtLeast(1L)).toFloat().coerceIn(0f, 1f)
-                    val eased = stretchProgress * stretchProgress * (3f - 2f * stretchProgress)
-                    deck(mixTargetDeck).setTimeStretchRatio(
-                        (mixTempoSpeed + (1f - mixTempoSpeed) * eased).coerceIn(0.94f, 1.06f)
-                    )
+                    // 重叠期间新歌的 WSOLA 速度全程锁定在与旧歌相同的节拍上（拍点才不会慢慢错开）；
+                    // 回到原速放在过渡结束之后，用 startTempoGlide 在几秒内悄悄完成。
+                    deck(mixTargetDeck).setTimeStretchRatio(mixTempoSpeed.coerceIn(0.94f, 1.06f))
                     crossfadeValue = fraction
                     if (fraction >= 1f || remaining <= 0L) finishMix()
                     else if (mixLabelIndex < 0 && fraction >= MIX_LABEL_FLIP_FRACTION) flipMixLabel()
@@ -840,7 +836,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
-    private fun beatCacheKey(track: Track) = "beat2:${track.filePath}:${track.modifiedTimeSec}"
+    private fun beatCacheKey(track: Track) = "beat3:${track.filePath}:${track.modifiedTimeSec}"
 
     private fun encodeBeatAnalysis(value: TrackBeatAnalysis): String =
         listOf(
@@ -1604,75 +1600,109 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         target.start(nextTrack.uri)
     }
 
-    private fun buildStandardTransitionPlan(current: Track, next: Track): AutoMixPlan {
-        val requestedDurationMs = (transitionSeconds.coerceIn(2, 16) * 1_000L)
-            .coerceAtMost(current.durationMs.coerceAtLeast(500L))
-            .coerceAtLeast(500L)
-        val outgoing = beatAnalysisById[current.id]?.takeIf {
-            it.confidence >= 0.20f && it.bpm in 60.0..180.0 && it.beatPeriodMs > 0.0
-        }
-        val incoming = beatAnalysisById[next.id]?.takeIf {
-            it.confidence >= 0.20f && it.bpm in 60.0..180.0 && it.beatPeriodMs > 0.0
-        }
-        val beatAligned = outgoing != null && incoming != null
-        val nominalStart = (current.durationMs - requestedDurationMs).coerceAtLeast(0L)
-        val energyStart = beatAnalysisById[current.id]?.energyDropStartMs ?: nominalStart
-        val start = if (beatAligned) outgoing!!.nextBarTimeMs(energyStart.toDouble()).toLong() else energyStart
-        val duration = requestedDurationMs.coerceAtMost((current.durationMs - start).coerceAtLeast(1L))
-        val targetStart = if (beatAligned) {
-            incoming!!.nextBarTimeMs(max(incoming!!.introSilenceMs.toDouble(), incoming!!.firstBeatMs)).toLong()
-        } else incoming?.introSilenceMs ?: beatAnalysisById[next.id]?.introSilenceMs ?: 0L
-        return AutoMixPlan(
-            startPositionMs = start.coerceIn(0L, current.durationMs),
-            durationMs = duration.coerceAtLeast(1L),
-            targetStartMs = targetStart.coerceIn(0L, next.durationMs),
-            tempoSpeed = 1f,
-            beatCount = if (beatAligned) 4 else 0
-        )
-    }
+    /** 普通模式：不变速，只有两首歌速度几乎一致时才做节拍锁定的重叠。 */
+    private fun buildStandardTransitionPlan(current: Track, next: Track): AutoMixPlan =
+        buildTransitionPlan(current, next, allowTempoShift = false)
 
-    private fun buildAutoMixPlan(current: Track, next: Track): AutoMixPlan {
+    /** 智能 DJ 模式：两首歌速度在 ±6% 内时，新歌轻微变速去贴合旧歌的拍点。 */
+    private fun buildAutoMixPlan(current: Track, next: Track): AutoMixPlan =
+        buildTransitionPlan(current, next, allowTempoShift = true)
+
+    private fun reliableBeatAnalysis(track: Track): TrackBeatAnalysis? =
+        beatAnalysisById[track.id]?.takeIf {
+            it.confidence >= 0.20f && it.bpm in 60.0..180.0 && it.beatPeriodMs > 0.0
+        }
+
+    /**
+     * 统一的过渡规划：
+     * - 节拍可锁定（两首歌网格可信且速度可对齐）：起点和终点都压在旧歌小节线上，时长取整小节拍数
+     *   （32/16/8/4 拍），重叠可以比普通淡化更久；低频交接落在中段最近的下拍上，旧歌低音在下拍“让位”、新歌低音在下拍“接棒”。
+     * - 否则（网格不可信 / 速度差太大，强行对拍只会打架）：退回一次平滑的等功率淡化，不做任何变速。
+     */
+    private fun buildTransitionPlan(current: Track, next: Track, allowTempoShift: Boolean): AutoMixPlan {
         val outgoingAnalysis = beatAnalysisById[current.id]
         val incomingAnalysis = beatAnalysisById[next.id]
-        val outgoing = outgoingAnalysis?.takeIf {
-            it.confidence >= 0.20f && it.bpm in 60.0..180.0 && it.beatPeriodMs > 0.0
-        }
-        val incoming = incomingAnalysis?.takeIf {
-            it.confidence >= 0.20f && it.bpm in 60.0..180.0 && it.beatPeriodMs > 0.0
-        }
+        val outgoing = reliableBeatAnalysis(current)
+        val incoming = reliableBeatAnalysis(next)
         val limitMs = transitionSeconds.coerceIn(2, 16) * 1_000L
-        val beatAligned = outgoing != null && incoming != null
-        val beatCount = if (beatAligned) {
-            listOf(16, 8, 4).firstOrNull { count -> outgoing!!.beatPeriodMs * count <= limitMs } ?: 0
-        } else 0
-        val beatDurationMs = if (beatCount > 0 && outgoing != null) {
-            (outgoing.beatPeriodMs * beatCount).toLong()
-        } else limitMs
-        val detectedDrop = outgoingAnalysis?.energyDropStartMs
-        val rawStart = detectedDrop?.toDouble()
-            ?: (current.durationMs - beatDurationMs).coerceAtLeast(0L).toDouble()
-        // Both tracks need trustworthy grids. Otherwise use the energy point and
-        // keep an ordinary equal-power fade without tempo or bass switching.
-        val startMs = if (beatAligned) outgoing!!.nextBarTimeMs(rawStart).toLong() else rawStart.toLong()
-        val durationMs = beatDurationMs.coerceAtMost(limitMs).coerceAtLeast(500L)
 
-        // Compare normal, half-time and double-time interpretations. Only apply
-        // WSOLA when both grids are reliable and the selected ratio is within +/-6%.
-        val equivalentIncomingBpm = if (beatAligned) {
-            listOf(incoming!!.bpm * 0.5, incoming!!.bpm, incoming!!.bpm * 2.0)
+        // 速度兼容性：同时比较原速、半速和倍速解读，选与旧歌最接近的那一个。
+        var tempoSpeed = 1f
+        var locked = false
+        if (outgoing != null && incoming != null) {
+            val equivalentIncomingBpm = listOf(incoming.bpm * 0.5, incoming.bpm, incoming.bpm * 2.0)
                 .filter { it in 60.0..180.0 }
-                .minByOrNull { kotlin.math.abs(outgoing!!.bpm - it) }
-        } else null
-        val rawSpeed = if (beatAligned && equivalentIncomingBpm != null) {
-            outgoing!!.bpm / equivalentIncomingBpm
-        } else 1.0
-        val tempoSpeed = if (rawSpeed in 0.94..1.06) rawSpeed.toFloat() else 1f
-        val targetStartMs = if (beatAligned) {
-            incoming!!.nextBarTimeMs(max(incoming!!.introSilenceMs.toDouble(), incoming!!.firstBeatMs)).toLong()
+                .minByOrNull { kotlin.math.abs(outgoing.bpm - it) }
+            if (equivalentIncomingBpm != null) {
+                val rawSpeed = outgoing.bpm / equivalentIncomingBpm
+                if (allowTempoShift && rawSpeed in 0.94..1.06) {
+                    tempoSpeed = rawSpeed.toFloat()
+                    locked = true
+                } else if (!allowTempoShift && kotlin.math.abs(rawSpeed - 1.0) <= 0.012) {
+                    locked = true
+                }
+            }
+        }
+
+        val incomingTargetRaw: Long = if (locked) {
+            val inc = incoming!!
+            inc.nextBarTimeMs(max(inc.introSilenceMs.toDouble(), inc.firstBeatMs)).toLong()
         } else {
             incomingAnalysis?.introSilenceMs ?: 0L
-        }.coerceIn(0L, next.durationMs)
-        return AutoMixPlan(startMs.coerceIn(0L, current.durationMs), durationMs, targetStartMs, tempoSpeed, beatCount)
+        }
+        val incomingTargetMs = incomingTargetRaw.coerceIn(0L, next.durationMs)
+
+        if (locked) {
+            val out = outgoing!!
+            val period = out.beatPeriodMs
+            val lockedLimitMs = max(limitMs, MIX_LOCKED_MIN_OVERLAP_MS).coerceAtMost(MIX_MAX_OVERLAP_MS)
+            val endLimit = (current.durationMs - MIX_TAIL_GUARD_MS).coerceAtLeast(0L).toDouble()
+            for (count in intArrayOf(32, 16, 8, 4)) {
+                val duration = period * count
+                if (duration > lockedLimitMs) continue
+                val rawStart = outgoingAnalysis?.energyDropStartMs?.toDouble() ?: (endLimit - duration)
+                val idealStart = out.nextBarTimeMs(rawStart.coerceAtLeast(0.0))
+                // 留不够尾巴就整小节地往前挪，保证终点也落在小节线上，而不是被硬截断。
+                val start = if (idealStart + duration > endLimit) out.prevBarTimeMs(endLimit - duration) else idealStart
+                if (start < 0.0 || start + duration > endLimit + 1.0) continue
+                // 为了放下更长的重叠而提前太多（>2 小节）会把旧歌还很满的段落提前切走，此时改用更短的版本。
+                if (count > 4 && idealStart - start > period * 8.0) continue
+                // 低频交接点：中段内离中点最近的下拍；找不到下拍（4 拍的短过渡）就用中点（本身就在拍点上）。
+                val mid = start + duration / 2.0
+                val windowLo = start + duration * 0.25
+                val windowHi = start + duration * 0.75
+                val barBefore = out.prevBarTimeMs(mid)
+                val barAfter = out.nextBarTimeMs(mid)
+                val swapBar = listOf(barBefore, barAfter)
+                    .filter { it in windowLo..windowHi }
+                    .minByOrNull { kotlin.math.abs(it - mid) }
+                val swapCenter = ((swapBar ?: mid) - start).toLong()
+                val swapHalf = (period * 0.5).coerceIn(100.0, duration * 0.2).toLong()
+                return AutoMixPlan(
+                    startPositionMs = start.toLong().coerceIn(0L, current.durationMs),
+                    durationMs = duration.toLong().coerceAtLeast(500L),
+                    targetStartMs = incomingTargetMs,
+                    tempoSpeed = tempoSpeed,
+                    beatCount = count,
+                    bassSwapCenterMs = swapCenter,
+                    bassSwapHalfWidthMs = swapHalf
+                )
+            }
+            // 一个整小节的版本都放不下（曲目尾巴太短）：落入下面的平滑淡化。
+        }
+
+        // 平滑淡化：不对拍、不变速。
+        val rawStart = outgoingAnalysis?.energyDropStartMs
+            ?: (current.durationMs - limitMs).coerceAtLeast(0L)
+        val startMs = rawStart.coerceIn(0L, current.durationMs)
+        val durationMs = limitMs.coerceAtMost((current.durationMs - startMs).coerceAtLeast(1L)).coerceAtLeast(500L)
+        return AutoMixPlan(
+            startPositionMs = startMs,
+            durationMs = durationMs,
+            targetStartMs = incomingTargetMs,
+            tempoSpeed = 1f,
+            beatCount = 0
+        )
     }
 
     private fun beginMix(manual: Boolean) {
@@ -1680,6 +1710,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val current = tracks.getOrNull(currentIndex) ?: return
         val nextIndex = nextTrackIndex() ?: return
         val next = tracks.getOrNull(nextIndex) ?: return
+        cancelTempoGlide(resetRatio = true)
         mixTargetDeck = 1 - activeDeck
         val targetDeck = mixTargetDeck
         val currentId = current.id
@@ -1741,6 +1772,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 val outgoingTimelinePosition = deck(activeDeck).estimatedPlaybackPositionMs()
                     .coerceIn(0L, current.durationMs)
                 mixStartPosition = max(plan.startPositionMs, outgoingTimelinePosition)
+                if (mixStartPosition - plan.startPositionMs > 40L) {
+                    // 预载拖到了计划起点之后：新歌的拍点会比旧歌晚这么多，记一笔方便排查“没卡上”。
+                    AppLog.w("AutoMix", "transition started ${mixStartPosition - plan.startPositionMs}ms after its bar-aligned slot")
+                }
                 mixTargetBaseMs = actualTargetStartMs
                 mixRetryAfterElapsedMs = 0L
                 mixDurationMs = plan.durationMs.coerceAtMost((current.durationMs - mixStartPosition).coerceAtLeast(1L)).coerceAtLeast(1L)
@@ -1763,7 +1798,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     scheduledStartFrame,
                     (mixDurationMs * outputRate / 1_000L).coerceAtLeast(1L),
                     activeDeck,
-                    bassSwap = plan.beatCount > 0
+                    // 低频交接对所有过渡都启用：即使节拍没对齐，旧歌低频先留、新歌低频后进，也能避免两条低音线叠在一起发糊。
+                    bassSwap = true,
+                    // 节拍锁定的过渡把交接点压在下拍上（卡点）；其余情况为 0，混音器用默认的“中点 ± 5%”。
+                    bassSwapCenterFrames = plan.bassSwapCenterMs * outputRate / 1_000L,
+                    bassSwapHalfWidthFrames = plan.bassSwapHalfWidthMs * outputRate / 1_000L
                 )
                 status = when {
                     manual -> "手动节拍过渡"
@@ -1838,7 +1877,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val sampleRate = audioEngine.outputSampleRate().coerceAtLeast(1)
         // The decoder timeline includes PCM still queued for output. Subtract that
         // remainder and hardware latency to preserve the audible position at handoff.
-        deck(activeDeck).setTimeStretchRatio(1f)
+        // 不在这里把速度复位：过渡期间新歌一直锁在旧歌的速度上，下面用 startTempoGlide 平滑回正。
         val consumedPositionMs = deck(activeDeck).estimatedPlaybackPositionMs()
         val incomingPositionMs = (consumedPositionMs - latencyFrames * 1_000L / sampleRate).coerceAtLeast(0L)
         positionAnchorFrames = (outputFrames - latencyFrames).coerceAtLeast(0L)
@@ -1852,12 +1891,80 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         crossfadeValue = 0f
         mixCompleted = true
         deck(oldDeck).setTimeStretchRatio(1f)
-        deck(activeDeck).setTimeStretchRatio(1f)
         deck(oldDeck).stop()
         audioEngine.setDeckGain(oldDeck, 0f)
         audioEngine.setDeckGain(activeDeck, 1f)
         status = "无感过渡完成 · 已切换至下一首"
+        val tempoDeviation = kotlin.math.abs(mixTempoSpeed - 1f)
+        startTempoGlide(
+            deckIndex = activeDeck,
+            trackId = tracks[nextIndex].id,
+            from = mixTempoSpeed,
+            durationMs = (4_000f + tempoDeviation * 100f * 1_500f).toLong().coerceAtMost(12_000L)
+        )
         loadUpcoming()
+    }
+
+    // ───────── 过渡后的变速回正 ─────────
+    private var tempoGlideActive = false
+    private var tempoGlideDeck = 0
+    private var tempoGlideTrackId = Long.MIN_VALUE
+    private var tempoGlideSeekId = 0
+    private var tempoGlideFrom = 1f
+    private var tempoGlideDurationMs = 1L
+    private var tempoGlideElapsedMs = 0L
+    private var tempoGlideLastTick = 0L
+    private var tempoGlideDriftMs = 0.0
+
+    /** 新歌在重叠期间贴着旧歌的速度，过渡结束后用几秒钟慢慢回到原速，听感上没有变速的痕迹。 */
+    private fun startTempoGlide(deckIndex: Int, trackId: Long, from: Float, durationMs: Long) {
+        tempoGlideActive = false
+        if (kotlin.math.abs(from - 1f) < 0.002f) {
+            deck(deckIndex).setTimeStretchRatio(1f)
+            return
+        }
+        tempoGlideDeck = deckIndex
+        tempoGlideTrackId = trackId
+        tempoGlideSeekId = seekRequestId
+        tempoGlideFrom = from.coerceIn(0.94f, 1.06f)
+        tempoGlideDurationMs = durationMs.coerceAtLeast(1L)
+        tempoGlideElapsedMs = 0L
+        tempoGlideLastTick = SystemClock.elapsedRealtime()
+        tempoGlideDriftMs = 0.0
+        deck(deckIndex).setTimeStretchRatio(tempoGlideFrom)
+        tempoGlideActive = true
+    }
+
+    /** [resetRatio] 仅用于下一次过渡即将开始：此时旧歌必须是原速。其余失效场景由各自的复位路径处理。 */
+    private fun cancelTempoGlide(resetRatio: Boolean) {
+        if (!tempoGlideActive) return
+        tempoGlideActive = false
+        if (resetRatio) deck(tempoGlideDeck).setTimeStretchRatio(1f)
+    }
+
+    private fun advanceTempoGlide(now: Long) {
+        if (!tempoGlideActive) return
+        val stillValid = !isMixing && !mixPreparing && activeDeck == tempoGlideDeck &&
+            seekRequestId == tempoGlideSeekId && tracks.getOrNull(currentIndex)?.id == tempoGlideTrackId
+        if (!stillValid) {
+            tempoGlideActive = false
+            return
+        }
+        val dt = (now - tempoGlideLastTick).coerceIn(0L, 500L)
+        tempoGlideLastTick = now
+        tempoGlideElapsedMs += dt
+        val t = (tempoGlideElapsedMs.toFloat() / tempoGlideDurationMs.toFloat()).coerceIn(0f, 1f)
+        val eased = t * t * (3f - 2f * t)
+        val ratio = if (t >= 1f) 1f else tempoGlideFrom + (1f - tempoGlideFrom) * eased
+        deck(tempoGlideDeck).setTimeStretchRatio(ratio)
+        // 变速期间媒体时间比墙钟走得快/慢：把差值补进进度基准，进度条和后续过渡点才不会漂。
+        tempoGlideDriftMs += (ratio - 1f).toDouble() * dt
+        val whole = tempoGlideDriftMs.toLong()
+        if (whole != 0L) {
+            positionBaseMs += whole
+            tempoGlideDriftMs -= whole
+        }
+        if (t >= 1f) tempoGlideActive = false
     }
 
     private fun finishQueueAtEnd() {
@@ -2386,6 +2493,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private const val MIX_PREP_RETRY_DELAY_MS = 1_000L
         /** AutoMix 过渡进行到这个比例时，界面与通知改为展示下一首。 */
         private const val MIX_LABEL_FLIP_FRACTION = 0.4f
+        /** 节拍锁定的过渡至少允许重叠这么久（即使“过渡时长”设置得更短），对拍的重叠越久越丝滑。 */
+        private const val MIX_LOCKED_MIN_OVERLAP_MS = 8_000L
+        /** 节拍锁定重叠的上限。 */
+        private const val MIX_MAX_OVERLAP_MS = 16_000L
+        /** 过渡终点离旧歌结尾至少留这么多，避免 EOS 截断淡出。 */
+        private const val MIX_TAIL_GUARD_MS = 400L
         @Volatile private var instance: PlaybackController? = null
         fun get(context: Context): PlaybackController =
             instance ?: synchronized(this) {
