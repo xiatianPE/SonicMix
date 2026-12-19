@@ -110,13 +110,17 @@ object BpmAnalyzer {
         if (duration <= 0L) return taggedBpm?.let { tagOnly(it) }
 
         val shortTrack = duration < 90_000L
-        val windows = ArrayList<WindowEnvelope>(3)
+        var openingWindow: WindowEnvelope? = null
+        var middleWindow: WindowEnvelope? = null
+        var lateWindow: WindowEnvelope? = null
         var introSilenceMs = 0L
         var probeSampleRate = 0
         var probeChannels = 0
         var probeEncoding = AudioFormat.ENCODING_PCM_16BIT
         if (shortTrack) {
-            decodeWindow(context, uri, 0L, duration, deadlineNs)?.let(windows::add)
+            openingWindow = decodeWindow(context, uri, 0L, duration, deadlineNs)
+            middleWindow = openingWindow
+            lateWindow = openingWindow
         } else {
             val probe = decodeWindow(context, uri, 0L, 10_000L, deadlineNs)
             if (probe != null) {
@@ -133,14 +137,14 @@ object BpmAnalyzer {
             val middleStart = (duration * 0.40).toLong().coerceAtMost((duration - length).coerceAtLeast(0L))
             // The tail window ends ~10 seconds before EOF, avoiding a fade-only fit.
             val lateStart = (duration - 40_000L).coerceAtLeast(0L)
-            decodeWindow(context, uri, openingStart, length, deadlineNs)?.let(windows::add)
-            decodeWindow(context, uri, middleStart, length, deadlineNs)?.let(windows::add)
-            decodeWindow(context, uri, lateStart, length, deadlineNs)?.let(windows::add)
+            openingWindow = decodeWindow(context, uri, openingStart, length, deadlineNs)
+            middleWindow = decodeWindow(context, uri, middleStart, length, deadlineNs)
+            lateWindow = decodeWindow(context, uri, lateStart, length, deadlineNs)
         }
 
-        val opening = windows.getOrNull(0)
-        val middle = if (shortTrack) opening else windows.getOrNull(1)
-        val late = if (shortTrack) opening else windows.getOrNull(2)
+        val opening = openingWindow
+        val middle = middleWindow
+        val late = lateWindow
         val openingFit = opening?.let { fitWindow(it.samples) }
         val middleFit = middle?.let { fitWindow(it.samples) }
         val lateFit = late?.let { fitWindow(it.samples) }
@@ -156,7 +160,7 @@ object BpmAnalyzer {
                 "SonicMixBpm",
                 "uri=$uri sampleRate=$sampleRate channels=$channels pcmEncoding=$pcmEncoding " +
                     "source=${if (taggedBpm != null) "tag-only" else if (shortTrack) "full" else "window"} " +
-                    "windowMs=${windows.joinToString(",") { it.elapsedMs.toString() }} totalMs=$elapsed " +
+                    "windowMs=${listOfNotNull(openingWindow, middleWindow, lateWindow).joinToString(",") { it.elapsedMs.toString() }} totalMs=$elapsed " +
                     "bpm=${taggedBpm ?: 0.0} confidence=${if (taggedBpm != null) 0.6f else 0f} " +
                     "result=${if (taggedBpm != null) "ok-tag-no-grid" else "no-beat"}"
             )
