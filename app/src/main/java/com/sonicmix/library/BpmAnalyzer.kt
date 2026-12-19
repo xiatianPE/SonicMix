@@ -533,8 +533,10 @@ object BpmAnalyzer {
         rangeEnd: Int,
     ): GridFit? {
         if (rangeEnd <= rangeStart + periodBuckets * 4.0) return null
-        val pointsX = ArrayList<Double>()
-        val pointsY = ArrayList<Double>()
+        val pointCapacity = (((rangeEnd - rangeStart) / periodBuckets).toInt() + 4).coerceAtLeast(8)
+        val pointsX = DoubleArray(pointCapacity)
+        val pointsY = DoubleArray(pointCapacity)
+        var pointCount = 0
         val onsetThreshold = (onset.maxOrNull() ?: 0.0) * 0.025
         val firstIndex = kotlin.math.ceil((rangeStart - anchorBucket) / periodBuckets).toInt()
         val lastIndex = kotlin.math.floor((rangeEnd - anchorBucket) / periodBuckets).toInt()
@@ -546,17 +548,24 @@ object BpmAnalyzer {
             if (hi <= lo) continue
             var best = lo
             for (i in lo..hi) if (onset[i] > onset[best]) best = i
-            if (onset[best] >= onsetThreshold) {
-                pointsX.add(beatIndex.toDouble())
-                pointsY.add(best.toDouble())
+            if (onset[best] >= onsetThreshold && pointCount < pointCapacity) {
+                pointsX[pointCount] = beatIndex.toDouble()
+                pointsY[pointCount] = best.toDouble()
+                pointCount++
             }
         }
-        if (pointsX.size < 5) return null
-        val meanX = pointsX.average()
-        val meanY = pointsY.average()
+        if (pointCount < 5) return null
+        var sumX = 0.0
+        var sumY = 0.0
+        for (i in 0 until pointCount) {
+            sumX += pointsX[i]
+            sumY += pointsY[i]
+        }
+        val meanX = sumX / pointCount
+        val meanY = sumY / pointCount
         var numerator = 0.0
         var denominator = 0.0
-        for (i in pointsX.indices) {
+        for (i in 0 until pointCount) {
             numerator += (pointsX[i] - meanX) * (pointsY[i] - meanY)
             denominator += (pointsX[i] - meanX) * (pointsX[i] - meanX)
         }
@@ -564,7 +573,7 @@ object BpmAnalyzer {
         val period = numerator / denominator
         if (period !in 33.0..100.0) return null
         val intercept = meanY - period * meanX
-        val anchorIndex = pointsX.first().toInt()
+        val anchorIndex = pointsX[0].toInt()
         return GridFit(
             anchorMs = (intercept + period * anchorIndex) * ENVELOPE_MS,
             periodMs = period * ENVELOPE_MS,
