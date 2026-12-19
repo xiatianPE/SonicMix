@@ -101,6 +101,9 @@ class AnalysisCoordinator(
                 if (cachedAnalysis.bpm in 60.0..180.0 && cachedAnalysis.confidence >= 0.10f) {
                     bpmById[track.id] = cachedAnalysis.bpm.roundToInt()
                     bpmAnalysisFound++
+                    if (cachedAnalysis.confidence in 0.59f..0.61f) bpmTagHits++
+                } else if (cachedAnalysis.bpm <= 0.0) {
+                    bpmFailures++
                 }
                 bpmAnalyzing[track.id] = false
                 bpmAnalysisDone++
@@ -114,6 +117,12 @@ class AnalysisCoordinator(
         pumpBpmWorkers()
         if (pendingBpmTracks.isEmpty() && bpmWorkers == 0) {
             bpmAnalysisRunning = false
+            val averageMs = if (bpmAnalysisTotal == 0) 0 else bpmElapsedMsTotal / bpmAnalysisTotal
+            AppLog.i(
+                "SonicMixBpm",
+                "scanSummary total=$bpmAnalysisTotal success=$bpmAnalysisFound tagHits=$bpmTagHits " +
+                    "timeouts=$bpmTimeouts failures=$bpmFailures averageMs=$averageMs"
+            )
             onBpmProgress(bpmAnalysisDone, bpmAnalysisTotal, bpmAnalysisFound, bpmAnalysisRunning)
         }
         publishPlayerState()
@@ -219,7 +228,7 @@ class AnalysisCoordinator(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                AppLog.w("LoudnessPerf", "path=${track.filePath} source=quick-prefix status=failed: ${error.message}")
+                AppLog.w("LoudnessPerf", "path=${track.filePath} uri=${track.uri} source=quick-prefix status=failed: ${error.message}")
             } finally {
                 if (quickLoudnessJobs[track.id] === currentCoroutineContext()[Job]) {
                     quickLoudnessJobs.remove(track.id)
@@ -294,7 +303,6 @@ class AnalysisCoordinator(
             val worker = scope.launch {
                 val startedNs = System.nanoTime()
                 var timedOut = false
-                var failed = false
                 var noBeat = false
                 var analysis: TrackBeatAnalysis? = null
                 try {
@@ -310,7 +318,6 @@ class AnalysisCoordinator(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        failed = true
                         Log.w("SonicMixBpm", "Beat analysis failed path=${track.filePath}", error)
                         null
                     }
@@ -320,7 +327,6 @@ class AnalysisCoordinator(
                         bpmElapsedMsTotal += elapsedMs
                         if (timedOut) bpmTimeouts++
                         if (analysis == null) {
-                            failed = true
                             bpmFailures++
                             bpmById.remove(track.id)
                             // Persist an explicit energy-only miss. writeBeatCache stores the
