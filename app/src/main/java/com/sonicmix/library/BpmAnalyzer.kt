@@ -7,6 +7,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.Process
+import com.sonicmix.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -136,7 +137,7 @@ object BpmAnalyzer {
             var idleSpins = 0
             while (!outputEos) {
                 currentCoroutineContext().ensureActive()
-                if (System.nanoTime() >= deadlineNs || idleSpins > 300) return null
+                if (System.nanoTime() >= deadlineNs || idleSpins > 300) return taggedBpm?.let { tagOnly(it) }
                 var madeProgress = false
                 if (!inputEos) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
@@ -227,14 +228,21 @@ object BpmAnalyzer {
             if (samplesInBucket > 0) energy.add(sqrt(squareSum / samplesInBucket))
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            return null
+        } catch (error: Exception) {
+            AppLog.w("SonicMixBpm", "uri=$uri source=decode status=decode-fail error=${error.message}")
+            return taggedBpm?.let { tagOnly(it) }
         } finally {
             try { codec?.stop() } catch (_: Throwable) {}
             try { codec?.release() } catch (_: Throwable) {}
             extractor.release()
         }
         val estimated = estimateFromEnvelope(energy, durationMs.takeIf { it > 0L } ?: energy.size * ENVELOPE_MS)
+        AppLog.i(
+            "SonicMixBpm",
+            "uri=$uri sampleRate=$sampleRate channels=$channels pcmEncoding=$pcmEncoding " +
+                "source=${if (taggedBpm != null) "tag+full" else "full"} bpm=${estimated?.bpm ?: 0.0} " +
+                "confidence=${estimated?.confidence ?: 0f} status=${if (estimated == null) "no-beat" else "ok"}"
+        )
         if (taggedBpm != null) {
             return if (estimated != null && estimated.beatPeriodMs > 0.0) {
                 estimated.copy(bpm = taggedBpm, confidence = 0.6f)
