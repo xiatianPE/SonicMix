@@ -130,7 +130,7 @@ object BpmAnalyzer {
                 val peak = probe.samples.maxOrNull() ?: 0.0
                 val threshold = max(peak * 0.025, probe.samples.average() * 0.08)
                 val firstAudible = probe.samples.indexOfFirst { it >= threshold }
-                introSilenceMs = (if (firstAudible < 0) 0 else firstAudible) * ENVELOPE_MS
+                introSilenceMs = (if (firstAudible < 0) probe.samples.size else firstAudible) * ENVELOPE_MS
             }
             val length = 30_000L
             val openingStart = introSilenceMs.coerceAtMost((duration - length).coerceAtLeast(0L))
@@ -439,8 +439,16 @@ object BpmAnalyzer {
             if (first < 0) continue
             val grid = fitGrid(onset, first.toDouble(), period.periodBuckets, 0, onset.lastIndex) ?: continue
             val candidate = WindowFit(period, grid, onset)
-            val score = period.confidence * (0.5 + period.contrast)
-            val oldScore = best?.let { it.period.confidence * (0.5 + it.period.contrast) } ?: -1.0
+            val score = (
+                ((period.confidence - 0.12) / 0.72).coerceIn(0.0, 1.0) *
+                    (period.contrast / 0.20).coerceIn(0.0, 1.0)
+                ).let { if (it < 0.12) 0.0 else it }
+            val oldScore = best?.let {
+                (
+                    ((it.period.confidence - 0.12) / 0.72).coerceIn(0.0, 1.0) *
+                        (it.period.contrast / 0.20).coerceIn(0.0, 1.0)
+                    ).let { value -> if (value < 0.12) 0.0 else value }
+            } ?: -1.0
             if (score > oldScore) best = candidate
         }
         return best
