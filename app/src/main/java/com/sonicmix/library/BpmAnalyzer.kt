@@ -333,7 +333,6 @@ object BpmAnalyzer {
                     }
                     else -> if (outIndex >= 0) {
                         progressed = true
-                        currentCoroutineContext().ensureActive()
                         val output = codec.getOutputBuffer(outIndex)
                         if (output != null && info.size > 0) {
                             output.position(info.offset)
