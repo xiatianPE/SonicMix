@@ -55,6 +55,10 @@ class AnalysisCoordinator(
     private var bpmAnalysisTotal = 0
     private var bpmAnalysisFound = 0
     private var bpmAnalysisRunning = false
+    private var bpmTagHits = 0
+    private var bpmTimeouts = 0
+    private var bpmFailures = 0
+    private var bpmElapsedMsTotal = 0L
 
     private val pendingLoudnessTracks = ArrayDeque<Track>()
     private val loudnessInFlight = HashSet<Long>()
@@ -85,6 +89,10 @@ class AnalysisCoordinator(
         bpmAnalysisDone = 0
         bpmAnalysisTotal = items.size
         bpmAnalysisFound = 0
+        bpmTagHits = 0
+        bpmTimeouts = 0
+        bpmFailures = 0
+        bpmElapsedMsTotal = 0L
         bpmAnalysisRunning = items.isNotEmpty()
         items.forEach { track ->
             val cachedAnalysis = if (forceReanalyze) null else readBeatCache(track)
@@ -277,39 +285,78 @@ class AnalysisCoordinator(
         loudnessJobs.add(worker)
     }
 
-    /** Starts at most two BPM decoders; queued tracks do not each create a waiting coroutine. */
+    /** Starts at most two BPM decoders; each item has an independent hard timeout. */
     private fun pumpBpmWorkers() {
         while (bpmWorkers < 2 && pendingBpmTracks.isNotEmpty()) {
             val track = pendingBpmTracks.removeFirst()
             val generation = bpmGeneration
             bpmWorkers++
             val worker = scope.launch {
+                val startedNs = System.nanoTime()
+                var timedOut = false
+                var failed = false
+                var analysis: TrackBeatAnalysis? = null
                 try {
-                    val analysis = try {
+                    analysis = try {
                         withContext(Dispatchers.IO) {
-                            BpmAnalyzer.analyzeDetailed(context, track.uri, track.durationMs)
-                        }
+                            withTimeoutOrNull(20_000L) {
+                                BpmAnalyzer.analyzeDetailed(context, track.uri, track.durationMs)
+                            }
+                        }.also { if (it == null) timedOut = true }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        Log.w("SonicMixBpm", "Beat analysis failed for ${track.title}", error)
+                        failed = true
+                        Log.w("SonicMixBpm", "Beat analysis failed path=${track.filePath}", error)
                         null
                     }
+
                     if (generation == bpmGeneration) {
-                        bpmAnalyzing[track.id] = false
-                        bpmAnalysisDone = (bpmAnalysisDone + 1).coerceAtMost(bpmAnalysisTotal)
-                        if (analysis != null) {
-                            beatAnalysisById[track.id] = analysis
-                            if (analysis.bpm in 60.0..180.0 && analysis.confidence >= 0.10f) {
-                                bpmById[track.id] = analysis.bpm.roundToInt()
+                        val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+                        bpmElapsedMsTotal += elapsedMs
+                        if (timedOut) bpmTimeouts++
+                        if (analysis == null) {
+                            failed = true
+                            bpmFailures++
+                            bpmById.remove(track.id)
+                            // Persist an explicit energy-only miss. writeBeatCache stores the
+                            // Track's modifiedTimeSec alongside this unchanged cache schema.
+                            val miss = TrackBeatAnalysis(
+                                bpm = 0.0,
+                                beatPeriodMs = 0.0,
+                                firstBeatMs = 0.0,
+                                outroStartMs = null,
+                                energyDropStartMs = null,
+                                confidence = 0f,
+                                lateBeatPeriodMs = 0.0,
+                                lateAnchorMs = 0.0,
+                                lateAnchorBeatIndex = 0,
+                                introSilenceMs = 0L,
+                            )
+                            beatAnalysisById[track.id] = miss
+                            writeBeatCache(track, miss)
+                        } else {
+                            beatAnalysisById[track.id] = analysis!!
+                            if (analysis!!.bpm in 60.0..180.0 && analysis!!.confidence >= 0.10f) {
+                                bpmById[track.id] = analysis!!.bpm.roundToInt()
                                 bpmAnalysisFound++
+                                if (analysis!!.confidence in 0.59f..0.61f) bpmTagHits++
                             } else {
                                 bpmById.remove(track.id)
+                                failed = true
+                                bpmFailures++
                             }
-                            writeBeatCache(track, analysis)
-                        } else {
-                            bpmById.remove(track.id)
+                            writeBeatCache(track, analysis!!)
                         }
+                        bpmAnalyzing[track.id] = false
+                        bpmAnalysisDone = (bpmAnalysisDone + 1).coerceAtMost(bpmAnalysisTotal)
+                        AppLog.i(
+                            "SonicMixBpm",
+                            "path=${track.filePath} source=${if (analysis == null) "none" else if (analysis!!.confidence in 0.59f..0.61f) "tag" else "window"} " +
+                                "sampleRate=see-decoder channels=see-decoder pcmEncoding=see-decoder elapsedMs=${elapsedMs} " +
+                                "bpm=${analysis?.bpm ?: 0.0} confidence=${analysis?.confidence ?: 0f} " +
+                                "result=${if (timedOut) "timeout" else if (failed) "decode-fail" else if (analysis == null || analysis!!.bpm <= 0.0) "no-beat" else "ok"}"
+                        )
                         refreshBpmSnapshots()
                         if (shouldRebuildSmartQueue()) rebuildSmartQueue()
                         onBpmProgress(bpmAnalysisDone, bpmAnalysisTotal, bpmAnalysisFound, bpmAnalysisRunning)
@@ -318,9 +365,16 @@ class AnalysisCoordinator(
                 } finally {
                     bpmWorkerJobs.remove(currentCoroutineContext()[Job])
                     if (generation == bpmGeneration) {
+                        // A cancellation caused by a new generation must not mutate its counters.
                         bpmWorkers = (bpmWorkers - 1).coerceAtLeast(0)
                         if (pendingBpmTracks.isEmpty() && bpmWorkers == 0) {
                             bpmAnalysisRunning = false
+                            val averageMs = if (bpmAnalysisTotal == 0) 0 else bpmElapsedMsTotal / bpmAnalysisTotal
+                            AppLog.i(
+                                "SonicMixBpm",
+                                "scanSummary total=${bpmAnalysisTotal} success=${bpmAnalysisFound} tagHits=${bpmTagHits} " +
+                                    "timeouts=${bpmTimeouts} failures=${bpmFailures} averageMs=${averageMs}"
+                            )
                         }
                         onBpmProgress(bpmAnalysisDone, bpmAnalysisTotal, bpmAnalysisFound, bpmAnalysisRunning)
                         publishPlayerState()
