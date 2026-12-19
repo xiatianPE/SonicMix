@@ -135,7 +135,7 @@ object BpmAnalyzer {
             extractor.selectTrack(selected)
             sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
             channels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1) else 2
-            decimationFactor = (sampleRate / 11_025).coerceAtLeast(1)
+            decimationFactor = ((sampleRate + 11_024) / 11_025).coerceAtLeast(1)
             bucketTarget = (sampleRate * ENVELOPE_MS / 1000L / decimationFactor).toInt().coerceAtLeast(1)
             codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
             codec.configure(format, null, null, 0)
@@ -169,7 +169,7 @@ object BpmAnalyzer {
                         channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
                         pcmEncoding = if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
                             outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
-                        decimationFactor = (sampleRate / 11_025).coerceAtLeast(1)
+                        decimationFactor = ((sampleRate + 11_024) / 11_025).coerceAtLeast(1)
                         bucketTarget = (sampleRate * ENVELOPE_MS / 1000L / decimationFactor).toInt().coerceAtLeast(1)
                         madeProgress = true
                     }
