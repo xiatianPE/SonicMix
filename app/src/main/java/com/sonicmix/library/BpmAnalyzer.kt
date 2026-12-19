@@ -196,6 +196,8 @@ object BpmAnalyzer {
         val midOnset = middleFit.onset
         val periodBuckets = middleFit.period.periodBuckets
         val firstBucket = (middleFit.grid.anchorMs / ENVELOPE_MS).toInt()
+        val middleAnchorMs = middle.startMs + middleFit.grid.anchorMs
+        val middleAnchorBeatIndex = ((middleAnchorMs - firstBeatMs) / selectedPeriodMs).roundToInt()
         val beatCount = ((midOnset.size - firstBucket).coerceAtLeast(0) / periodBuckets).toInt()
         for (beat in 0 until beatCount) {
             val bucket = (firstBucket + beat * periodBuckets).toInt().coerceIn(0, midOnset.lastIndex)
@@ -203,7 +205,7 @@ object BpmAnalyzer {
             for (i in (bucket - 1).coerceAtLeast(0)..(bucket + 1).coerceAtMost(midOnset.lastIndex)) {
                 strength = max(strength, midOnset[i])
             }
-            phaseEnergy[beat % 4] += strength
+            phaseEnergy[Math.floorMod(middleAnchorBeatIndex + beat, 4)] += strength
         }
         val barOffset = phaseEnergy.indices.maxByOrNull { phaseEnergy[it] } ?: 0
 
