@@ -14,6 +14,8 @@ import kotlinx.coroutines.ensureActive
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -116,6 +118,10 @@ object BpmAnalyzer {
         var decimationSum = 0.0
         var highDifferenceSum = 0.0
         var previousMono = 0.0
+        var lowPassState = 0.0
+        var highPassState = 0.0
+        var lowPassAlpha = 1.0 - exp(-2.0 * PI * 150.0 / sampleRate)
+        var highPassAlpha = exp(-2.0 * PI * 2_000.0 / sampleRate)
         var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
         val deadlineNs = System.nanoTime() + 20_000_000_000L
         try {
@@ -136,6 +142,8 @@ object BpmAnalyzer {
             sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
             channels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1) else 2
             decimationFactor = ((sampleRate + 11_024) / 11_025).coerceAtLeast(1)
+            lowPassAlpha = 1.0 - exp(-2.0 * PI * 150.0 / sampleRate)
+            highPassAlpha = exp(-2.0 * PI * 2_000.0 / sampleRate)
             bucketTarget = (sampleRate * ENVELOPE_MS / 1000L / decimationFactor).toInt().coerceAtLeast(1)
             codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
             codec.configure(format, null, null, 0)
@@ -170,6 +178,8 @@ object BpmAnalyzer {
                         pcmEncoding = if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
                             outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
                         decimationFactor = ((sampleRate + 11_024) / 11_025).coerceAtLeast(1)
+                        lowPassAlpha = 1.0 - exp(-2.0 * PI * 150.0 / sampleRate)
+                        highPassAlpha = exp(-2.0 * PI * 2_000.0 / sampleRate)
                         bucketTarget = (sampleRate * ENVELOPE_MS / 1000L / decimationFactor).toInt().coerceAtLeast(1)
                         madeProgress = true
                     }
@@ -217,9 +227,11 @@ object BpmAnalyzer {
                                         mono += sample
                                     }
                                     mono /= channels
-                                    highDifferenceSum += abs(mono - previousMono)
+                                    lowPassState += lowPassAlpha * (mono - lowPassState)
+                                    highPassState = highPassAlpha * (highPassState + mono - previousMono)
                                     previousMono = mono
-                                    decimationSum += mono
+                                    decimationSum += lowPassState
+                                    highDifferenceSum += highPassState
                                     decimationCount++
                                     if (decimationCount >= decimationFactor) {
                                         val lowBand = decimationSum / decimationCount
