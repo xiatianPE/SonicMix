@@ -95,205 +95,350 @@ object BpmAnalyzer {
         analyzeDetailed(context, uri)?.takeIf { it.confidence >= 0.20f && it.bpm in MIN_BPM..MAX_BPM }
             ?.bpm?.toInt()
 
-    suspend fun analyzeDetailed(
-        context: Context,
-        uri: Uri,
-        durationMs: Long = 0L,
-    ): TrackBeatAnalysis? {
+    private data class WindowEnvelope(
+        val startMs: Long, val samples: DoubleArray, val sampleRate: Int,
+        val channels: Int, val pcmEncoding: Int, val elapsedMs: Long,
+    )
+    private data class WindowFit(val period: PeriodEstimate, val grid: GridFit, val onset: DoubleArray)
+
+    suspend fun analyzeDetailed(context: Context, uri: Uri, durationMs: Long = 0L): TrackBeatAnalysis? {
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+        val startedNs = System.nanoTime()
+        val deadlineNs = startedNs + 20_000_000_000L
         val taggedBpm = EmbeddedTagReader.readBpm(context, uri)
+        val duration = durationMs.takeIf { it > 0L } ?: probeDurationMs(context, uri)
+        if (duration <= 0L) return taggedBpm?.let { tagOnly(it) }
+
+        val shortTrack = duration < 90_000L
+        val windows = ArrayList<WindowEnvelope>(3)
+        var introSilenceMs = 0L
+        var probeSampleRate = 0
+        var probeChannels = 0
+        var probeEncoding = AudioFormat.ENCODING_PCM_16BIT
+        if (shortTrack) {
+            decodeWindow(context, uri, 0L, duration, deadlineNs)?.let(windows::add)
+        } else {
+            val probe = decodeWindow(context, uri, 0L, 10_000L, deadlineNs)
+            if (probe != null) {
+                probeSampleRate = probe.sampleRate
+                probeChannels = probe.channels
+                probeEncoding = probe.pcmEncoding
+                val peak = probe.samples.maxOrNull() ?: 0.0
+                val threshold = max(peak * 0.025, probe.samples.average() * 0.08)
+                val firstAudible = probe.samples.indexOfFirst { it >= threshold }
+                introSilenceMs = (if (firstAudible < 0) 0 else firstAudible) * ENVELOPE_MS
+            }
+            val length = 30_000L
+            val openingStart = introSilenceMs.coerceAtMost((duration - length).coerceAtLeast(0L))
+            val middleStart = (duration * 0.40).toLong().coerceAtMost((duration - length).coerceAtLeast(0L))
+            // The tail window ends ~10 seconds before EOF, avoiding a fade-only fit.
+            val lateStart = (duration - 40_000L).coerceAtLeast(0L)
+            decodeWindow(context, uri, openingStart, length, deadlineNs)?.let(windows::add)
+            decodeWindow(context, uri, middleStart, length, deadlineNs)?.let(windows::add)
+            decodeWindow(context, uri, lateStart, length, deadlineNs)?.let(windows::add)
+        }
+
+        val opening = windows.getOrNull(0)
+        val middle = if (shortTrack) opening else windows.getOrNull(1)
+        val late = if (shortTrack) opening else windows.getOrNull(2)
+        val openingFit = opening?.let { fitWindow(it.samples) }
+        val middleFit = middle?.let { fitWindow(it.samples) }
+        val lateFit = late?.let { fitWindow(it.samples) }
+        val sampleRate = opening?.sampleRate ?: probeSampleRate
+        val channels = opening?.channels ?: probeChannels
+        val pcmEncoding = opening?.pcmEncoding ?: probeEncoding
+
+        if (opening == null || middle == null || late == null ||
+            openingFit == null || middleFit == null || lateFit == null
+        ) {
+            val elapsed = (System.nanoTime() - startedNs) / 1_000_000L
+            AppLog.i(
+                "SonicMixBpm",
+                "uri=$uri sampleRate=$sampleRate channels=$channels pcmEncoding=$pcmEncoding " +
+                    "source=${if (taggedBpm != null) "tag-only" else if (shortTrack) "full" else "window"} " +
+                    "windowMs=${windows.joinToString(",") { it.elapsedMs.toString() }} totalMs=$elapsed " +
+                    "bpm=${taggedBpm ?: 0.0} confidence=${if (taggedBpm != null) 0.6f else 0f} " +
+                    "result=${if (taggedBpm != null) "ok-tag-no-grid" else "no-beat"}"
+            )
+            return taggedBpm?.let { tagOnly(it) }
+        }
+
+        val openingPeriodMs = openingFit.period.periodBuckets * ENVELOPE_MS
+        val middlePeriodMs = middleFit.period.periodBuckets * ENVELOPE_MS
+        val latePeriodMs = lateFit.period.periodBuckets * ENVELOPE_MS
+        val mismatch = !shortTrack && (
+            abs(openingPeriodMs - middlePeriodMs) / middlePeriodMs > 0.03 ||
+                abs(latePeriodMs - middlePeriodMs) / middlePeriodMs > 0.03
+            )
+        // The mid-section is the BPM authority when fits disagree by >3%.
+        val selectedPeriodMs = if (mismatch) middlePeriodMs
+            else (openingPeriodMs + middlePeriodMs + latePeriodMs) / 3.0
+        val bpm = taggedBpm ?: (60_000.0 / selectedPeriodMs)
+        if (bpm !in MIN_BPM..MAX_BPM) return taggedBpm?.let { tagOnly(it) }
+
+        val firstBeatMs = opening.startMs + openingFit.grid.anchorMs
+        val lateAnchorMs = late.startMs + lateFit.grid.anchorMs
+        val lateBeatIndex = ((lateAnchorMs - firstBeatMs) / selectedPeriodMs).roundToInt().coerceAtLeast(0)
+        val gridScore = minOf(openingFit.period.confidence, middleFit.period.confidence, lateFit.period.confidence)
+        val contrast = minOf(openingFit.period.contrast, middleFit.period.contrast, lateFit.period.contrast)
+        var confidence = (
+            ((gridScore - 0.12) / 0.72).coerceIn(0.0, 1.0) *
+                (contrast / 0.20).coerceIn(0.0, 1.0)
+            ).toFloat().let { if (it < 0.12f) 0f else it }
+        if (mismatch) confidence *= 0.65f
+        if (taggedBpm != null) confidence = 0.6f
+
+        val phaseEnergy = DoubleArray(4)
+        val midOnset = middleFit.onset
+        val periodBuckets = middleFit.period.periodBuckets
+        val firstBucket = (middleFit.grid.anchorMs / ENVELOPE_MS).toInt()
+        val beatCount = ((midOnset.size - firstBucket).coerceAtLeast(0) / periodBuckets).toInt()
+        for (beat in 0 until beatCount) {
+            val bucket = (firstBucket + beat * periodBuckets).toInt().coerceIn(0, midOnset.lastIndex)
+            var strength = 0.0
+            for (i in (bucket - 1).coerceAtLeast(0)..(bucket + 1).coerceAtMost(midOnset.lastIndex)) {
+                strength = max(strength, midOnset[i])
+            }
+            phaseEnergy[beat % 4] += strength
+        }
+        val barOffset = phaseEnergy.indices.maxByOrNull { phaseEnergy[it] } ?: 0
+
+        val tail = late.samples
+        val tailThreshold = max(0.0005, (tail.maxOrNull() ?: 0.0) * 0.14)
+        var lastAudible = tail.lastIndex
+        while (lastAudible >= 0 && tail[lastAudible] <= tailThreshold) lastAudible--
+        val outro = if (tail.lastIndex - lastAudible >= 300) {
+            late.startMs + (lastAudible + 1) * ENVELOPE_MS
+        } else null
+
+        val result = TrackBeatAnalysis(
+            bpm = bpm,
+            beatPeriodMs = openingPeriodMs,
+            firstBeatMs = firstBeatMs,
+            outroStartMs = outro?.coerceIn(0L, duration),
+            energyDropStartMs = null,
+            confidence = confidence,
+            lateBeatPeriodMs = latePeriodMs,
+            lateAnchorMs = lateAnchorMs,
+            lateAnchorBeatIndex = lateBeatIndex,
+            barOffsetBeats = barOffset,
+            introSilenceMs = introSilenceMs,
+        )
+        val elapsed = (System.nanoTime() - startedNs) / 1_000_000L
+        AppLog.i(
+            "SonicMixBpm",
+            "uri=$uri sampleRate=$sampleRate channels=$channels pcmEncoding=$pcmEncoding " +
+                "source=${if (taggedBpm != null) "tag+window" else if (shortTrack) "full" else "window"} " +
+                "openingMs=${opening.elapsedMs} middleMs=${middle.elapsedMs} lateMs=${late.elapsedMs} " +
+                "periodMismatch=$mismatch totalMs=$elapsed bpm=$bpm confidence=$confidence result=ok"
+        )
+        return result
+    }
+
+    private fun probeDurationMs(context: Context, uri: Uri): Long {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(context, uri, null)
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/") &&
+                    f.containsKey(MediaFormat.KEY_DURATION)
+                ) return f.getLong(MediaFormat.KEY_DURATION) / 1000L
+            }
+            0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    private suspend fun decodeWindow(
+        context: Context, uri: Uri, startMs: Long, lengthMs: Long, deadlineNs: Long,
+    ): WindowEnvelope? {
+        val started = System.nanoTime()
+        val endMs = startMs + lengthMs
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
-        val energy = DoubleArray(
-            durationMs.takeIf { it > 0L }?.let { (it / ENVELOPE_MS).toInt().coerceIn(2400, 120_000) } ?: 120_000
-        )
-        var energySize = 0
-        var sampleRate = 44100
-        var channels = 2
-        var inputEos = false
-        var outputEos = false
-        var samplesInBucket = 0
-        var lowSquareSum = 0.0
-        var highSquareSum = 0.0
-        var bucketTarget = 441
-        var decimationFactor = 4
-        var decimationCount = 0
-        var decimationSum = 0.0
-        var highDifferenceSum = 0.0
-        var previousMono = 0.0
-        var lowPassState = 0.0
-        var highPassState = 0.0
-        var lowPassAlpha = 1.0 - exp(-2.0 * PI * 150.0 / sampleRate)
-        var highPassAlpha = exp(-2.0 * PI * 2_000.0 / sampleRate)
-        var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
-        val deadlineNs = System.nanoTime() + 20_000_000_000L
         try {
             extractor.setDataSource(context, uri, null)
-            var selected = -1
+            var track = -1
             var format: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
                 val candidate = extractor.getTrackFormat(i)
-                val mime = candidate.getString(MediaFormat.KEY_MIME) ?: continue
-                if (mime.startsWith("audio/")) {
-                    selected = i
+                if ((candidate.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) {
+                    track = i
                     format = candidate
                     break
                 }
             }
-            if (selected < 0 || format == null) return taggedBpm?.let { tagOnly(it) }
-            extractor.selectTrack(selected)
-            sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
-            channels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1) else 2
-            decimationFactor = ((sampleRate + 11_024) / 11_025).coerceAtLeast(1)
-            lowPassAlpha = 1.0 - exp(-2.0 * PI * 150.0 / sampleRate)
-            highPassAlpha = exp(-2.0 * PI * 2_000.0 / sampleRate)
-            bucketTarget = (sampleRate * ENVELOPE_MS / 1000L / decimationFactor).toInt().coerceAtLeast(1)
+            if (track < 0 || format == null) return null
+            extractor.selectTrack(track)
+            extractor.seekTo(startMs * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(1)
+            var channelCount = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+            var encoding = AudioFormat.ENCODING_PCM_16BIT
+            val count = (lengthMs / ENVELOPE_MS).toInt().coerceAtLeast(1) + 2
+            val lowSquares = DoubleArray(count)
+            val highSquares = DoubleArray(count)
+            val bucketCounts = IntArray(count)
+            var decimation = ((rate + 11_024) / 11_025).coerceAtLeast(1)
+            var lowAlpha = 1.0 - exp(-2.0 * PI * 150.0 / rate)
+            var highAlpha = exp(-2.0 * PI * 2_000.0 / rate)
+            var lowState = 0.0
+            var highState = 0.0
+            var previous = 0.0
+            var decimateN = 0
+            var lowSum = 0.0
+            var highSum = 0.0
             codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
             codec.configure(format, null, null, 0)
             codec.start()
             val info = MediaCodec.BufferInfo()
-            var idleSpins = 0
+            var inputEos = false
+            var outputEos = false
+            var idle = 0
             while (!outputEos) {
                 currentCoroutineContext().ensureActive()
-                if (System.nanoTime() >= deadlineNs || idleSpins > 300) return taggedBpm?.let { tagOnly(it) }
-                var madeProgress = false
+                if (System.nanoTime() >= deadlineNs || idle > 300) return null
+                var progressed = false
                 if (!inputEos) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
-                        madeProgress = true
-                        val input = codec.getInputBuffer(inputIndex)!!
+                        progressed = true
+                        val input = codec.getInputBuffer(inputIndex) ?: return null
                         input.clear()
                         val size = extractor.readSampleData(input, 0)
-                        if (size < 0) {
-                            codec.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        val pts = extractor.sampleTime
+                        if (size < 0 || pts < 0L || pts >= endMs * 1000L) {
+                            codec.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEos = true
                         } else {
-                            codec.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, extractor.sampleFlags)
+                            codec.queueInputBuffer(inputIndex, 0, size, pts, extractor.sampleFlags)
                             extractor.advance()
                         }
                     }
                 }
-                when (val outputIndex = codec.dequeueOutputBuffer(info, 10_000)) {
+                when (val outIndex = codec.dequeueOutputBuffer(info, 10_000)) {
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val outFormat = codec.outputFormat
-                        sampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
-                        pcmEncoding = if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
-                            outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
-                        decimationFactor = ((sampleRate + 11_024) / 11_025).coerceAtLeast(1)
-                        lowPassAlpha = 1.0 - exp(-2.0 * PI * 150.0 / sampleRate)
-                        highPassAlpha = exp(-2.0 * PI * 2_000.0 / sampleRate)
-                        bucketTarget = (sampleRate * ENVELOPE_MS / 1000L / decimationFactor).toInt().coerceAtLeast(1)
-                        madeProgress = true
+                        val out = codec.outputFormat
+                        rate = out.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(1)
+                        channelCount = out.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                        encoding = if (out.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                            out.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
+                        decimation = ((rate + 11_024) / 11_025).coerceAtLeast(1)
+                        lowAlpha = 1.0 - exp(-2.0 * PI * 150.0 / rate)
+                        highAlpha = exp(-2.0 * PI * 2_000.0 / rate)
+                        progressed = true
                     }
-                    else -> if (outputIndex < 0) {
-                        // No output this round; input progress is evaluated below.
-                    } else {
-                        madeProgress = true
+                    else -> if (outIndex >= 0) {
+                        progressed = true
                         currentCoroutineContext().ensureActive()
-                        val buffer = codec.getOutputBuffer(outputIndex)
-                        if (buffer != null && info.size > 0) {
-                            buffer.position(info.offset)
-                            buffer.limit(info.offset + info.size)
-                            val pcm = buffer.slice().order(ByteOrder.LITTLE_ENDIAN)
-                            val encoding = pcmEncoding
-                            val bytesPerSample = when (encoding) {
+                        val output = codec.getOutputBuffer(outIndex)
+                        if (output != null && info.size > 0) {
+                            output.position(info.offset)
+                            output.limit(info.offset + info.size)
+                            val pcm = output.slice().order(ByteOrder.LITTLE_ENDIAN)
+                            val bps = when (encoding) {
                                 AudioFormat.ENCODING_PCM_16BIT -> 2
-                                AudioFormat.ENCODING_PCM_FLOAT,
-                                AudioFormat.ENCODING_PCM_32BIT -> 4
+                                AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_32BIT -> 4
                                 PCM_24BIT_PACKED -> 3
                                 AudioFormat.ENCODING_PCM_8BIT -> 1
                                 else -> 0
                             }
-                            if (bytesPerSample > 0) {
-                                val frameBytes = channels * bytesPerSample
+                            if (bps > 0) {
+                                val frameBytes = channelCount * bps
                                 val frames = info.size / frameBytes
                                 for (frame in 0 until frames) {
+                                    val timeMs = info.presentationTimeUs / 1000.0 + frame * 1000.0 / rate
+                                    if (timeMs < startMs || timeMs >= endMs) continue
                                     var mono = 0.0
-                                    for (channel in 0 until channels) {
-                                        val offset = frame * frameBytes + channel * bytesPerSample
-                                        val sample = when (encoding) {
-                                            AudioFormat.ENCODING_PCM_16BIT -> pcm.getShort(offset).toDouble() / 32768.0
-                                            AudioFormat.ENCODING_PCM_FLOAT -> pcm.getFloat(offset).toDouble().coerceIn(-1.0, 1.0)
-                                            AudioFormat.ENCODING_PCM_32BIT -> pcm.getInt(offset).toDouble() / 2147483648.0
-                                            AudioFormat.ENCODING_PCM_8BIT -> ((pcm.get(offset).toInt() and 0xff) - 128) / 128.0
+                                    for (ch in 0 until channelCount) {
+                                        val off = frame * frameBytes + ch * bps
+                                        val value = when (encoding) {
+                                            AudioFormat.ENCODING_PCM_16BIT -> pcm.getShort(off).toDouble() / 32768.0
+                                            AudioFormat.ENCODING_PCM_FLOAT -> pcm.getFloat(off).toDouble().coerceIn(-1.0, 1.0)
+                                            AudioFormat.ENCODING_PCM_32BIT -> pcm.getInt(off).toDouble() / 2147483648.0
+                                            AudioFormat.ENCODING_PCM_8BIT -> ((pcm.get(off).toInt() and 0xff) - 128) / 128.0
                                             PCM_24BIT_PACKED -> {
-                                                val b0 = pcm.get(offset).toInt() and 0xff
-                                                val b1 = pcm.get(offset + 1).toInt() and 0xff
-                                                val b2 = pcm.get(offset + 2).toInt()
-                                                var value = b0 or (b1 shl 8) or (b2 shl 16)
-                                                if ((value and 0x800000) != 0) value = value or -0x1000000
-                                                value.toDouble() / 8388608.0
+                                                val b0 = pcm.get(off).toInt() and 0xff
+                                                val b1 = pcm.get(off + 1).toInt() and 0xff
+                                                val b2 = pcm.get(off + 2).toInt()
+                                                var v = b0 or (b1 shl 8) or (b2 shl 16)
+                                                if ((v and 0x800000) != 0) v = v or -0x1000000
+                                                v.toDouble() / 8388608.0
                                             }
                                             else -> 0.0
                                         }
-                                        mono += sample
+                                        mono += value
                                     }
-                                    mono /= channels
-                                    lowPassState += lowPassAlpha * (mono - lowPassState)
-                                    highPassState = highPassAlpha * (highPassState + mono - previousMono)
-                                    previousMono = mono
-                                    decimationSum += lowPassState
-                                    highDifferenceSum += highPassState
-                                    decimationCount++
-                                    if (decimationCount >= decimationFactor) {
-                                        val lowBand = decimationSum / decimationCount
-                                        val highBand = highDifferenceSum / decimationCount
-                                        lowSquareSum += lowBand * lowBand
-                                        highSquareSum += highBand * highBand
-                                        samplesInBucket++
-                                        decimationCount = 0
-                                        decimationSum = 0.0
-                                        highDifferenceSum = 0.0
-                                        if (samplesInBucket >= bucketTarget) {
-                                            if (energySize < energy.size) energy[energySize++] = sqrt((lowSquareSum + highSquareSum) / samplesInBucket)
-                                            samplesInBucket = 0
-                                            lowSquareSum = 0.0
-                                            highSquareSum = 0.0
-                                        }
+                                    mono /= channelCount
+                                    lowState += lowAlpha * (mono - lowState)
+                                    highState = highAlpha * (highState + mono - previous)
+                                    previous = mono
+                                    lowSum += lowState
+                                    highSum += highState
+                                    decimateN++
+                                    if (decimateN >= decimation) {
+                                        val bucket = ((timeMs - startMs) / ENVELOPE_MS).toInt().coerceIn(0, count - 1)
+                                        val low = lowSum / decimateN
+                                        val high = highSum / decimateN
+                                        lowSquares[bucket] += low * low
+                                        highSquares[bucket] += high * high
+                                        bucketCounts[bucket]++
+                                        decimateN = 0
+                                        lowSum = 0.0
+                                        highSum = 0.0
                                     }
                                 }
                             }
                         }
                         outputEos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                        codec.releaseOutputBuffer(outputIndex, false)
+                        codec.releaseOutputBuffer(outIndex, false)
                     }
                 }
-                if (madeProgress) idleSpins = 0 else idleSpins++
+                if (progressed) idle = 0 else idle++
             }
-            if (decimationCount > 0) {
-                val lowBand = decimationSum / decimationCount
-                val highBand = highDifferenceSum / decimationCount
-                lowSquareSum += lowBand * lowBand
-                highSquareSum += highBand * highBand
-                samplesInBucket++
+            val used = bucketCounts.indexOfLast { it > 0 } + 1
+            if (used <= 0) return null
+            val envelope = DoubleArray(used)
+            for (i in 0 until used) if (bucketCounts[i] > 0) {
+                envelope[i] = sqrt((lowSquares[i] + highSquares[i]) / bucketCounts[i])
             }
-            if (samplesInBucket > 0 && energySize < energy.size) energy[energySize++] = sqrt((lowSquareSum + highSquareSum) / samplesInBucket)
+            return WindowEnvelope(
+                startMs, envelope, rate, channelCount, encoding,
+                (System.nanoTime() - started) / 1_000_000L,
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            AppLog.w("SonicMixBpm", "uri=$uri source=decode status=decode-fail error=${error.message}")
-            return taggedBpm?.let { tagOnly(it) }
+            AppLog.w("SonicMixBpm", "uri=$uri windowStartMs=$startMs status=decode-fail error=${error.message}")
+            return null
         } finally {
             try { codec?.stop() } catch (_: Throwable) {}
             try { codec?.release() } catch (_: Throwable) {}
             try { extractor.release() } catch (_: Throwable) {}
         }
-        val estimated = estimateFromEnvelope(energy.copyOf(energySize), durationMs.takeIf { it > 0L } ?: energySize * ENVELOPE_MS)
-        AppLog.i(
-            "SonicMixBpm",
-            "uri=$uri sampleRate=$sampleRate channels=$channels pcmEncoding=$pcmEncoding " +
-                "source=${if (taggedBpm != null) "tag+full" else "full"} bpm=${estimated?.bpm ?: 0.0} " +
-                "confidence=${estimated?.confidence ?: 0f} status=${if (estimated == null) "no-beat" else "ok"}"
-        )
-        if (taggedBpm != null) {
-            return if (estimated != null && estimated.beatPeriodMs > 0.0) {
-                estimated.copy(bpm = taggedBpm, confidence = 0.6f)
-            } else {
-                tagOnly(taggedBpm)
-            }
+    }
+
+    private fun fitWindow(envelope: DoubleArray): WindowFit? {
+        if (envelope.size < 500) return null
+        val mean = envelope.average()
+        if (mean < 0.0005 || (envelope.maxOrNull() ?: 0.0) < 0.0001) return null
+        var best: WindowFit? = null
+        for (compress in booleanArrayOf(false, true)) {
+            val onset = buildOnset(envelope, mean, compress)
+            val period = estimatePeriod(onset, 0, onset.size) ?: continue
+            val onsetPeak = onset.maxOrNull() ?: continue
+            val first = onset.indexOfFirst { it >= onsetPeak * 0.12 }
+            if (first < 0) continue
+            val grid = fitGrid(onset, first.toDouble(), period.periodBuckets, 0, onset.lastIndex) ?: continue
+            val candidate = WindowFit(period, grid, onset)
+            val score = period.confidence * (0.5 + period.contrast)
+            val oldScore = best?.let { it.period.confidence * (0.5 + it.period.contrast) } ?: -1.0
+            if (score > oldScore) best = candidate
         }
-        return estimated
+        return best
     }
 
     private fun tagOnly(bpm: Double) = TrackBeatAnalysis(
