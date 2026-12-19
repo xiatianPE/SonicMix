@@ -13,6 +13,7 @@ import kotlinx.coroutines.ensureActive
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -63,6 +64,14 @@ data class TrackBeatAnalysis(
         return if (abs(beatTimeMs(low) - timeMs) < abs(beatTimeMs(low - 1) - timeMs)) low else low - 1
     }
 
+    /** 不晚于 [timeMs] 的最近一个小节线（下拍）时间，用于把过渡的起点 / 终点精确压在小节线上。 */
+    fun prevBarTimeMs(timeMs: Double): Double {
+        var beat = nearestBeatIndex(timeMs)
+        while (beat > 0 && beatTimeMs(beat) > timeMs + 0.5) beat--
+        while (beat > 0 && Math.floorMod(beat - barOffsetBeats, 4) != 0) beat--
+        return beatTimeMs(beat)
+    }
+
     fun nextBarTimeMs(timeMs: Double): Double {
         val beat = nearestBeatIndex(timeMs)
         val firstBarBeat = ((beat - barOffsetBeats + 3) / 4) * 4 + barOffsetBeats
@@ -77,6 +86,7 @@ object BpmAnalyzer {
     private const val MIN_BPM = 60.0
     private const val MAX_BPM = 180.0
     private const val PCM_24BIT_PACKED = 0x80000000.toInt()
+    private const val MAX_CORRELATION_LAG = 130
 
     suspend fun analyze(context: Context, uri: Uri): Int? =
         analyzeDetailed(context, uri)?.takeIf { it.confidence >= 0.20f && it.bpm in MIN_BPM..MAX_BPM }
@@ -120,8 +130,11 @@ object BpmAnalyzer {
             codec.configure(format, null, null, 0)
             codec.start()
             val info = MediaCodec.BufferInfo()
+            var idleSpins = 0
             while (!outputEos) {
                 currentCoroutineContext().ensureActive()
+                // 解码器卡住（既不出数据也不报 EOS）时不要无限空转，约 8 秒后放弃这首。
+                if (idleSpins > 800) return null
                 if (!inputEos) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
@@ -144,7 +157,10 @@ object BpmAnalyzer {
                         channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
                         bucketTarget = (sampleRate * ENVELOPE_MS / 1000L).toInt().coerceAtLeast(1)
                     }
-                    else -> if (outputIndex >= 0) {
+                    else -> if (outputIndex < 0) {
+                        if (inputEos) idleSpins++
+                    } else {
+                        idleSpins = 0
                         val buffer = codec.getOutputBuffer(outputIndex)
                         if (buffer != null && info.size > 0) {
                             buffer.position(info.offset)
@@ -222,10 +238,41 @@ object BpmAnalyzer {
         val introThreshold = max(peak * 0.025, mean * 0.08)
         val introBucket = envelope.indexOfFirst { it >= introThreshold }.let { if (it < 0) 0 else it }
         val introSilenceMs = introBucket * ENVELOPE_MS
+        // 同一条包络用两种起音检测各算一遍，取置信度更高的：
+        //  · 线性：鼓点清晰的流行 / 电子乐最准；
+        //  · 对数压缩：轻柔的原声、民谣、动态大的曲目，节拍起伏被压平后才看得出来。
+        var best: TrackBeatAnalysis? = null
+        for (compress in booleanArrayOf(false, true)) {
+            val candidate = analyzeOnset(
+                envelope, buildOnset(envelope, mean, compress), mean, peak, energyDrop, introSilenceMs, durationMs
+            )
+            val currentBest = best
+            if (currentBest == null || candidate.confidence > currentBest.confidence) best = candidate
+            if ((best?.confidence ?: 0f) >= 0.5f) break
+        }
+        return best
+    }
+
+    private fun buildOnset(envelope: List<Double>, mean: Double, compress: Boolean): DoubleArray {
+        val level = DoubleArray(envelope.size) { i ->
+            if (compress) kotlin.math.ln(1.0 + 20.0 * envelope[i] / mean.coerceAtLeast(1e-6)) else envelope[i]
+        }
         val onset = DoubleArray(envelope.size)
-        for (i in 1 until envelope.size) onset[i] = (envelope[i] - envelope[i - 1]).coerceAtLeast(0.0)
+        for (i in 1 until level.size) onset[i] = (level[i] - level[i - 1]).coerceAtLeast(0.0)
         val onsetMean = onset.average()
         for (i in onset.indices) onset[i] = (onset[i] - onsetMean).coerceAtLeast(0.0)
+        return onset
+    }
+
+    private fun analyzeOnset(
+        envelope: List<Double>,
+        onset: DoubleArray,
+        mean: Double,
+        peak: Double,
+        energyDrop: Long?,
+        introSilenceMs: Long,
+        durationMs: Long,
+    ): TrackBeatAnalysis {
         val onsetPeak = onset.maxOrNull() ?: 0.0
         val onsetPower = onset.sumOf { it * it }
         if (mean < 0.0005 || onsetPeak < 0.0001 || onsetPower < 1e-8) {
@@ -234,13 +281,27 @@ object BpmAnalyzer {
 
         val earlyEnd = (onset.size * 0.28).toInt().coerceAtLeast(1)
         val lateStart = (onset.size * 0.72).toInt().coerceAtMost(onset.lastIndex)
-        val openingPeriod = estimatePeriod(onset, 0, earlyEnd)
-            ?: return energyOnly(energyDrop, introSilenceMs)
-        val firstOnsetIndex = (0 until earlyEnd).firstOrNull { onset[it] >= onsetPeak * 0.12 }
-            ?: return energyOnly(energyDrop, introSilenceMs)
-        val openingFit = fitGrid(
-            onset, firstOnsetIndex.toDouble(), openingPeriod.periodBuckets, 0, earlyEnd - 1
-        ) ?: return energyOnly(energyDrop, introSilenceMs)
+        // 先看开头；开头是无鼓点的前奏（环境音、清唱、长铺垫）时，依次换成中段和整首再试，
+        // 以前开头一失败整首歌就直接放弃，这是“部分歌曲拿不到 BPM”的主要原因。
+        var openingPeriod: PeriodEstimate? = null
+        var rawOpeningFit: GridFit? = null
+        for ((sectionStart, sectionEnd) in listOf(0 to earlyEnd, earlyEnd to lateStart, 0 to onset.size)) {
+            if (sectionEnd - sectionStart < 33 * 8) continue
+            val period = estimatePeriod(onset, sectionStart, sectionEnd) ?: continue
+            val firstOnset = (sectionStart until sectionEnd).firstOrNull { onset[it] >= onsetPeak * 0.12 } ?: continue
+            val fit = fitGrid(
+                onset, firstOnset.toDouble(), period.periodBuckets, sectionStart, sectionEnd - 1
+            ) ?: continue
+            openingPeriod = period
+            rawOpeningFit = fit
+            break
+        }
+        if (openingPeriod == null || rawOpeningFit == null) return energyOnly(energyDrop, introSilenceMs)
+        // 网格若是在中段才找到的，按整小节向前外推到音乐开始的位置，
+        // 作为下一首接入时才不会跳过整段前奏（整小节平移不改变小节线相位）。
+        val gridBarMs = rawOpeningFit.periodMs * 4.0
+        val backBars = kotlin.math.floor((rawOpeningFit.anchorMs - introSilenceMs) / gridBarMs).toInt().coerceIn(0, 64)
+        val openingFit = rawOpeningFit.copy(anchorMs = rawOpeningFit.anchorMs - backBars * gridBarMs)
 
         // Fit the tail independently; the opening grid is not extrapolated over a
         // drifting tempo. The late anchor is then mapped back onto the opening beat index.
@@ -329,7 +390,7 @@ object BpmAnalyzer {
     private fun estimatePeriod(onset: DoubleArray, start: Int, end: Int): PeriodEstimate? {
         if (end - start < 33 * 8) return null
         fun correlation(lag: Int): Double {
-            if (lag !in 1..100 || start + lag >= end) return 0.0
+            if (lag !in 1..MAX_CORRELATION_LAG || start + lag >= end) return 0.0
             var sum = 0.0
             var normA = 0.0
             var normB = 0.0
@@ -373,11 +434,13 @@ object BpmAnalyzer {
         val period = (center + fractional.coerceIn(-0.5, 0.5)).coerceIn(33.0, 100.0)
         // Compare the chosen local peak with its neighboring lags, not the global
         // runner-up: half/double-time peaks are valid harmonics, not ambiguity noise.
-        val neighborPeak = max(
-            max(correlation(center - 2), left),
-            max(right, correlation(center + 2))
+        // 自相关的峰在 10 ms 分辨率下本来就有几个桶宽，拿 ±1~2 个桶的邻居比“尖锐度”，真实的节拍也会被判成低对比度，
+        // 导致置信度被压到阈值以下、显示“无 BPM”。改为和拍长 3/4、5/4 处的相关值比：节拍明显就高，无节奏就低。
+        val offBeatBaseline = max(
+            correlation((center * 0.75).roundToInt()),
+            correlation((center * 1.25).roundToInt())
         )
-        val contrast = ((middle - neighborPeak) / middle.coerceAtLeast(1e-9)).coerceIn(0.0, 1.0)
+        val contrast = ((middle - offBeatBaseline) / middle.coerceAtLeast(1e-9)).coerceIn(0.0, 1.0)
         return PeriodEstimate(period, strongestScore, contrast)
     }
 
