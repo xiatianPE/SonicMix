@@ -89,7 +89,10 @@ mixer_process = function_body(mixer_cpp, "void Mixer::process")
 for forbidden in ("lock_guard", "unique_lock", "std::mutex", "new ", "malloc(", "std::vector", "std::string", "JNIEnv"):
     assert forbidden not in mixer_process, f"Mixer::process contains forbidden real-time operation: {forbidden}"
 assert "outputFrameStart + frame" in mixer_process
-assert "std::cos(p * kHalfPi)" in mixer_process and "std::sin(p * kHalfPi)" in mixer_process
+assert "std::cos(shaped * kHalfPi)" in mixer_process and "std::sin(shaped * kHalfPi)" in mixer_process
+# Bass hand-over lands on a downbeat supplied by the planner (quantized), with a default fallback.
+assert "bassSwapCenterFrames_" in mixer_cpp and "bassSwapHalfWidthFrames_" in mixer_cpp
+assert "swapCenterFrames" in mixer_process and "swapHalfFrames" in mixer_process
 assert "fadeGainA = outgoing == 0 ? fadeOut : fadeIn" in mixer_process
 assert "fadeGainB = outgoing == 1 ? fadeOut : fadeIn" in mixer_process
 assert "bassSwap" in mixer_process and "lowpassAlpha_" in mixer_process
@@ -117,8 +120,14 @@ assert "NewAudioEngineNative_setTransition" in bridge
 assert "ENVELOPE_MS = 10L" in bpm_analyzer
 assert "PCM_24BIT_PACKED" in bpm_analyzer and "ENCODING_PCM_FLOAT" in bpm_analyzer
 assert "lateBeatPeriodMs" in bpm_analyzer and "barOffsetBeats" in bpm_analyzer
-assert '"beat2:' in controller and "estimatedPlaybackPositionMs()" in controller
+assert '"beat3:' in controller and "estimatedPlaybackPositionMs()" in controller
 assert "audioEngine.setTransition(" in controller
+# Beat-locked AutoMix: bar-aligned start/end, downbeat bass swap, tempo held through the overlap
+# and glided back afterwards (never relaxed while the outgoing track is still audible).
+assert "bassSwapCenterFrames = plan.bassSwapCenterMs" in controller
+assert "prevBarTimeMs" in controller and "prevBarTimeMs" in bpm_analyzer
+assert "startTempoGlide(" in controller and "advanceTempoGlide(now)" in controller
+assert "MIX_TEMPO_RELAX_START" not in controller
 assert "audioEngine.setCrossfade(fraction, true)" not in controller
 
 # Equal-power gains remain constant-power for uncorrelated input.
