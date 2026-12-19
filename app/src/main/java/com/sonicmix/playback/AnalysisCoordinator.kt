@@ -336,7 +336,8 @@ class AnalysisCoordinator(
                                 introSilenceMs = 0L,
                             )
                             beatAnalysisById[track.id] = miss
-                            writeBeatCache(track, miss)
+                            runCatching { writeBeatCache(track, miss) }
+                                .onFailure { AppLog.w("SonicMixBpm", "failed to persist miss path=${track.filePath}: ${it.message}") }
                         } else {
                             beatAnalysisById[track.id] = analysis!!
                             if (analysis!!.bpm in 60.0..180.0 && analysis!!.confidence >= 0.10f) {
@@ -348,7 +349,13 @@ class AnalysisCoordinator(
                                 failed = true
                                 bpmFailures++
                             }
-                            writeBeatCache(track, analysis!!)
+                            // The existing decoder intentionally accepts either a complete grid
+                            // or bpm=0 energy-only records. A tag-only BPM has no grid by design,
+                            // so keep it in memory and re-read the cheap tag on the next scan.
+                            if (analysis!!.beatPeriodMs > 0.0) {
+                                runCatching { writeBeatCache(track, analysis!!) }
+                                    .onFailure { AppLog.w("SonicMixBpm", "failed to persist path=${track.filePath}: ${it.message}") }
+                            }
                         }
                         bpmAnalyzing[track.id] = false
                         bpmAnalysisDone = (bpmAnalysisDone + 1).coerceAtMost(bpmAnalysisTotal)
