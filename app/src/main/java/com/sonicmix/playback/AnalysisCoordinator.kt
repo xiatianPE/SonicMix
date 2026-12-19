@@ -361,8 +361,10 @@ class AnalysisCoordinator(
                         bpmAnalysisDone = (bpmAnalysisDone + 1).coerceAtMost(bpmAnalysisTotal)
                         AppLog.i(
                             "SonicMixBpm",
-                            "path=${track.filePath} source=${if (analysis == null) "none" else if (analysis!!.confidence in 0.59f..0.61f) "tag" else "window"} " +
-                                "sampleRate=see-decoder channels=see-decoder pcmEncoding=see-decoder elapsedMs=${elapsedMs} " +
+                            "path=${track.filePath} source=${if (analysis == null) "none" else if (analysis!!.confidence in 0.59f..0.61f) {
+                                if (analysis!!.beatPeriodMs > 0.0) "tag+full-grid" else "tag-only"
+                            } else "full"} " +
+                                "sampleRate=see-analyzer-log channels=see-analyzer-log pcmEncoding=see-analyzer-log elapsedMs=${elapsedMs} " +
                                 "bpm=${analysis?.bpm ?: 0.0} confidence=${analysis?.confidence ?: 0f} " +
                                 "result=${if (timedOut) "timeout" else if (failed) "decode-fail" else if (analysis == null || analysis!!.bpm <= 0.0) "no-beat" else "ok"}"
                         )
