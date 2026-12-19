@@ -108,8 +108,14 @@ object BpmAnalyzer {
         var inputEos = false
         var outputEos = false
         var samplesInBucket = 0
-        var squareSum = 0.0
+        var lowSquareSum = 0.0
+        var highSquareSum = 0.0
         var bucketTarget = 441
+        var decimationFactor = 4
+        var decimationCount = 0
+        var decimationSum = 0.0
+        var highDifferenceSum = 0.0
+        var previousMono = 0.0
         var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
         val deadlineNs = System.nanoTime() + 20_000_000_000L
         try {
@@ -129,7 +135,8 @@ object BpmAnalyzer {
             extractor.selectTrack(selected)
             sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
             channels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1) else 2
-            bucketTarget = (sampleRate * ENVELOPE_MS / 1000L).toInt().coerceAtLeast(1)
+            decimationFactor = (sampleRate / 11_025).coerceAtLeast(1)
+            bucketTarget = (sampleRate * ENVELOPE_MS / 1000L / decimationFactor).toInt().coerceAtLeast(1)
             codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
             codec.configure(format, null, null, 0)
             codec.start()
@@ -162,7 +169,8 @@ object BpmAnalyzer {
                         channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
                         pcmEncoding = if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
                             outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
-                        bucketTarget = (sampleRate * ENVELOPE_MS / 1000L).toInt().coerceAtLeast(1)
+                        decimationFactor = (sampleRate / 11_025).coerceAtLeast(1)
+                        bucketTarget = (sampleRate * ENVELOPE_MS / 1000L / decimationFactor).toInt().coerceAtLeast(1)
                         madeProgress = true
                     }
                     else -> if (outputIndex < 0) {
@@ -209,12 +217,25 @@ object BpmAnalyzer {
                                         mono += sample
                                     }
                                     mono /= channels
-                                    squareSum += mono * mono
-                                    samplesInBucket++
-                                    if (samplesInBucket >= bucketTarget) {
-                                        energy.add(sqrt(squareSum / samplesInBucket))
-                                        samplesInBucket = 0
-                                        squareSum = 0.0
+                                    highDifferenceSum += abs(mono - previousMono)
+                                    previousMono = mono
+                                    decimationSum += mono
+                                    decimationCount++
+                                    if (decimationCount >= decimationFactor) {
+                                        val lowBand = decimationSum / decimationCount
+                                        val highBand = highDifferenceSum / decimationCount
+                                        lowSquareSum += lowBand * lowBand
+                                        highSquareSum += highBand * highBand
+                                        samplesInBucket++
+                                        decimationCount = 0
+                                        decimationSum = 0.0
+                                        highDifferenceSum = 0.0
+                                        if (samplesInBucket >= bucketTarget) {
+                                            energy.add(sqrt((lowSquareSum + highSquareSum) / samplesInBucket))
+                                            samplesInBucket = 0
+                                            lowSquareSum = 0.0
+                                            highSquareSum = 0.0
+                                        }
                                     }
                                 }
                             }
@@ -225,7 +246,14 @@ object BpmAnalyzer {
                 }
                 if (madeProgress) idleSpins = 0 else idleSpins++
             }
-            if (samplesInBucket > 0) energy.add(sqrt(squareSum / samplesInBucket))
+            if (decimationCount > 0) {
+                val lowBand = decimationSum / decimationCount
+                val highBand = highDifferenceSum / decimationCount
+                lowSquareSum += lowBand * lowBand
+                highSquareSum += highBand * highBand
+                samplesInBucket++
+            }
+            if (samplesInBucket > 0) energy.add(sqrt((lowSquareSum + highSquareSum) / samplesInBucket))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
