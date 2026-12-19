@@ -308,7 +308,7 @@ class AnalysisCoordinator(
                 try {
                     analysis = try {
                         val completed = withContext(Dispatchers.IO) {
-                            withTimeoutOrNull(20_000L) {
+                            withTimeoutOrNull(45_000L) {
                                 BpmAnalyzer.analyzeDetailed(context, track.uri, track.durationMs)
                                     .let { result -> true to result }
                             }
@@ -324,14 +324,12 @@ class AnalysisCoordinator(
 
                     if (generation == bpmGeneration) {
                         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
-                        if (analysis == null && elapsedMs >= 19_000L) timedOut = true
+                        if (analysis == null && elapsedMs >= 34_000L) timedOut = true
                         bpmElapsedMsTotal += elapsedMs
                         if (timedOut) bpmTimeouts++
                         if (analysis == null) {
                             bpmFailures++
                             bpmById.remove(track.id)
-                            // Persist an explicit energy-only miss. writeBeatCache stores the
-                            // Track's modifiedTimeSec alongside this unchanged cache schema.
                             val miss = TrackBeatAnalysis(
                                 bpm = 0.0,
                                 beatPeriodMs = 0.0,
@@ -344,9 +342,9 @@ class AnalysisCoordinator(
                                 lateAnchorBeatIndex = 0,
                                 introSilenceMs = 0L,
                             )
+                            // Timeouts and decode failures are transient: keep the miss in memory only,
+                            // so the next scan retries instead of being stuck on a cached failure.
                             beatAnalysisById[track.id] = miss
-                            runCatching { writeBeatCache(track, miss) }
-                                .onFailure { AppLog.w("SonicMixBpm", "failed to persist miss path=${track.filePath}: ${it.message}") }
                         } else {
                             beatAnalysisById[track.id] = analysis!!
                             if (analysis!!.bpm in 60.0..180.0 && analysis!!.confidence >= 0.10f) {
@@ -361,7 +359,7 @@ class AnalysisCoordinator(
                             // The existing decoder intentionally accepts either a complete grid
                             // or bpm=0 energy-only records. A tag-only BPM has no grid by design,
                             // so keep it in memory and re-read the cheap tag on the next scan.
-                            if (analysis!!.beatPeriodMs > 0.0) {
+                            if (analysis!!.beatPeriodMs > 0.0 || analysis!!.bpm <= 0.0) {
                                 runCatching { writeBeatCache(track, analysis!!) }
                                     .onFailure { AppLog.w("SonicMixBpm", "failed to persist path=${track.filePath}: ${it.message}") }
                             }
