@@ -214,7 +214,7 @@ class AnalysisCoordinator(
                         "path=" + track.filePath + " source=quick-prefix prefixMs=12000 lufs=" + result.integratedLufs + " peak=" + result.samplePeak + " status=accepted"
                     )
                 } else if (result == null) {
-                    AppLog.i("LoudnessPerf", "path=${track.filePath} source=quick-prefix status=insufficient-or-timeout; retryable")
+                    AppLog.i("LoudnessPerf", "path=${track.filePath} uri=${track.uri} source=quick-prefix status=insufficient-or-timeout; retryable")
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
