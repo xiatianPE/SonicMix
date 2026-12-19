@@ -277,7 +277,7 @@ object BpmAnalyzer {
         } finally {
             try { codec?.stop() } catch (_: Throwable) {}
             try { codec?.release() } catch (_: Throwable) {}
-            extractor.release()
+            try { extractor.release() } catch (_: Throwable) {}
         }
         val estimated = estimateFromEnvelope(energy.copyOf(energySize), durationMs.takeIf { it > 0L } ?: energySize * ENVELOPE_MS)
         AppLog.i(
