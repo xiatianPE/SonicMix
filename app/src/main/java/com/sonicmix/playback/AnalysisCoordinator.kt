@@ -298,11 +298,12 @@ class AnalysisCoordinator(
                 var analysis: TrackBeatAnalysis? = null
                 try {
                     analysis = try {
-                        withContext(Dispatchers.IO) {
-                            val completed = withTimeoutOrNull(20_000L) {
+                        val completed = withContext(Dispatchers.IO) {
+                            withTimeoutOrNull(20_000L) {
                                 BpmAnalyzer.analyzeDetailed(context, track.uri, track.durationMs)
                                     .let { result -> true to result }
                             }
+                        }
                         timedOut = completed == null
                         completed?.second
                     } catch (cancelled: CancellationException) {
