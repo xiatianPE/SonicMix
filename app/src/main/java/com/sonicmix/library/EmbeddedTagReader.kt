@@ -18,6 +18,112 @@ import java.nio.charset.CodingErrorAction
 internal object EmbeddedTagReader {
     private const val MAX_BLOCK = 8 * 1024 * 1024
 
+    /** Read BPM from ID3 TBPM/TXXX or FLAC Vorbis comments without decoding audio. */
+    fun readBpm(context: Context, uri: android.net.Uri): Double? {
+        val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+            ?: return null
+        return try {
+            pfd.use { descriptor ->
+                FileInputStream(descriptor.fileDescriptor).use { stream ->
+                    readBpmChannel(stream.channel)
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readBpmChannel(ch: FileChannel): Double? {
+        val head = readAt(ch, 0L, 10) ?: return null
+        var audioStart = 0L
+        if (head.size >= 10 && head[0] == 'I'.code.toByte() &&
+            head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte()
+        ) {
+            val version = head[3].toInt() and 0xff
+            val tagSize = synchsafe(head, 6)
+            var pos = 10L
+            val tagEnd = (10L + tagSize).coerceAtMost(ch.size())
+            if (version >= 3 && (head[5].toInt() and 0x40) != 0) {
+                val ext = readAt(ch, pos, 4)
+                if (ext != null) pos += (if (version == 4) synchsafe(ext, 0) else beInt(ext, 0) + 4).coerceAtLeast(0)
+            }
+            val idLen = if (version == 2) 3 else 4
+            val headerLen = if (version == 2) 6 else 10
+            while (pos + headerLen <= tagEnd) {
+                val frame = readAt(ch, pos, headerLen) ?: break
+                if (frame[0].toInt() == 0) break
+                val id = String(frame, 0, idLen, Charsets.ISO_8859_1)
+                val size = when (version) {
+                    2 -> ((frame[3].toInt() and 0xff) shl 16) or ((frame[4].toInt() and 0xff) shl 8) or (frame[5].toInt() and 0xff)
+                    3 -> beInt(frame, 4)
+                    else -> synchsafe(frame, 4)
+                }
+                if (size <= 0 || pos + headerLen + size > tagEnd) break
+                if (id == "TBPM" || id == "TBP") {
+                    val raw = readAt(ch, pos + headerLen, size)
+                    val value = raw?.let { String(it, Charsets.ISO_8859_1).trim('\u0000', ' ', '\n', '\r').toDoubleOrNull() }
+                    normalizeBpm(value)?.let { return it }
+                } else if (id == "TXXX" || id == "TXX") {
+                    val raw = readAt(ch, pos + headerLen, size)
+                    if (raw != null && raw.isNotEmpty()) {
+                        val enc = raw[0].toInt() and 0xff
+                        val term = findTerminator(raw, 1, enc)
+                        if (term > 0 && decode(raw, 1, term, enc).trim().equals("BPM", true)) {
+                            val valueStart = term + if (enc == 1 || enc == 2) 2 else 1
+                            val value = decode(raw, valueStart, raw.size, enc).trim().toDoubleOrNull()
+                            normalizeBpm(value)?.let { return it }
+                        }
+                    }
+                }
+                pos += headerLen + size
+            }
+            audioStart = tagEnd + if ((head[5].toInt() and 0x10) != 0) 10L else 0L
+        }
+        val sig = readAt(ch, audioStart, 4) ?: return null
+        if (String(sig, Charsets.ISO_8859_1) != "fLaC") return null
+        var pos = audioStart + 4L
+        var guard = 0
+        while (guard++ < 64) {
+            val h = readAt(ch, pos, 4) ?: break
+            val last = (h[0].toInt() and 0x80) != 0
+            val type = h[0].toInt() and 0x7f
+            val len = ((h[1].toInt() and 0xff) shl 16) or ((h[2].toInt() and 0xff) shl 8) or (h[3].toInt() and 0xff)
+            if (type == 4 && len in 8..MAX_BLOCK) {
+                val data = readAt(ch, pos + 4L, len)
+                if (data != null) {
+                    var p = 0
+                    val vendor = leInt(data, p); p += 4
+                    if (vendor >= 0 && p + vendor + 4 <= data.size) {
+                        p += vendor
+                        val count = leInt(data, p); p += 4
+                        repeat(count.coerceIn(0, 100_000)) {
+                            if (p + 4 > data.size) return@repeat
+                            val size = leInt(data, p); p += 4
+                            if (size < 0 || p + size > data.size) return@repeat
+                            val entry = String(data, p, size, Charsets.UTF_8)
+                            p += size
+                            val split = entry.indexOf('=')
+                            if (split > 0 && entry.substring(0, split).trim().equals("BPM", true)) {
+                                normalizeBpm(entry.substring(split + 1).trim().toDoubleOrNull())?.let { return it }
+                            }
+                        }
+                    }
+                }
+            }
+            pos += 4L + len
+            if (last) break
+        }
+        return null
+    }
+
+    private fun normalizeBpm(value: Double?): Double? {
+        if (value == null || !value.isFinite() || value <= 0.0) return null
+        var bpm = value
+        while (bpm < 60.0 && bpm * 2.0 <= 180.0) bpm *= 2.0
+        while (bpm > 180.0 && bpm / 2.0 >= 60.0) bpm /= 2.0
+        return bpm.takeIf { it in 60.0..180.0 }
+    }
+
     /** 返回所有找到的歌词文本（可能是 LRC / TTML / 纯文本），带时间轴的排在前面。 */
     fun read(context: Context, track: Track): List<String> {
         val found = ArrayList<String>()
