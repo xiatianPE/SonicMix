@@ -216,7 +216,9 @@ object BpmAnalyzer {
             beatPeriodMs = openingPeriodMs,
             firstBeatMs = firstBeatMs,
             outroStartMs = outro?.coerceIn(0L, duration),
-            energyDropStartMs = null,
+            energyDropStartMs = detectSustainedEnergyDrop(
+                late.samples, if (shortTrack) duration else 30_000L
+            )?.let { late.startMs + it },
             confidence = confidence,
             lateBeatPeriodMs = latePeriodMs,
             lateAnchorMs = lateAnchorMs,
