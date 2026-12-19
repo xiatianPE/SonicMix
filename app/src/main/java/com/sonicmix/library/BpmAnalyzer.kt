@@ -88,7 +88,7 @@ object BpmAnalyzer {
     private const val ENVELOPE_MS = 10L
     private const val MIN_BPM = 60.0
     private const val MAX_BPM = 180.0
-    private const val PCM_24BIT_PACKED = 0x80000000.toInt()
+    private const val PCM_24BIT_PACKED = AudioFormat.ENCODING_PCM_24BIT_PACKED
     private const val MAX_CORRELATION_LAG = 130
 
     suspend fun analyze(context: Context, uri: Uri): Int? =
@@ -104,7 +104,7 @@ object BpmAnalyzer {
     suspend fun analyzeDetailed(context: Context, uri: Uri, durationMs: Long = 0L): TrackBeatAnalysis? {
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
         val startedNs = System.nanoTime()
-        val deadlineNs = startedNs + 20_000_000_000L
+        val deadlineNs = startedNs + 35_000_000_000L
         val taggedBpm = EmbeddedTagReader.readBpm(context, uri)
         val duration = durationMs.takeIf { it > 0L } ?: probeDurationMs(context, uri)
         if (duration <= 0L) return taggedBpm?.let { tagOnly(it) }
@@ -142,79 +142,127 @@ object BpmAnalyzer {
             lateWindow = decodeWindow(context, uri, lateStart, length, deadlineNs)
         }
 
-        val opening = openingWindow
-        val middle = middleWindow
-        val late = lateWindow
-        val openingFit = opening?.let { fitWindow(it.samples) }
-        val middleFit = middle?.let { fitWindow(it.samples) }
-        val lateFit = late?.let { fitWindow(it.samples) }
-        val sampleRate = opening?.sampleRate ?: probeSampleRate
-        val channels = opening?.channels ?: probeChannels
-        val pcmEncoding = opening?.pcmEncoding ?: probeEncoding
+        val openingW = openingWindow
+        val middleW = middleWindow
+        val lateW = lateWindow
+        val openingFit = openingW?.let { fitWindow(it.samples) }
+        val middleFit = middleW?.let { fitWindow(it.samples) }
+        val lateFit = lateW?.let { fitWindow(it.samples) }
+        val sampleRate = openingW?.sampleRate ?: probeSampleRate
+        val channels = openingW?.channels ?: probeChannels
+        val pcmEncoding = openingW?.pcmEncoding ?: probeEncoding
 
-        if (opening == null || middle == null || late == null ||
-            openingFit == null || middleFit == null || lateFit == null
-        ) {
-            val elapsed = (System.nanoTime() - startedNs) / 1_000_000L
+        class Section(val window: WindowEnvelope, val fit: WindowFit) {
+            val periodMs: Double get() = fit.period.periodBuckets * ENVELOPE_MS
+        }
+        fun section(w: WindowEnvelope?, f: WindowFit?): Section? =
+            if (w != null && f != null) Section(w, f) else null
+        val openingSection = section(openingW, openingFit)
+        // A short track uses one window for all three roles; do not count it three times.
+        val middleSection = if (shortTrack) null else section(middleW, middleFit)
+        val lateSection = if (shortTrack) null else section(lateW, lateFit)
+        val sections = listOfNotNull(openingSection, middleSection, lateSection)
+
+        val lateSamples = lateW?.samples
+        val energyDrop = lateW?.let {
+            detectSustainedEnergyDrop(it.samples, if (shortTrack) duration else 30_000L)?.let { drop -> it.startMs + drop }
+        }
+
+        // Every window failed to decode: a transient failure (codec busy, timeout, unreadable file).
+        // Return null so the caller does not cache it as "no beat".
+        if (openingW == null && middleW == null && lateW == null) {
             AppLog.i(
                 "SonicMixBpm",
                 "uri=$uri sampleRate=$sampleRate channels=$channels pcmEncoding=$pcmEncoding " +
-                    "source=${if (taggedBpm != null) "tag-only" else if (shortTrack) "full" else "window"} " +
-                    "windowMs=${listOfNotNull(openingWindow, middleWindow, lateWindow).joinToString(",") { it.elapsedMs.toString() }} totalMs=$elapsed " +
-                    "bpm=${taggedBpm ?: 0.0} confidence=${if (taggedBpm != null) 0.6f else 0f} " +
-                    "result=${if (taggedBpm != null) "ok-tag-no-grid" else "no-beat"}"
+                    "source=${if (shortTrack) "full" else "window"} totalMs=${(System.nanoTime() - startedNs) / 1_000_000L} " +
+                    "bpm=${taggedBpm ?: 0.0} result=${if (taggedBpm != null) "ok-tag-no-grid" else "decode-fail"}"
             )
             return taggedBpm?.let { tagOnly(it) }
         }
 
-        val openingPeriodMs = openingFit.period.periodBuckets * ENVELOPE_MS
-        val middlePeriodMs = middleFit.period.periodBuckets * ENVELOPE_MS
-        val latePeriodMs = lateFit.period.periodBuckets * ENVELOPE_MS
-        val mismatch = !shortTrack && (
-            abs(openingPeriodMs - middlePeriodMs) / middlePeriodMs > 0.03 ||
-                abs(latePeriodMs - middlePeriodMs) / middlePeriodMs > 0.03
+        // Audio decoded but no window had a usable pulse: a real "no beat" result.
+        if (sections.isEmpty()) {
+            AppLog.i(
+                "SonicMixBpm",
+                "uri=$uri sampleRate=$sampleRate channels=$channels pcmEncoding=$pcmEncoding " +
+                    "source=${if (taggedBpm != null) "tag-only" else if (shortTrack) "full" else "window"} " +
+                    "totalMs=${(System.nanoTime() - startedNs) / 1_000_000L} " +
+                    "bpm=${taggedBpm ?: 0.0} confidence=${if (taggedBpm != null) 0.6f else 0f} " +
+                    "result=${if (taggedBpm != null) "ok-tag-no-grid" else "no-beat"}"
             )
-        // The mid-section is the BPM authority when fits disagree by >3%.
-        val selectedPeriodMs = if (mismatch) middlePeriodMs
-            else (openingPeriodMs + middlePeriodMs + latePeriodMs) / 3.0
-        val bpm = taggedBpm ?: (60_000.0 / selectedPeriodMs)
-        if (bpm !in MIN_BPM..MAX_BPM) return taggedBpm?.let { tagOnly(it) }
+            return taggedBpm?.let { tagOnly(it) } ?: energyOnly(energyDrop, introSilenceMs)
+        }
 
-        val firstBeatMs = opening.startMs + openingFit.grid.anchorMs
-        val lateAnchorMs = late.startMs + lateFit.grid.anchorMs
-        val lateBeatIndex = ((lateAnchorMs - firstBeatMs) / selectedPeriodMs).roundToInt().coerceAtLeast(0)
-        val gridScore = minOf(openingFit.period.confidence, middleFit.period.confidence, lateFit.period.confidence)
-        val contrast = minOf(openingFit.period.contrast, middleFit.period.contrast, lateFit.period.contrast)
+        // Reference period: the mid-section is the BPM authority when fits disagree by >3%.
+        val reference = middleSection ?: openingSection ?: sections.first()
+        val agreeing = sections.filter { abs(it.periodMs - reference.periodMs) / reference.periodMs <= 0.03 }
+        val mismatch = agreeing.size < sections.size
+        val selectedPeriodMs = agreeing.map { it.periodMs }.average()
+        val bpm = taggedBpm ?: (60_000.0 / selectedPeriodMs)
+        if (bpm !in MIN_BPM..MAX_BPM) return taggedBpm?.let { tagOnly(it) } ?: energyOnly(energyDrop, introSilenceMs)
+        // Individual fits keep their own period (tempo drift) unless they look like an octave error.
+        fun gridPeriod(section: Section?): Double =
+            if (section != null && abs(section.periodMs - selectedPeriodMs) / selectedPeriodMs <= 0.25) section.periodMs
+            else selectedPeriodMs
+
+        // Base grid: the opening fit; otherwise the earliest fit, shifted back by whole bars
+        // towards the start of the music (whole bars keep the bar-line phase).
+        val base = openingSection ?: sections.first()
+        val baseAnchorMs = base.window.startMs + base.fit.grid.anchorMs
+        val firstBeatMs = if (base === openingSection) {
+            baseAnchorMs
+        } else {
+            val barMs = selectedPeriodMs * 4.0
+            val backBars = kotlin.math.floor((baseAnchorMs - introSilenceMs) / barMs).toInt().coerceIn(0, 64)
+            baseAnchorMs - backBars * barMs
+        }
+        val openingPeriodMs = gridPeriod(base)
+        val latePeriodMs: Double
+        val lateAnchorMs: Double
+        val lateBeatIndex: Int
+        if (lateSection != null) {
+            latePeriodMs = gridPeriod(lateSection)
+            lateAnchorMs = lateSection.window.startMs + lateSection.fit.grid.anchorMs
+            lateBeatIndex = ((lateAnchorMs - firstBeatMs) / selectedPeriodMs).roundToInt().coerceAtLeast(0)
+        } else {
+            latePeriodMs = openingPeriodMs
+            lateAnchorMs = firstBeatMs
+            lateBeatIndex = 0
+        }
+
+        val gridScore = agreeing.map { it.fit.period.confidence }.average()
+        val contrast = agreeing.map { it.fit.period.contrast }.average()
         var confidence = (
             ((gridScore - 0.12) / 0.72).coerceIn(0.0, 1.0) *
                 (contrast / 0.20).coerceIn(0.0, 1.0)
             ).toFloat().let { if (it < 0.12f) 0f else it }
         if (mismatch) confidence *= 0.65f
+        if (!shortTrack && sections.size < 3) confidence *= 0.85f
         if (taggedBpm != null) confidence = 0.6f
 
+        val phase = middleSection ?: base
         val phaseEnergy = DoubleArray(4)
-        val midOnset = middleFit.onset
-        val periodBuckets = middleFit.period.periodBuckets
-        val firstBucket = (middleFit.grid.anchorMs / ENVELOPE_MS).toInt()
-        val middleAnchorMs = middle.startMs + middleFit.grid.anchorMs
-        val middleAnchorBeatIndex = ((middleAnchorMs - firstBeatMs) / selectedPeriodMs).roundToInt()
-        val beatCount = ((midOnset.size - firstBucket).coerceAtLeast(0) / periodBuckets).toInt()
+        val phaseOnset = phase.fit.onset
+        val periodBuckets = phase.fit.period.periodBuckets
+        val firstBucket = (phase.fit.grid.anchorMs / ENVELOPE_MS).toInt()
+        val phaseAnchorMs = phase.window.startMs + phase.fit.grid.anchorMs
+        val phaseAnchorBeatIndex = ((phaseAnchorMs - firstBeatMs) / selectedPeriodMs).roundToInt()
+        val beatCount = ((phaseOnset.size - firstBucket).coerceAtLeast(0) / periodBuckets).toInt()
         for (beat in 0 until beatCount) {
-            val bucket = (firstBucket + beat * periodBuckets).toInt().coerceIn(0, midOnset.lastIndex)
+            val bucket = (firstBucket + beat * periodBuckets).toInt().coerceIn(0, phaseOnset.lastIndex)
             var strength = 0.0
-            for (i in (bucket - 1).coerceAtLeast(0)..(bucket + 1).coerceAtMost(midOnset.lastIndex)) {
-                strength = max(strength, midOnset[i])
+            for (i in (bucket - 1).coerceAtLeast(0)..(bucket + 1).coerceAtMost(phaseOnset.lastIndex)) {
+                strength = max(strength, phaseOnset[i])
             }
-            phaseEnergy[Math.floorMod(middleAnchorBeatIndex + beat, 4)] += strength
+            phaseEnergy[Math.floorMod(phaseAnchorBeatIndex + beat, 4)] += strength
         }
         val barOffset = phaseEnergy.indices.maxByOrNull { phaseEnergy[it] } ?: 0
 
-        val tail = late.samples
-        val tailThreshold = max(0.0005, (tail.maxOrNull() ?: 0.0) * 0.14)
-        var lastAudible = tail.lastIndex
-        while (lastAudible >= 0 && tail[lastAudible] <= tailThreshold) lastAudible--
-        val outro = if (tail.lastIndex - lastAudible >= 300) {
-            late.startMs + (lastAudible + 1) * ENVELOPE_MS
+        val outro = if (lateW != null && lateSamples != null) {
+            val tailThreshold = max(0.0005, (lateSamples.maxOrNull() ?: 0.0) * 0.14)
+            var lastAudible = lateSamples.lastIndex
+            while (lastAudible >= 0 && lateSamples[lastAudible] <= tailThreshold) lastAudible--
+            if (lateSamples.lastIndex - lastAudible >= 300) lateW.startMs + (lastAudible + 1) * ENVELOPE_MS else null
         } else null
 
         val result = TrackBeatAnalysis(
@@ -222,9 +270,7 @@ object BpmAnalyzer {
             beatPeriodMs = openingPeriodMs,
             firstBeatMs = firstBeatMs,
             outroStartMs = outro?.coerceIn(0L, duration),
-            energyDropStartMs = detectSustainedEnergyDrop(
-                late.samples, if (shortTrack) duration else 30_000L
-            )?.let { late.startMs + it },
+            energyDropStartMs = energyDrop,
             confidence = confidence,
             lateBeatPeriodMs = latePeriodMs,
             lateAnchorMs = lateAnchorMs,
@@ -237,7 +283,7 @@ object BpmAnalyzer {
             "SonicMixBpm",
             "uri=$uri sampleRate=$sampleRate channels=$channels pcmEncoding=$pcmEncoding " +
                 "source=${if (taggedBpm != null) "tag+window" else if (shortTrack) "full" else "window"} " +
-                "openingMs=${opening.elapsedMs} middleMs=${middle.elapsedMs} lateMs=${late.elapsedMs} " +
+                "windows=${sections.size}/${if (shortTrack) 1 else 3} " +
                 "periodMismatch=$mismatch totalMs=$elapsed bpm=$bpm confidence=$confidence result=ok"
         )
         return result
