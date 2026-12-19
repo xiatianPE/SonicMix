@@ -324,6 +324,7 @@ class AnalysisCoordinator(
 
                     if (generation == bpmGeneration) {
                         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+                        if (analysis == null && elapsedMs >= 19_000L) timedOut = true
                         bpmElapsedMsTotal += elapsedMs
                         if (timedOut) bpmTimeouts++
                         if (analysis == null) {
