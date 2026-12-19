@@ -295,6 +295,7 @@ class AnalysisCoordinator(
                 val startedNs = System.nanoTime()
                 var timedOut = false
                 var failed = false
+                var noBeat = false
                 var analysis: TrackBeatAnalysis? = null
                 try {
                     analysis = try {
@@ -347,7 +348,7 @@ class AnalysisCoordinator(
                                 if (analysis!!.confidence in 0.59f..0.61f) bpmTagHits++
                             } else {
                                 bpmById.remove(track.id)
-                                failed = true
+                                noBeat = true
                                 bpmFailures++
                             }
                             // The existing decoder intentionally accepts either a complete grid
@@ -367,7 +368,7 @@ class AnalysisCoordinator(
                             } else "full"} " +
                                 "sampleRate=see-analyzer-log channels=see-analyzer-log pcmEncoding=see-analyzer-log elapsedMs=${elapsedMs} " +
                                 "bpm=${analysis?.bpm ?: 0.0} confidence=${analysis?.confidence ?: 0f} " +
-                                "result=${if (timedOut) "timeout" else if (failed) "decode-fail" else if (analysis == null || analysis!!.bpm <= 0.0) "no-beat" else "ok"}"
+                                "result=${if (timedOut) "timeout" else if (analysis == null) "decode-fail" else if (noBeat || analysis!!.bpm <= 0.0) "no-beat" else "ok"}"
                         )
                         refreshBpmSnapshots()
                         if (shouldRebuildSmartQueue()) rebuildSmartQueue()
