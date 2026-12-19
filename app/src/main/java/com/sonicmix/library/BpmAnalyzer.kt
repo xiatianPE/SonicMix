@@ -104,7 +104,10 @@ object BpmAnalyzer {
         val taggedBpm = EmbeddedTagReader.readBpm(context, uri)
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
-        val energy = ArrayList<Double>(durationMs.takeIf { it > 0 }?.let { (it / ENVELOPE_MS).toInt().coerceAtMost(120_000) } ?: 2400)
+        val energy = DoubleArray(
+            durationMs.takeIf { it > 0L }?.let { (it / ENVELOPE_MS).toInt().coerceIn(2400, 120_000) } ?: 120_000
+        )
+        var energySize = 0
         var sampleRate = 44100
         var channels = 2
         var inputEos = false
@@ -243,7 +246,7 @@ object BpmAnalyzer {
                                         decimationSum = 0.0
                                         highDifferenceSum = 0.0
                                         if (samplesInBucket >= bucketTarget) {
-                                            energy.add(sqrt((lowSquareSum + highSquareSum) / samplesInBucket))
+                                            if (energySize < energy.size) energy[energySize++] = sqrt((lowSquareSum + highSquareSum) / samplesInBucket)
                                             samplesInBucket = 0
                                             lowSquareSum = 0.0
                                             highSquareSum = 0.0
@@ -276,7 +279,7 @@ object BpmAnalyzer {
             try { codec?.release() } catch (_: Throwable) {}
             extractor.release()
         }
-        val estimated = estimateFromEnvelope(energy, durationMs.takeIf { it > 0L } ?: energy.size * ENVELOPE_MS)
+        val estimated = estimateFromEnvelope(energy.copyOf(energySize), durationMs.takeIf { it > 0L } ?: energySize * ENVELOPE_MS)
         AppLog.i(
             "SonicMixBpm",
             "uri=$uri sampleRate=$sampleRate channels=$channels pcmEncoding=$pcmEncoding " +
@@ -306,7 +309,7 @@ object BpmAnalyzer {
         introSilenceMs = 0L,
     )
 
-    private fun estimateFromEnvelope(envelope: List<Double>, durationMs: Long): TrackBeatAnalysis? {
+    private fun estimateFromEnvelope(envelope: DoubleArray, durationMs: Long): TrackBeatAnalysis? {
         if (envelope.size < 500) return null
         val mean = envelope.average()
         val peak = envelope.maxOrNull() ?: return null
@@ -329,7 +332,7 @@ object BpmAnalyzer {
         return best
     }
 
-    private fun buildOnset(envelope: List<Double>, mean: Double, compress: Boolean): DoubleArray {
+    private fun buildOnset(envelope: DoubleArray, mean: Double, compress: Boolean): DoubleArray {
         val level = DoubleArray(envelope.size) { i ->
             if (compress) kotlin.math.ln(1.0 + 20.0 * envelope[i] / mean.coerceAtLeast(1e-6)) else envelope[i]
         }
@@ -341,7 +344,7 @@ object BpmAnalyzer {
     }
 
     private fun analyzeOnset(
-        envelope: List<Double>,
+        envelope: DoubleArray,
         onset: DoubleArray,
         mean: Double,
         peak: Double,
@@ -579,7 +582,7 @@ object BpmAnalyzer {
         introSilenceMs = introSilenceMs,
     )
 
-    private fun detectSustainedEnergyDrop(envelope: List<Double>, durationMs: Long): Long? {
+    private fun detectSustainedEnergyDrop(envelope: DoubleArray, durationMs: Long): Long? {
         val windowBuckets = 200 // 2 seconds at 10 ms resolution
         val sustainBuckets = 400 // 4 seconds
         val minimumTailBuckets = 600 // leave at least 6 seconds after the trigger
