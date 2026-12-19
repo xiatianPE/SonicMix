@@ -301,10 +301,16 @@ class PlaybackAudioRouter(
         }
     }
 
-    fun setTransition(startOutputFrame: Long, durationFrames: Long, outgoingDeck: Int, bassSwap: Boolean) {
+    fun setTransition(
+        startOutputFrame: Long, durationFrames: Long, outgoingDeck: Int, bassSwap: Boolean,
+        bassSwapCenterFrames: Long = 0L, bassSwapHalfWidthFrames: Long = 0L
+    ) {
         if (usingNewEngine) {
             mixerCrossfadeActive = true
-            newEngine.setTransition(startOutputFrame, durationFrames, outgoingDeck, bassSwap)
+            newEngine.setTransition(
+                startOutputFrame, durationFrames, outgoingDeck, bassSwap,
+                bassSwapCenterFrames, bassSwapHalfWidthFrames
+            )
         }
     }
 

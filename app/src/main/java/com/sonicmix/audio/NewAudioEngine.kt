@@ -15,7 +15,10 @@ object NewAudioEngineNative {
     external fun push(deck: Int, pcm: ByteBuffer, frames: Int): Boolean
     external fun clearDeck(deck: Int)
     external fun setCrossfade(progress: Float, active: Boolean)
-    external fun setTransition(startOutputFrame: Long, durationFrames: Long, outgoingDeck: Int, bassSwap: Boolean)
+    external fun setTransition(
+        startOutputFrame: Long, durationFrames: Long, outgoingDeck: Int, bassSwap: Boolean,
+        bassSwapCenterFrames: Long, bassSwapHalfWidthFrames: Long
+    )
     external fun setActiveDeck(deck: Int)
     external fun setDeckGain(deck: Int, gain: Float)
     external fun setNormalizationGain(deck: Int, gain: Float)
@@ -82,8 +85,13 @@ class NewAudioEngine : PcmDeckOutput {
     override fun clearDeck(deck: Int) = NewAudioEngineNative.clearDeck(deck)
     fun setCrossfade(progress: Float, active: Boolean) =
         NewAudioEngineNative.setCrossfade(progress.coerceIn(0f, 1f), active)
-    fun setTransition(startOutputFrame: Long, durationFrames: Long, outgoingDeck: Int, bassSwap: Boolean) =
-        NewAudioEngineNative.setTransition(startOutputFrame, durationFrames, outgoingDeck, bassSwap)
+    fun setTransition(
+        startOutputFrame: Long, durationFrames: Long, outgoingDeck: Int, bassSwap: Boolean,
+        bassSwapCenterFrames: Long = 0L, bassSwapHalfWidthFrames: Long = 0L
+    ) = NewAudioEngineNative.setTransition(
+        startOutputFrame, durationFrames, outgoingDeck, bassSwap,
+        bassSwapCenterFrames.coerceAtLeast(0L), bassSwapHalfWidthFrames.coerceAtLeast(0L)
+    )
     fun setActiveDeck(deck: Int) = NewAudioEngineNative.setActiveDeck(deck)
     fun setDeckGain(deck: Int, gain: Float) = NewAudioEngineNative.setDeckGain(deck, gain)
     fun setNormalizationGain(deck: Int, gain: Float) =
