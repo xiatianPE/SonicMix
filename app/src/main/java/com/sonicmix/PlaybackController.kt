@@ -836,7 +836,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
-    private fun beatCacheKey(track: Track) = "beat3:${track.filePath}:${track.modifiedTimeSec}"
+    private fun beatCacheKey(track: Track) = "beat4:${track.filePath}:${track.modifiedTimeSec}"
 
     private fun encodeBeatAnalysis(value: TrackBeatAnalysis): String =
         listOf(
