@@ -26,6 +26,17 @@ constexpr float kSweepOutQ = 1.25f;
 constexpr float kSweepInStartHz = 2200.0f;
 constexpr float kSweepInOpenAt = 0.60f;
 constexpr float kSweepInQ = 0.8f;
+// 低频分频点（Hz）。低频交接用 Linkwitz-Riley 24 dB/oct 分频：两段在分频点各 -6 dB、同相，相加幅度响应平直；
+// 旧歌的低频退出后，100Hz 附近的底鼓能压到约 -25 dB（原来的一阶分频只有 -7 dB），两个底鼓不会再叠在一起。
+// 想把底鼓更多留给新歌就调高（如 250），想让旧歌保留更多贝斯躯体就调低（如 150）。
+constexpr double kBassCrossoverHz = 200.0;
+// 转置直接 II 型二阶节，双精度。
+inline double biquadTick(double x, double b0, double b1, double b2, double a1, double a2, double& z1, double& z2) noexcept {
+ const double y = b0 * x + z1;
+ z1 = b1 * x - a1 * y + z2;
+ z2 = b2 * x - a2 * y;
+ return y;
+}
 constexpr uint32_t kSweepControlMask = 15u;  // 每 16 帧更新一次滤波系数，避免逐采样算 tan()
 struct SweepCoeff { float a1{1}, a2{0}, a3{0}, k{1}; };
 inline SweepCoeff makeSweepCoeff(float cutoffHz, float q, float sampleRate) noexcept {
@@ -92,9 +103,26 @@ void Mixer::setGlobalGain(float gain) noexcept { globalGain_.store(std::clamp(ga
 void Mixer::setSampleRate(int32_t sampleRate) noexcept {
  const float rate = static_cast<float>(std::max(1, sampleRate));
  sampleRate_.store(rate, std::memory_order_relaxed);
- lowpassAlpha_.store(1.0f - std::exp(-2.0f * kPi * 200.0f / rate), std::memory_order_relaxed);
+ // 二阶 Butterworth（Q = 1/√2）双线性变换系数；LR4 = 把它级联两次。
+ const double w0 = 2.0 * 3.14159265358979323846 * std::min(kBassCrossoverHz, 0.45 * static_cast<double>(rate)) / static_cast<double>(rate);
+ const double cosW = std::cos(w0);
+ const double alpha = std::sin(w0) / (2.0 * 0.70710678118654752440);
+ const double a0 = 1.0 + alpha;
+ lrLowB0_.store((1.0 - cosW) * 0.5 / a0, std::memory_order_relaxed);
+ lrLowB1_.store((1.0 - cosW) / a0, std::memory_order_relaxed);
+ lrLowB2_.store((1.0 - cosW) * 0.5 / a0, std::memory_order_relaxed);
+ lrHighB0_.store((1.0 + cosW) * 0.5 / a0, std::memory_order_relaxed);
+ lrHighB1_.store(-(1.0 + cosW) / a0, std::memory_order_relaxed);
+ lrHighB2_.store((1.0 + cosW) * 0.5 / a0, std::memory_order_relaxed);
+ lrA1_.store(-2.0 * cosW / a0, std::memory_order_relaxed);
+ lrA2_.store((1.0 - alpha) / a0, std::memory_order_relaxed);
+ resetFilterState_.store(true, std::memory_order_release);
 }
 void Mixer::process(const float* a, const float* b, float* out, uint32_t frames, uint64_t outputFrameStart) noexcept {
+ // 分频系数默认全零会让两路都输出静音；没人调过 setSampleRate 时先按当前采样率（默认 48k）补算一次。
+ if (lrA1_.load(std::memory_order_relaxed) == 0.0 && lrA2_.load(std::memory_order_relaxed) == 0.0) {
+  setSampleRate(static_cast<int32_t>(sampleRate_.load(std::memory_order_relaxed)));
+ }
  const bool mix = active_.load(std::memory_order_acquire);
  const bool scheduled = scheduled_.load(std::memory_order_acquire);
  const float fixedProgress = progress_.load(std::memory_order_relaxed);
@@ -116,10 +144,11 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
  const float swapHalfFrames = swapQuantized ? static_cast<float>(swapHalfRaw) : kBassSwapHalfWidth * static_cast<float>(duration);
  const float swapCenterFrames = swapQuantized ? static_cast<float>(bassSwapCenterFrames_.load(std::memory_order_relaxed))
                                               : 0.5f * static_cast<float>(duration);
- const float lowpassAlpha = lowpassAlpha_.load(std::memory_order_relaxed);
+ const double lowB0 = lrLowB0_.load(std::memory_order_relaxed), lowB1 = lrLowB1_.load(std::memory_order_relaxed), lowB2 = lrLowB2_.load(std::memory_order_relaxed);
+ const double highB0 = lrHighB0_.load(std::memory_order_relaxed), highB1 = lrHighB1_.load(std::memory_order_relaxed), highB2 = lrHighB2_.load(std::memory_order_relaxed);
+ const double lrA1 = lrA1_.load(std::memory_order_relaxed), lrA2 = lrA2_.load(std::memory_order_relaxed);
  if (resetFilterState_.exchange(false, std::memory_order_acq_rel)) {
-  lowpassA_[0] = lowpassA_[1] = 0.0f;
-  lowpassB_[0] = lowpassB_[1] = 0.0f;
+  for (auto& deckSplit : split_) for (auto& s : deckSplit) s = LrSplit{};
   for (auto& state : sweep_) { state.ic1[0] = state.ic1[1] = 0.0f; state.ic2[0] = state.ic2[1] = 0.0f; }
  }
  const float sampleRate = sampleRate_.load(std::memory_order_relaxed);
@@ -127,7 +156,7 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
  const float targetB = normB * deckEnabledB;
  if (smoothGainA_ < 0.0f) { smoothGainA_ = targetA; smoothGainB_ = targetB; smoothMaster_ = master; }
  const float gainCoef = 1.0f - std::exp(-1.0f / (kGainSmoothSeconds * std::max(sampleRate, 1.0f)));
- const bool sweepOn = kDjSweepEnabled && bassSwap;  // 只有双方节拍都可信（bassSwap=true）的过渡才做扫频
+ const bool sweepOn = kDjSweepEnabled && bassSwap;  // bassSwap 现在对所有过渡都为 true，不再代表节拍可信；扫频默认由 kDjSweepEnabled 关闭
  SweepCoeff outCoeff, inCoeff;
  float inWet = 0.0f;
 
@@ -176,14 +205,22 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
      sampleA = sampleA + (lowA - sampleA) * inWet;
     }
    }
+   // 两个 Deck 始终跑 LR4 分频（滤波状态一直是热的，过渡开始 / 结束时不会有冷启动的瞬态）。
+   // 低通 + 高通相加是全通：幅度平直，只有相位旋转（200Hz 处约 -180°，群延迟几毫秒），所以不分过渡与否都走这一条路径，
+   // 否则在“原始信号”和“全通后的信号”之间切换会在过渡首尾各咔哒一下。
+   auto lrSplit = [&](float x, LrSplit& s, float& lowOut, float& highOut) {
+    const double xd = static_cast<double>(x);
+    const double l1 = biquadTick(xd, lowB0, lowB1, lowB2, lrA1, lrA2, s.low1.z1, s.low1.z2);
+    lowOut = static_cast<float>(biquadTick(l1, lowB0, lowB1, lowB2, lrA1, lrA2, s.low2.z1, s.low2.z2));
+    const double h1 = biquadTick(xd, highB0, highB1, highB2, lrA1, lrA2, s.high1.z1, s.high1.z2);
+    highOut = static_cast<float>(biquadTick(h1, highB0, highB1, highB2, lrA1, lrA2, s.high2.z1, s.high2.z2));
+   };
+   float lowA, highA, lowB, highB;
+   lrSplit(sampleA, split_[0][channel], lowA, highA);
+   lrSplit(sampleB, split_[1][channel], lowB, highB);
    float mixed;
    if (bassSwap) {
-    lowpassA_[channel] += lowpassAlpha * (sampleA - lowpassA_[channel]);
-    lowpassB_[channel] += lowpassAlpha * (sampleB - lowpassB_[channel]);
-    const float highA = sampleA - lowpassA_[channel];
-    const float highB = sampleB - lowpassB_[channel];
-    // 低频交接：以前只有总时长的 0.5% 宽（8 秒过渡约 40ms），几乎是硬切，会听到“咚”一下的断层。
-    // 现在在过渡中点前后各 kBassSwapHalfWidth 的范围内，用 smoothstep 整形后的等功率曲线交接，
+    // 低频交接：在 bassSwapCenter 前后各半宽的范围内，用 smoothstep 整形后的等功率曲线交接，
     // 旧歌低频平滑退出、新歌低频平滑进入，总能量保持恒定。
     const float elapsedFrames = p * static_cast<float>(duration);
     const float bassX = smoothstep((elapsedFrames - (swapCenterFrames - swapHalfFrames)) / (2.0f * swapHalfFrames));
@@ -193,10 +230,10 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
     const float bassB = outgoing == 1 ? bassOut : bassIn;
     const float gainA = smoothGainA_;
     const float gainB = smoothGainB_;
-    mixed = ((highA * fadeGainA + lowpassA_[channel] * bassA) * gainA +
-             (highB * fadeGainB + lowpassB_[channel] * bassB) * gainB) * smoothMaster_;
+    mixed = ((highA * fadeGainA + lowA * bassA) * gainA +
+             (highB * fadeGainB + lowB * bassB) * gainB) * smoothMaster_;
    } else {
-    mixed = (sampleA * inA + sampleB * inB) * smoothMaster_;
+    mixed = ((lowA + highA) * inA + (lowB + highB) * inB) * smoothMaster_;
    }
    out[index] = mixed;
   }

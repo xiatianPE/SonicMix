@@ -30,14 +30,20 @@ private:
  // 低频交接点（相对过渡起点的帧偏移）与半宽；半宽为 0 表示使用默认的“中点 ± 5%”。
  std::atomic<uint64_t> bassSwapCenterFrames_{0}, bassSwapHalfWidthFrames_{0};
  std::atomic<bool> resetFilterState_{false};
- std::atomic<float> lowpassAlpha_{0.0f};
+ // Linkwitz-Riley 4 阶（两级 Butterworth 二阶级联）分频系数；双精度，因为 200Hz / 192kHz 下的极点太贴近单位圆，单精度会失真。
+ // 低通与高通共用 a1/a2，只有分子不同。由 setSampleRate 写入，音频线程每次 process 读一次。
+ std::atomic<double> lrLowB0_{0.0}, lrLowB1_{0.0}, lrLowB2_{0.0};
+ std::atomic<double> lrHighB0_{0.0}, lrHighB1_{0.0}, lrHighB2_{0.0};
+ std::atomic<double> lrA1_{0.0}, lrA2_{0.0};
  std::atomic<float> sampleRate_{48000.0f};
  // 增益平滑状态（仅音频线程访问）：负数表示尚未初始化，第一次处理时直接取目标值。
  float smoothGainA_{-1.0f}, smoothGainB_{-1.0f}, smoothMaster_{-1.0f};
  // 打碟扫频用的状态变量滤波器（每个 Deck 一个，左右声道各一组状态），只在音频线程里访问。
  struct SweepState { float ic1[2]{0.0f, 0.0f}; float ic2[2]{0.0f, 0.0f}; };
  SweepState sweep_[2];
- float lowpassA_[2]{0.0f, 0.0f};
- float lowpassB_[2]{0.0f, 0.0f};
+ // 每个 Deck、每个声道一组 LR4 分频：两级低通 + 两级高通（转置直接 II 型，状态 z1/z2）。只在音频线程里访问。
+ struct Biquad { double z1{0.0}, z2{0.0}; };
+ struct LrSplit { Biquad low1, low2, high1, high2; };
+ LrSplit split_[2][2];
 };
 }
