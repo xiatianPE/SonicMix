@@ -818,9 +818,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 }
                 result.destinationPath?.let { destinationPath ->
                     val preferences = ctx.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
-                    val folders = preferences.getStringSet("scan_folders", emptySet()).orEmpty().toMutableSet()
-                    folders += destinationPath.trimEnd('/') + "/"
-                    preferences.edit().putStringSet("scan_folders", folders).apply()
+                    val configuredFolders = preferences.getStringSet("scan_folders", emptySet()).orEmpty()
+                    // An empty set means "scan everything"; do not turn that into a
+                    // destination-only restriction after the first archive operation.
+                    if (configuredFolders.isNotEmpty()) {
+                        val folders = configuredFolders.toMutableSet()
+                        folders += destinationPath.trimEnd('/') + "/"
+                        preferences.edit().putStringSet("scan_folders", folders).apply()
+                    }
                 }
                 status = buildString {
                     append("归档完成 · 已移动 ${result.moved} 首 · 跳过 ${result.skipped} 首")
