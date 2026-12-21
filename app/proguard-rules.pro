@@ -3,3 +3,6 @@
 -keep class com.sonicmix.audio.NewAudioEngineNative {
     native <methods>;
 }
+
+-keep class org.tensorflow.lite.** { *; }
+-dontwarn org.tensorflow.lite.**

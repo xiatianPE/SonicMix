@@ -85,6 +85,7 @@ android {
 
 dependencies {
     implementation("com.google.oboe:oboe:1.9.3")
+    implementation("com.google.ai.edge.litert:litert:1.4.0") // YAMNet 人声检测
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
