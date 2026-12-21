@@ -5,6 +5,7 @@ import com.sonicmix.playback.AnalysisCoordinator
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioDeviceCallback
@@ -20,6 +21,7 @@ import androidx.core.content.ContextCompat
 import com.sonicmix.audio.AudioTuning
 import com.sonicmix.audio.PlaybackAudioRouter
 import com.sonicmix.library.MusicScanner
+import com.sonicmix.library.MusicArchiver
 import com.sonicmix.library.MusicLibraryStore
 import com.sonicmix.library.Track
 import com.sonicmix.library.TrackBeatAnalysis
@@ -193,6 +195,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         )
     }
     private var scanJob: Job? = null
+    private var archiveJob: Job? = null
     private val libraryStore by lazy { MusicLibraryStore(ctx) }
     private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
@@ -792,6 +795,43 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         status = "正在重新分析 ${snapshot.size} 首歌曲的 BPM…"
         analysisCoordinator.scheduleBpmAnalysis(snapshot, forceReanalyze = true)
+    }
+
+    override fun archiveMusic(destinationTreeUri: String, rootFolderName: String) {
+        if (archiveJob?.isActive == true) {
+            status = "歌曲归档正在进行"
+            publishPlayerState()
+            return
+        }
+        val snapshot = tracksSnapshot.ifEmpty { tracks.toList() }
+        if (snapshot.isEmpty()) {
+            status = "曲库为空 · 请先扫描音乐"
+            publishPlayerState()
+            return
+        }
+        archiveJob = activityScope.launch {
+            try {
+                status = "正在整理归档目录…"
+                publishPlayerState()
+                val result = withContext(Dispatchers.IO) {
+                    MusicArchiver.archive(ctx, snapshot, Uri.parse(destinationTreeUri), rootFolderName)
+                }
+                status = buildString {
+                    append("归档完成 · 已移动 ${result.moved} 首 · 跳过 ${result.skipped} 首")
+                    result.errors.firstOrNull()?.let { append(" · ").append(it) }
+                }
+                publishPlayerState()
+                if (result.moved > 0) scanMusic()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("SonicMixArchive", "Music archive failed", error)
+                status = "归档失败 · 原文件已保留：${error.message ?: error.javaClass.simpleName}"
+                publishPlayerState()
+            } finally {
+                if (archiveJob === currentCoroutineContext()[Job]) archiveJob = null
+            }
+        }
     }
 
     override fun scanMusic() {
