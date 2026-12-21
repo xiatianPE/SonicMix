@@ -800,20 +800,24 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         scanJob = activityScope.launch {
             val scanStartedAt = SystemClock.elapsedRealtime()
             try {
+                val previous = tracksSnapshot.toList()
                 val found = withContext(Dispatchers.IO) { MusicScanner.scan(ctx) }
                 currentCoroutineContext().ensureActive()
+                // Persist first and propagate database failures: never publish an unpersisted scan as successful.
+                withContext(Dispatchers.IO) { libraryStore.replace(found) }
+                currentCoroutineContext().ensureActive()
+                val previousPaths = previous.map { it.filePath }.toSet()
+                val foundPaths = found.map { it.filePath }.toSet()
+                val addedCount = (foundPaths - previousPaths).size
+                val removedCount = (previousPaths - foundPaths).size
                 val scanDurationMs = (SystemClock.elapsedRealtime() - scanStartedAt).coerceAtLeast(0L)
                 ctx.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE).edit()
                     .putLong("last_scan_at", System.currentTimeMillis())
                     .putLong("last_scan_duration_ms", scanDurationMs)
                     .putInt("last_scan_count", found.size)
+                    .putInt("last_scan_added", addedCount)
+                    .putInt("last_scan_removed", removedCount)
                     .apply()
-                // Persist only a completed, current scan. A failed scan never replaces the last good snapshot.
-                withContext(Dispatchers.IO) {
-                    runCatching { libraryStore.replace(found) }
-                        .onFailure { Log.e("SonicMixLibrary", "Unable to persist library snapshot", it) }
-                }
-                currentCoroutineContext().ensureActive()
 
                 // Publish one complete scan result only after the latest scan succeeds.
                 tracks.clear()
@@ -841,7 +845,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 throw cancelled
             } catch (error: Exception) {
                 Log.e("SonicMixLibrary", "Music scan failed", error)
-                status = "扫描失败：${error.message ?: error.javaClass.simpleName}"
+                status = "扫描失败，已保留原曲库：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 if (scanJob === currentCoroutineContext()[Job]) scanJob = null
             }
