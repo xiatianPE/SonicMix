@@ -33,6 +33,9 @@ object MusicArchiver {
         }
 
         val resolver = context.contentResolver
+        require(destinationTreeUri.authority == EXTERNAL_STORAGE_AUTHORITY) {
+            "请选择手机内部存储或 SD 卡中的文件夹作为归档位置"
+        }
         val targetRoot = DocumentsContract.buildDocumentUriUsingTree(
             destinationTreeUri,
             DocumentsContract.getTreeDocumentId(destinationTreeUri)
