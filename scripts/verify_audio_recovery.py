@@ -95,7 +95,7 @@ assert "bassSwapCenterFrames_" in mixer_cpp and "bassSwapHalfWidthFrames_" in mi
 assert "swapCenterFrames" in mixer_process and "swapHalfFrames" in mixer_process
 assert "fadeGainA = outgoing == 0 ? fadeOut : fadeIn" in mixer_process
 assert "fadeGainB = outgoing == 1 ? fadeOut : fadeIn" in mixer_process
-assert "bassSwap" in mixer_process and "lowpassAlpha_" in mixer_process
+assert "bassSwap" in mixer_process and "lrA1_" in mixer_process
 assert "void setTransition(uint64_t startFrame" in mixer_h
 render_body = function_body(engine_cpp, "void AudioEngine::render")
 paused_start = render_body.index("if(paused_.load")
