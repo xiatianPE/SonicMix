@@ -15,7 +15,7 @@ import java.io.File
  * copy of a large FLAC/WAV file is created.
  */
 object MusicArchiver {
-    data class Result(val moved: Int, val skipped: Int, val errors: List<String>)
+    data class Result(val moved: Int, val skipped: Int, val errors: List<String>, val destinationPath: String?)
 
     fun archive(
         context: Context,
@@ -106,7 +106,7 @@ object MusicArchiver {
         if (rescanPaths.isNotEmpty()) {
             MediaScannerConnection.scanFile(context, rescanPaths.toTypedArray(), null, null)
         }
-        return Result(moved, skipped, errors.take(30))
+        return Result(moved, skipped, errors.take(30), targetDirectoryPath)
     }
 
     private data class SourceDocument(
