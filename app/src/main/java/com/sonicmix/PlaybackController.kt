@@ -816,12 +816,21 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 val result = withContext(Dispatchers.IO) {
                     MusicArchiver.archive(ctx, snapshot, Uri.parse(destinationTreeUri), rootFolderName)
                 }
+                result.destinationPath?.let { destinationPath ->
+                    val preferences = ctx.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                    val folders = preferences.getStringSet("scan_folders", emptySet()).orEmpty().toMutableSet()
+                    folders += destinationPath.trimEnd('/') + "/"
+                    preferences.edit().putStringSet("scan_folders", folders).apply()
+                }
                 status = buildString {
                     append("归档完成 · 已移动 ${result.moved} 首 · 跳过 ${result.skipped} 首")
                     result.errors.firstOrNull()?.let { append(" · ").append(it) }
                 }
                 publishPlayerState()
-                if (result.moved > 0) scanMusic()
+                if (result.moved > 0) {
+                    delay(800L)
+                    scanMusic()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
