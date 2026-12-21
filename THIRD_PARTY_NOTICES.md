@@ -103,3 +103,8 @@ Android 的 MediaCodec、MediaStore、AAudio 等是系统平台 API，不是本�
 - MPL-2.0 适用于 OkHttp 包内的 Public Suffix List 数据；不要把它误写成整个 SonicMix 或整个 OkHttp 都采用 MPL。
 - 每次升级依赖或改变 native 打包内容后，应重新生成 CI 许可证报告，并重新检查 APK/AAB 内的原生库及 NOTICE。
 - 许可证扫描只能识别依赖元数据和可发现的声明，不能自动证明每个上游版权声明都已完整收集。发布前仍应保留并核对各上游发行包中的 LICENSE / NOTICE 文件。
+
+## 人声检测
+
+- `yamnet.tflite`（Google YAMNet，经 MediaPipe 发布）：Apache License 2.0。
+- LiteRT 1.4.0：Apache License 2.0。
