@@ -81,6 +81,7 @@ internal fun SharedTransitionScope.SettingsScreen(
     outputEngineStatus: () -> String,
 ) {
     val context = LocalContext.current
+    var showArchiveConfirm by rememberSaveable { mutableStateOf(false) }
     val current = currentSong
     val flowMode = settingsUiState.flowMode
     val flowMotion = flowMode.animatesOnHome
@@ -386,7 +387,7 @@ if (settingsPage == "about") {
                                 }
                             }
                             Button(
-                                onClick = onStartArchive,
+                                onClick = { showArchiveConfirm = true },
                                 enabled = tracks.isNotEmpty() && archiveDestinationSelected &&
                                     archiveRootFolderName.trim().isNotEmpty(),
                                 modifier = Modifier.fillMaxWidth()
@@ -398,6 +399,27 @@ if (settingsPage == "about") {
                                 color = Muted,
                                 fontSize = 10.sp,
                                 lineHeight = 14.sp
+                            )
+                        }
+                        if (showArchiveConfirm) {
+                            AlertDialog(
+                                onDismissRequest = { showArchiveConfirm = false },
+                                title = { Text("确认移动歌曲？") },
+                                text = {
+                                    Text(
+                                        "将尝试把曲库中的 ${tracks.size} 首歌曲移动到“${archiveRootFolderName.trim()}/Music”。" +
+                                            "这是文件移动，不会额外复制一份；重名、跨存储卷或无法移动的文件会保留在原位置。"
+                                    )
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        showArchiveConfirm = false
+                                        onStartArchive()
+                                    }) { Text("确认移动") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showArchiveConfirm = false }) { Text("取消") }
+                                }
                             )
                         }
                         Spacer(Modifier.height(24.dp))
