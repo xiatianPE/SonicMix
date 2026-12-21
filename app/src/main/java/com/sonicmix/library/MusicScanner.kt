@@ -35,10 +35,11 @@ object MusicScanner {
         )
         val byFingerprint = LinkedHashMap<String, Track>()
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?"
-        context.contentResolver.query(
+        val cursor = context.contentResolver.query(
             collection, projection, selection, arrayOf(minimumDurationMs.toString()),
             "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
-        )?.use { cursor ->
+        ) ?: throw IllegalStateException("系统媒体库查询失败，请检查音乐读取权限后重试")
+        cursor.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
             val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
