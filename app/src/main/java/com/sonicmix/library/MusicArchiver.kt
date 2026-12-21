@@ -7,7 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.util.Log
-import java.util.Locale
+import java.io.File
 
 /**
  * Moves existing audio documents into one user-selected archive directory.
@@ -41,6 +41,7 @@ object MusicArchiver {
         val archiveRoot = findOrCreateDirectory(resolver, targetRoot, safeName)
         val musicDirectory = findOrCreateDirectory(resolver, archiveRoot, "Music")
         val targetDirectoryId = DocumentsContract.getDocumentId(musicDirectory)
+        val targetDirectoryPath = documentIdToPath(targetDirectoryId)
         val existingNames = childNames(resolver, musicDirectory).toMutableSet()
 
         var moved = 0
@@ -60,7 +61,7 @@ object MusicArchiver {
                     errors += "${track.title}：来源与目标不在同一存储卷，无法无副本移动"
                     return@forEach
                 }
-                if (existingNames.contains(source.name)) {
+                if (existingNames.any { it.equals(source.name, ignoreCase = true) }) {
                     skipped++
                     errors += "${track.title}：目标已有同名文件 ${source.name}"
                     return@forEach
@@ -71,17 +72,30 @@ object MusicArchiver {
                 val sourceParentUri = DocumentsContract.buildDocumentUri(
                     EXTERNAL_STORAGE_AUTHORITY, source.parentDocumentId
                 )
-                val movedUri = DocumentsContract.moveDocument(
-                    resolver, sourceUri, sourceParentUri, musicDirectory
-                )
-                if (movedUri == null) {
-                    skipped++
-                    errors += "${track.title}：系统未能移动文件"
-                    return@forEach
+                val movedUri = runCatching {
+                    DocumentsContract.moveDocument(resolver, sourceUri, sourceParentUri, musicDirectory)
+                }.getOrNull()
+                if (movedUri != null) {
+                    existingNames += source.name
+                    moved++
+                    documentIdToPath(DocumentsContract.getDocumentId(movedUri))?.let(rescanPaths::add)
+                } else {
+                    // Some Android builds expose the destination through SAF but do not
+                    // implement moveDocument. A same-volume filesystem rename is still
+                    // zero-copy and is attempted only after the provider move failed.
+                    val sourceFile = File(track.filePath)
+                    val destinationFile = targetDirectoryPath?.let { File(it, source.name) }
+                    if (sourceFile.isFile && destinationFile != null &&
+                        !destinationFile.exists() && sourceFile.renameTo(destinationFile)
+                    ) {
+                        existingNames += source.name
+                        moved++
+                        rescanPaths += destinationFile.absolutePath
+                    } else {
+                        skipped++
+                        errors += "${track.title}：系统不支持无副本移动，原文件已保留"
+                    }
                 }
-                existingNames += source.name
-                moved++
-                documentIdToPath(DocumentsContract.getDocumentId(movedUri))?.let(rescanPaths::add)
             } catch (error: Exception) {
                 skipped++
                 errors += "${track.title}：${error.message ?: error.javaClass.simpleName}"
@@ -127,7 +141,7 @@ object MusicArchiver {
         if (relative.isBlank() || relative.split('/').any { it == ".." }) return null
         val name = relative.substringAfterLast('/')
         val parent = relative.substringBeforeLast('/', "")
-        if (name.isBlank() || parent.isBlank()) return null
+        if (name.isBlank()) return null
         return SourceDocument(
             volume = volume,
             documentId = "$volume:$relative",
