@@ -148,6 +148,7 @@ class MainActivity : ComponentActivity() {
                 onRetryAudioOutput = c::retryAudioOutput,
                 onRefresh = c::scanMusic,
                 onAnalyzeBpm = c::analyzeBpm,
+                onArchiveMusic = c::archiveMusic,
             )
         }
     }
