@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.util.Log
-import java.io.File
 
 /**
  * Moves existing audio documents into one user-selected archive directory.
@@ -83,21 +82,8 @@ object MusicArchiver {
                     moved++
                     documentIdToPath(DocumentsContract.getDocumentId(movedUri))?.let(rescanPaths::add)
                 } else {
-                    // Some Android builds expose the destination through SAF but do not
-                    // implement moveDocument. A same-volume filesystem rename is still
-                    // zero-copy and is attempted only after the provider move failed.
-                    val sourceFile = File(track.filePath)
-                    val destinationFile = targetDirectoryPath?.let { File(it, source.name) }
-                    if (sourceFile.isFile && destinationFile != null &&
-                        !destinationFile.exists() && sourceFile.renameTo(destinationFile)
-                    ) {
-                        existingNames += source.name
-                        moved++
-                        rescanPaths += destinationFile.absolutePath
-                    } else {
-                        skipped++
-                        errors += "${track.title}：系统不支持无副本移动，原文件已保留"
-                    }
+                    skipped++
+                    errors += "${track.title}：系统未能完成无副本移动，原文件已保留"
                 }
             } catch (error: Exception) {
                 skipped++
