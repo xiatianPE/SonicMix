@@ -6,6 +6,7 @@ package com.sonicmix
  */
 interface PlaybackActions {
     fun scanMusic()
+    fun archiveMusic(destinationTreeUri: String, rootFolderName: String)
     fun analyzeBpm()
     fun selectTrack(index: Int)
     fun playPlaylist(indices: List<Int>)
