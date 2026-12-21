@@ -2,7 +2,7 @@ name: Android 自动构建与检查
 
 on:
   push:
-    branches: [ "main", "feature/**" ]
+    branches: [ "main", "feature/**", "qqqq" ]
   pull_request:
     branches: [ "main", "feature/**" ]
   workflow_dispatch:
