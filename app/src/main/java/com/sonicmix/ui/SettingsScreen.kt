@@ -270,6 +270,11 @@ if (settingsPage == "about") {
                                     SettingsTitle(SettingsIcons.Scan, "曲库扫描结果")
                                     Text("当前曲库 ${tracks.size} 首 · 上次扫描 ${lastScanCount} 首", color = Muted, fontSize = 11.sp)
                                     Text(
+                                        "新增 ${context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE).getInt("last_scan_added", 0)} · 移除 ${context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE).getInt("last_scan_removed", 0)}",
+                                        color = Muted,
+                                        fontSize = 11.sp
+                                    )
+                                    Text(
                                         if (lastScanAt > 0L) "时间：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(lastScanAt))} · 耗时：${lastScanDuration / 1000.0}s"
                                         else "尚无扫描记录",
                                         color = Muted,
