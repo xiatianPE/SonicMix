@@ -189,6 +189,7 @@ fun SonicMixPlayerUi(
     onRetryAudioOutput: () -> Unit,
     onRefresh: () -> Unit,
     onAnalyzeBpm: () -> Unit,
+    onArchiveMusic: (String, String) -> Unit,
 ) {
     // 页面 / 覆盖层状态集中在 OverlayState；下面用属性委托保留原来的局部变量名，读写点无需改动。
     val ui = rememberOverlayState()
@@ -227,6 +228,12 @@ fun SonicMixPlayerUi(
     var includeShortAudio by remember(context) {
         mutableStateOf(libraryScanPreferences.getBoolean("include_short_audio", false))
     }
+    var archiveRootFolderName by remember(context) {
+        mutableStateOf(libraryScanPreferences.getString("archive_root_folder_name", "SonicMix") ?: "SonicMix")
+    }
+    var archiveDestinationTreeUri by remember(context) {
+        mutableStateOf(libraryScanPreferences.getString("archive_destination_tree_uri", null))
+    }
     val lastScanAt = remember(status) { libraryScanPreferences.getLong("last_scan_at", 0L) }
     val lastScanDuration = remember(status) { libraryScanPreferences.getLong("last_scan_duration_ms", 0L) }
     val lastScanCount = remember(status) { libraryScanPreferences.getInt("last_scan_count", tracks.size) }
@@ -255,6 +262,20 @@ fun SonicMixPlayerUi(
         }
     }
     var lyricsReload by remember { mutableIntStateOf(0) }
+    val archiveDestinationPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+                archiveDestinationTreeUri = treeUri.toString()
+                libraryScanPreferences.edit().putString("archive_destination_tree_uri", treeUri.toString()).apply()
+            }.onFailure {
+                android.util.Log.e("SonicMixArchive", "Unable to retain archive destination permission", it)
+            }
+        }
+    }
     // 点「刷新歌词」时置 true：跳过预载与本地缓存，重新走一遍所有来源
     var lyricsForceRefresh by remember { mutableStateOf(false) }
     var lyricsRequestGeneration by remember { mutableIntStateOf(0) }
@@ -1299,6 +1320,18 @@ fun SonicMixPlayerUi(
                     libraryScanPreferences.edit().putBoolean("include_short_audio", enabled).apply()
                 },
                 onPickFolder = { folderPicker.launch(null) },
+                archiveRootFolderName = archiveRootFolderName,
+                onArchiveRootFolderNameChange = { name ->
+                    archiveRootFolderName = name
+                    libraryScanPreferences.edit().putString("archive_root_folder_name", name).apply()
+                },
+                archiveDestinationSelected = !archiveDestinationTreeUri.isNullOrBlank(),
+                onPickArchiveDestination = { archiveDestinationPicker.launch(null) },
+                onStartArchive = {
+                    archiveDestinationTreeUri?.let { destination ->
+                        onArchiveMusic(destination, archiveRootFolderName.trim())
+                    }
+                },
                 bpmAnalysisRunning = bpmAnalysisRunning,
                 bpmAnalysisDone = bpmAnalysisDone,
                 bpmAnalysisTotal = bpmAnalysisTotal,
