@@ -235,16 +235,20 @@ fun SonicMixPlayerUi(
         mutableStateOf(libraryScanPreferences.getString("archive_destination_tree_uri", null))
     }
     val archiveDestinationPath = remember(archiveDestinationTreeUri, archiveRootFolderName) {
-        runCatching {
-            val treeUri = Uri.parse(archiveDestinationTreeUri ?: return@remember "尚未选择归档位置")
-            val documentId = DocumentsContract.getTreeDocumentId(treeUri)
-            val separator = documentId.indexOf(':')
-            val volume = if (separator >= 0) documentId.substring(0, separator) else "primary"
-            val relative = if (separator >= 0) documentId.substring(separator + 1) else documentId
-            val root = if (volume.equals("primary", true)) "/storage/emulated/0" else "/storage/$volume"
-            listOf(root, relative, archiveRootFolderName.trim(), "Music")
-                .filter(String::isNotBlank).joinToString("/")
-        }.getOrDefault("已选择归档位置 · ${archiveRootFolderName.trim()}/Music")
+        if (archiveDestinationTreeUri.isNullOrBlank()) {
+            "尚未选择归档位置"
+        } else {
+            runCatching {
+                val treeUri = Uri.parse(archiveDestinationTreeUri)
+                val documentId = DocumentsContract.getTreeDocumentId(treeUri)
+                val separator = documentId.indexOf(':')
+                val volume = if (separator >= 0) documentId.substring(0, separator) else "primary"
+                val relative = if (separator >= 0) documentId.substring(separator + 1) else documentId
+                val root = if (volume.equals("primary", true)) "/storage/emulated/0" else "/storage/$volume"
+                listOf(root, relative, archiveRootFolderName.trim(), "Music")
+                    .filter(String::isNotBlank).joinToString("/")
+            }.getOrDefault("已选择归档位置 · ${archiveRootFolderName.trim()}/Music")
+        }
     }
     val lastScanAt = remember(status) { libraryScanPreferences.getLong("last_scan_at", 0L) }
     val lastScanDuration = remember(status) { libraryScanPreferences.getLong("last_scan_duration_ms", 0L) }
