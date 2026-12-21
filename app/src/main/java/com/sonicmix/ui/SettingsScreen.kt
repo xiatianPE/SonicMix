@@ -66,6 +66,7 @@ internal fun SharedTransitionScope.SettingsScreen(
     archiveRootFolderName: String,
     onArchiveRootFolderNameChange: (String) -> Unit,
     archiveDestinationSelected: Boolean,
+    archiveDestinationPath: String,
     onPickArchiveDestination: () -> Unit,
     onStartArchive: () -> Unit,
     bpmAnalysisRunning: Boolean,
@@ -376,7 +377,7 @@ if (settingsPage == "about") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        if (archiveDestinationSelected) "已选择归档父目录 · 将在其中创建“总目录/Music”"
+                                        if (archiveDestinationSelected) archiveDestinationPath
                                         else "尚未选择归档位置",
                                         color = Muted,
                                         fontSize = 11.sp
