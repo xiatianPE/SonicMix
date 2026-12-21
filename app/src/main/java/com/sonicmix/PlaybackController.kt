@@ -23,6 +23,10 @@ import com.sonicmix.library.MusicScanner
 import com.sonicmix.library.MusicLibraryStore
 import com.sonicmix.library.Track
 import com.sonicmix.library.TrackBeatAnalysis
+import com.sonicmix.library.LyricsRepository
+import com.sonicmix.library.LyricsSourceMode
+import com.sonicmix.library.VocalEnd
+import com.sonicmix.library.VocalDetector
 import com.sonicmix.playback.MediaCodecDeck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -295,6 +299,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var mixPreparationJob: Job? = null
     /** Retry a transient incoming-deck preparation failure without disabling AutoMix for the whole track. */
     private var mixRetryAfterElapsedMs = 0L
+    /** 当前曲目的人声结束时间（来自歌词）；null = 未知。 */
+    private var vocalEndKey: String? = null
+    private var vocalEndTrackId: Long? = null
+    private var vocalEndMs: Long? = null
+    /** 音频检测到的人声结束时间；只用于推迟过渡。 */
+    private var detectedVocalEndMs: Long? = null
+    private var vocalEndJob: Job? = null
     /** AutoMix 过渡过半后，界面/通知改为展示即将接棒的下一首；-1 表示仍展示当前曲目。仅影响“展示”，不影响播放。 */
     private var mixLabelIndex = -1
     private fun shownIndex(): Int =
@@ -368,6 +379,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 }
                 val current = tracks[currentIndex]
                 val remaining = current.durationMs - positionMs
+                if (autoMixEnabled) ensureVocalEnd(current)
                 if (isMixing) {
                     val outputRate = audioEngine.outputSampleRate().coerceAtLeast(1)
                     val elapsedMixFrames = (audioEngine.outputFrames() - mixTargetAnchorFrames).coerceAtLeast(0L)
@@ -1600,6 +1612,55 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         target.start(nextTrack.uri)
     }
 
+    /** 切歌或歌词设置变化时，在后台读取当前曲目的歌词。 */
+    private fun ensureVocalEnd(track: Track) {
+        val prefs = ctx.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
+        val online = prefs.getBoolean("lyrics_online_enabled", true)
+        val mode = LyricsSourceMode.fromKey(prefs.getString("lyrics_source_mode", null))
+        val key = "${track.id}|${track.modifiedTimeSec}|$online|${mode.key}"
+        if (key == vocalEndKey) return
+        vocalEndKey = key
+        vocalEndTrackId = track.id
+        vocalEndMs = null
+        detectedVocalEndMs = null
+        vocalEndJob?.cancel()
+        vocalEndJob = activityScope.launch {
+            var wordTimed = false
+            val end = try {
+                withContext(Dispatchers.IO) {
+                    val lyrics = LyricsRepository.load(ctx, track, allowOnline = online, mode = mode)
+                    wordTimed = lyrics.synced && lyrics.hasWordTimings
+                    VocalEnd.estimate(lyrics)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.w("AutoMix", "lyrics unavailable: ${e.message}")
+                null
+            }
+            if (key == vocalEndKey) {
+                vocalEndMs = end
+                AppLog.i("AutoMix", "vocal end track=${track.title} vocalEndMs=$end durationMs=${track.durationMs}")
+            }
+            // 逐字歌词已经足够准；其余情况再用音频检测兜底。
+            if (wordTimed || key != vocalEndKey) return@launch
+            val detected = try {
+                withContext(Dispatchers.Default) {
+                    VocalDetector.detectEndMs(ctx, track.uri, track.durationMs)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.w("AutoMix", "vocal detection failed: ${e.message}")
+                null
+            }
+            if (key == vocalEndKey) {
+                detectedVocalEndMs = detected
+                AppLog.i("AutoMix", "vocal detected track=${track.title} detectedMs=$detected")
+            }
+        }
+    }
+
     /** 普通模式：不变速，只有两首歌速度几乎一致时才做节拍锁定的重叠。 */
     private fun buildStandardTransitionPlan(current: Track, next: Track): AutoMixPlan =
         buildTransitionPlan(current, next, allowTempoShift = false)
@@ -1625,6 +1686,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val outgoing = reliableBeatAnalysis(current)
         val incoming = reliableBeatAnalysis(next)
         val limitMs = transitionSeconds.coerceIn(2, 16) * 1_000L
+        // 过渡不得早于人声结束。唱到最后一刻的歌只在结尾做一个极短的淡化。
+        val vocalEnd = vocalEndMs.takeIf { vocalEndTrackId == current.id }
+        // 检测可能把乐器当成人声，所以至少保留 2 秒淡化。
+        val detectedEnd = detectedVocalEndMs.takeIf { vocalEndTrackId == current.id } ?: 0L
+        val earliestStartMs = max(vocalEnd ?: 0L, detectedEnd.coerceAtMost(current.durationMs - 2_000L))
+            .coerceIn(0L, (current.durationMs - 500L).coerceAtLeast(0L))
 
         // 速度兼容性：同时比较原速、半速和倍速解读，选与旧歌最接近的那一个。
         var tempoSpeed = 1f
@@ -1655,16 +1722,20 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (locked) {
             val out = outgoing!!
             val period = out.beatPeriodMs
-            val lockedLimitMs = max(limitMs, MIX_LOCKED_MIN_OVERLAP_MS).coerceAtMost(MIX_MAX_OVERLAP_MS)
+            // 不知道人声在哪里结束时，重叠不超过用户设置的秒数。
+            val lockedLimitMs = if (vocalEnd == null) limitMs
+                else max(limitMs, MIX_LOCKED_MIN_OVERLAP_MS).coerceAtMost(MIX_MAX_OVERLAP_MS)
             val endLimit = (current.durationMs - MIX_TAIL_GUARD_MS).coerceAtLeast(0L).toDouble()
             for (count in intArrayOf(32, 16, 8, 4)) {
                 val duration = period * count
                 if (duration > lockedLimitMs) continue
-                val rawStart = outgoingAnalysis?.energyDropStartMs?.toDouble() ?: (endLimit - duration)
-                val idealStart = out.nextBarTimeMs(rawStart.coerceAtLeast(0.0))
+                // 能量下降点可能只是安静的副歌或清唱，只有歌词能确认人声结束时才采用。
+                val rawStart = vocalEnd?.let { outgoingAnalysis?.energyDropStartMs?.toDouble() }
+                    ?: (endLimit - duration)
+                val idealStart = out.nextBarTimeMs(rawStart.coerceAtLeast(earliestStartMs.toDouble()))
                 // 留不够尾巴就整小节地往前挪，保证终点也落在小节线上，而不是被硬截断。
                 val start = if (idealStart + duration > endLimit) out.prevBarTimeMs(endLimit - duration) else idealStart
-                if (start < 0.0 || start + duration > endLimit + 1.0) continue
+                if (start < earliestStartMs || start + duration > endLimit + 1.0) continue
                 // 为了放下更长的重叠而提前太多（>2 小节）会把旧歌还很满的段落提前切走，此时改用更短的版本。
                 if (count > 4 && idealStart - start > period * 8.0) continue
                 // 低频交接点：中段内离中点最近的下拍；找不到下拍（4 拍的短过渡）就用中点（本身就在拍点上）。
@@ -1692,9 +1763,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
 
         // 平滑淡化：不对拍、不变速。
-        val rawStart = outgoingAnalysis?.energyDropStartMs
-            ?: (current.durationMs - limitMs).coerceAtLeast(0L)
-        val startMs = rawStart.coerceIn(0L, current.durationMs)
+        val rawStart = vocalEnd?.let { outgoingAnalysis?.energyDropStartMs }
+            ?: (current.durationMs - limitMs)
+        val startMs = rawStart.coerceAtLeast(earliestStartMs).coerceIn(0L, current.durationMs)
         val durationMs = limitMs.coerceAtMost((current.durationMs - startMs).coerceAtLeast(1L)).coerceAtLeast(500L)
         return AutoMixPlan(
             startPositionMs = startMs,
@@ -2355,7 +2426,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     override fun setAutoMix(enabled: Boolean) {
         autoMixEnabled = enabled
         saveSession()
-        status = if (enabled) "AutoMix 已开启 · 将在曲目剩余 " + transitionSeconds + " 秒时自动衔接"
+        status = if (enabled) "AutoMix 已开启 · 将在人声结束后或曲目末尾自动衔接"
                  else "AutoMix 已关闭"
     }
 
