@@ -63,6 +63,11 @@ internal fun SharedTransitionScope.SettingsScreen(
     includeShortAudio: Boolean,
     onIncludeShortAudioChange: (Boolean) -> Unit,
     onPickFolder: () -> Unit,
+    archiveRootFolderName: String,
+    onArchiveRootFolderNameChange: (String) -> Unit,
+    archiveDestinationSelected: Boolean,
+    onPickArchiveDestination: () -> Unit,
+    onStartArchive: () -> Unit,
     bpmAnalysisRunning: Boolean,
     bpmAnalysisDone: Int,
     bpmAnalysisTotal: Int,
@@ -345,6 +350,53 @@ if (settingsPage == "about") {
                                 "扫描范围或条件变更后，点击“立即扫描”使新设置生效。启动时仍优先读取上次扫描缓存。",
                                 color = Muted,
                                 fontSize = 12.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            SettingsTitle(SettingsIcons.Folder, "歌曲归档整理")
+                            Text(
+                                "将分散目录中的歌曲直接移动到统一目录，不额外复制整首音乐文件。",
+                                color = Muted,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = archiveRootFolderName,
+                                onValueChange = onArchiveRootFolderNameChange,
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                label = { Text("总目录名称") },
+                                placeholder = { Text("例如：SonicMix") }
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (archiveDestinationSelected) "已选择归档父目录 · 将在其中创建“总目录/Music”"
+                                        else "尚未选择归档位置",
+                                        color = Muted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                TextButton(onClick = onPickArchiveDestination) {
+                                    Text(if (archiveDestinationSelected) "更改位置" else "选择位置")
+                                }
+                            }
+                            Button(
+                                onClick = onStartArchive,
+                                enabled = tracks.isNotEmpty() && archiveDestinationSelected &&
+                                    archiveRootFolderName.trim().isNotEmpty(),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("开始归档 · ${tracks.size} 首")
+                            }
+                            Text(
+                                "仅支持同一存储卷内的系统移动操作；跨存储卷、重名或权限不足的文件会跳过，不会用复制方式占用额外空间，也不会删除未成功移动的原文件。",
+                                color = Muted,
+                                fontSize = 10.sp,
                                 lineHeight = 14.sp
                             )
                         }
