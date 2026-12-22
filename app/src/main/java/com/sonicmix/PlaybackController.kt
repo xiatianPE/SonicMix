@@ -823,7 +823,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     MusicArchiver.archive(
                         ctx, snapshot, Uri.parse(destinationTreeUri),
                         excludeSystemRecordings = excludeRecordings,
-                        categoryMode = categoryMode
+                        categoryMode = categoryMode,
+                        onProgress = { completed, total ->
+                            val updateInterval = (total / 100).coerceAtLeast(1)
+                            if (completed == total || completed % updateInterval == 0) {
+                                activityScope.launch(Dispatchers.Main.immediate) {
+                                    status = "正在分类歌曲 · $completed/$total"
+                                    publishPlayerState()
+                                }
+                            }
+                        }
                     )
                 }
                 result.destinationPath?.let { destinationPath ->
