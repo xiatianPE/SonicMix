@@ -22,6 +22,8 @@ private fun lineIcon(data: String): ImageVector =
 
 internal object SettingsIcons {
     val Scan by lazy { lineIcon("M4 8V5a1 1 0 0 1 1-1h3 M16 4h3a1 1 0 0 1 1 1v3 M20 16v3a1 1 0 0 1-1 1h-3 M8 20H5a1 1 0 0 1-1-1v-3 M4 12h16") }
+    val Archive by lazy { lineIcon("M3 4h18v4h-18z M5 8v12h14v-12 M10 12h4") }
+    val Recording by lazy { lineIcon("M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z M6 11a6 6 0 0 0 12 0 M12 17v4 M4 4l16 16") }
     val Folder by lazy { lineIcon("M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z") }
     val FolderAdd by lazy { lineIcon("M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M12 10.5v5 M9.5 13h5") }
     val Short by lazy { lineIcon("M5 13a7 7 0 1 1 14 0a7 7 0 1 1 -14 0 M12 13V9.5 M9.5 3h5") }
@@ -42,4 +44,15 @@ internal object SettingsIcons {
     val PlayerOnly by lazy { lineIcon("M3.5 12a8.5 8.5 0 1 1 17.0 0a8.5 8.5 0 1 1 -17.0 0 M9.5 12a2.5 2.5 0 1 1 5.0 0a2.5 2.5 0 1 1 -5.0 0") }
     val Always by lazy { lineIcon("M12 3l2.200 6.800L21 12l-6.800 2.200L12 21l-2.200-6.800L3 12l6.800-2.200z") }
     val Off by lazy { lineIcon("M3.5 12a8.5 8.5 0 1 1 17.0 0a8.5 8.5 0 1 1 -17.0 0 M6 6l12 12") }
+}
+
+/** 设置页图标的固定配色（五彩，不跟随莫奈取色），深浅色背景下都能看清。 */
+internal fun settingsIconColor(icon: ImageVector): Color = when (icon) {
+    SettingsIcons.Folder, SettingsIcons.FolderAdd, SettingsIcons.Archive -> Color(0xFFF59E0B)
+    SettingsIcons.Recording, SettingsIcons.Log -> Color(0xFFEF4444)
+    SettingsIcons.Scan, SettingsIcons.Chip -> Color(0xFF10B981)
+    SettingsIcons.Short, SettingsIcons.Cloud, SettingsIcons.Fullscreen -> Color(0xFF06B6D4)
+    SettingsIcons.Beat, SettingsIcons.Cover -> Color(0xFFEC4899)
+    SettingsIcons.Motion, SettingsIcons.Format, SettingsIcons.Sliders -> Color(0xFF8B5CF6)
+    else -> Color(0xFF3B82F6)
 }

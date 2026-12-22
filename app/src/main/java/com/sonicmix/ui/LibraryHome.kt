@@ -1,5 +1,9 @@
 package com.sonicmix.ui
 
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.clickable
@@ -38,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +64,8 @@ internal fun LibraryTrackRow(
 ) {
     var moreMenu by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val favorite = Favorites.contains(context, track)
     val titleColor = if (isCurrent) DeckA else TextMain
     val subColor = if (isCurrent) DeckA.copy(alpha = .85f) else Muted
     val subtitle = if (track.album.isNotBlank()) "${track.artist} - ${track.album}" else track.artist
@@ -98,8 +105,19 @@ internal fun LibraryTrackRow(
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.MoreVert, "更多", tint = TextMain, modifier = Modifier.size(22.dp)) }
             DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
-                DropdownMenuItem(text = { Text("播放") }, onClick = { moreMenu = false; onClick() })
-                DropdownMenuItem(text = { Text("歌曲信息") }, onClick = { moreMenu = false; showInfo = true })
+                DropdownMenuItem(
+                    text = { Text("播放") },
+                    leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
+                    onClick = { moreMenu = false; onClick() })
+                DropdownMenuItem(
+                    text = { Text(if (favorite) "取消收藏" else "收藏") },
+                    leadingIcon = { Icon(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null) },
+                    onClick = { moreMenu = false; Favorites.toggle(context, track) },
+                )
+                DropdownMenuItem(
+                    text = { Text("歌曲信息") },
+                    leadingIcon = { Icon(Icons.Rounded.Info, null) },
+                    onClick = { moreMenu = false; showInfo = true })
             }
         }
     }

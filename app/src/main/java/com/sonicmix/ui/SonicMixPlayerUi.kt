@@ -1,5 +1,10 @@
 package com.sonicmix.ui
 
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Person
 import android.content.Context
 import android.content.Intent
 import android.provider.DocumentsContract
@@ -207,6 +212,12 @@ fun SonicMixPlayerUi(
     val playerHazeState = remember { HazeState() } // 播放页自己的 Haze 源：右上角面板的液态玻璃从这里取背景
     val libraryListState = rememberLazyListState() // 提到 key 外面，重建列表时滚动位置不丢
     var librarySortAscending by rememberSaveable { mutableStateOf(true) }
+    val sortContext = LocalContext.current
+    var librarySortMode by remember {
+        mutableStateOf(sortContext.getSharedPreferences("sonicmix_library_settings", android.content.Context.MODE_PRIVATE)
+            .getString("library_sort_mode", "title") ?: "title")
+    }
+    var librarySortMenu by remember { mutableStateOf(false) }
     var showLyrics by ui::showLyrics
     var showOutputDeviceMenu by remember { mutableStateOf(false) }
     var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE).getInt("out_device_id", -1)) }
@@ -433,19 +444,36 @@ fun SonicMixPlayerUi(
             )
         }
     }
-    val filtered = remember(keyedTracks, query, librarySortAscending) {
+    val filtered = remember(keyedTracks, query, librarySortAscending, librarySortMode) {
         val source = if (query.isBlank()) keyedTracks else keyedTracks.filter { (track, _) ->
-            track.title.contains(query, true) || track.artist.contains(query, true)
+            track.title.contains(query, true) || track.artist.contains(query, true) ||
+                track.album.contains(query, true)
         }
-        val comparator = compareBy<Pair<Track, LibrarySortKey>> { it.second.section }
+        val byTitle = compareBy<Pair<Track, LibrarySortKey>> { it.second.section }
             .thenBy { it.second.title }
             .thenBy { it.second.artist }
+        val comparator = when (librarySortMode) {
+            "artist" -> compareBy<Pair<Track, LibrarySortKey>> {
+                LibraryIndexSections.indexOf(libraryIndexKey(it.first.artist))
+            }.thenBy { it.second.artist }.thenBy { it.second.title }
+            "recent" -> compareByDescending<Pair<Track, LibrarySortKey>> { it.first.modifiedTimeSec }
+                .thenBy { it.second.title }
+            "duration" -> compareBy<Pair<Track, LibrarySortKey>> { it.first.durationMs }
+                .thenBy { it.second.title }
+            else -> byTitle
+        }
         source.sortedWith(if (librarySortAscending) comparator else comparator.reversed()).map { it.first }
     }
     // 字母 → 列表中第一首的位置：索引条拖动时 O(1) 查表，不再每个触摸事件线性扫描整张曲库。
     val sectionFirstIndex = remember(filtered) {
         HashMap<String, Int>(64).also { map ->
-            filtered.forEachIndexed { index, track -> map.putIfAbsent(libraryIndexKey(track.title), index) }
+            // 字母索引只在按标题 / 歌手排序时有意义
+            if (librarySortMode == "title" || librarySortMode == "artist") {
+                filtered.forEachIndexed { index, track ->
+                    val value = if (librarySortMode == "artist") track.artist else track.title
+                    map.putIfAbsent(libraryIndexKey(value), index)
+                }
+            }
         }
     }
     // 索引必须与当前列表的实际排序一致；降序时数字/符号分组也会随列表移动。
@@ -693,12 +721,50 @@ fun SonicMixPlayerUi(
                                 Box(Modifier.weight(1f)) {
                                     LibrarySwitchLabel("曲库 · ${filtered.size} 首", onClick = { switchAnchor = it })
                                 }
-                                Text(if (librarySortAscending) "A↓" else "Z↑", color = TextMain,
-                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.clip(CircleShape).clickable {
-                                        librarySortAscending = !librarySortAscending
-                                        uiScope.launch { libraryListState.animateScrollToItem(0) }
-                                    }.padding(horizontal = 12.dp, vertical = 7.dp))
+                                androidx.compose.material3.Icon(Icons.Rounded.Shuffle, "随机播放", tint = TextMain,
+                                    modifier = Modifier.clip(CircleShape)
+                                        .clickable(enabled = filtered.isNotEmpty()) {
+                                            onPlayPlaylist(filtered.mapNotNull { indexById[it.id] }.shuffled())
+                                        }.padding(horizontal = 10.dp, vertical = 5.dp).size(20.dp))
+                                Box {
+                                    val sortOptions = listOf(
+                                        "title" to "标题", "artist" to "歌手",
+                                        "recent" to "最近更新", "duration" to "时长",
+                                    )
+                                    val sortLabel = sortOptions.firstOrNull { it.first == librarySortMode }?.second ?: "标题"
+                                    Text(sortLabel + if (librarySortAscending) " ↓" else " ↑", color = TextMain,
+                                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clip(CircleShape).clickable { librarySortMenu = true }
+                                            .padding(horizontal = 10.dp, vertical = 7.dp))
+                                    androidx.compose.material3.DropdownMenu(
+                                        expanded = librarySortMenu,
+                                        onDismissRequest = { librarySortMenu = false },
+                                    ) {
+                                        sortOptions.forEach { (mode, name) ->
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                // 再点一次当前项即倒序
+                                                text = { Text(if (mode == librarySortMode) "$name ✓" else name) },
+                                                leadingIcon = {
+                                                    androidx.compose.material3.Icon(
+                                                        when (mode) {
+                                                            "artist" -> Icons.Rounded.Person
+                                                            "recent" -> Icons.Rounded.History
+                                                            "duration" -> Icons.Rounded.Schedule
+                                                            else -> Icons.Rounded.SortByAlpha
+                                                        }, null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    librarySortAscending = if (mode == librarySortMode) !librarySortAscending else true
+                                                    librarySortMode = mode
+                                                    libraryScanPreferences.edit().putString("library_sort_mode", mode).apply()
+                                                    librarySortMenu = false
+                                                    uiScope.launch { libraryListState.scrollToItem(0) }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -797,7 +863,10 @@ fun SonicMixPlayerUi(
                     }
                 }
                 // 资料库画在悬浮栏之下，底部三个控件保持原样可用
+                val browserStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 if (showBrowser && !showSearch && !showNowPlaying && !showSettings) {
+                    // 进出播放页 / 设置页后，保留资料库的分类、详情和滚动位置
+                    browserStateHolder.SaveableStateProvider("library-browser") {
                     LibraryBrowser(
                         tracks = tracks,
                         currentId = current?.id,
@@ -811,6 +880,7 @@ fun SonicMixPlayerUi(
                             animate = flowMotion, plain = !flowMotion,
                         ),
                     )
+                    }
                 }
                 switchAnchor?.let { anchor ->
                     LibrarySwitchCapsule(

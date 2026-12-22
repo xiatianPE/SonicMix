@@ -228,7 +228,7 @@ internal fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = DeckA, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = settingsIconColor(icon), modifier = Modifier.size(22.dp))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 15.sp)
             Text(description, color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
@@ -430,7 +430,7 @@ internal fun FlatCircleButton(
 @Composable
 internal fun SettingsTitle(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
     Row(Modifier.padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = DeckA, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = settingsIconColor(icon), modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(12.dp))
         Text(text, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
