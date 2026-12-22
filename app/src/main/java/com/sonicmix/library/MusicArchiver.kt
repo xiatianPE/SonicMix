@@ -21,7 +21,8 @@ object MusicArchiver {
         context: Context,
         tracks: List<Track>,
         destinationTreeUri: Uri,
-        rootFolderName: String
+        rootFolderName: String,
+        excludeSystemRecordings: Boolean = true
     ): Result {
         require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             "当前 Android 版本不支持安全的文件移动归档"
@@ -54,7 +55,7 @@ object MusicArchiver {
 
         tracks.forEach { track ->
             try {
-                if (isLikelySystemRecording(track.filePath)) {
+                if (excludeSystemRecordings && isLikelySystemRecording(track.filePath)) {
                     skipped++
                     errors += "${track.title}：识别为系统录音，已排除归档"
                     return@forEach
