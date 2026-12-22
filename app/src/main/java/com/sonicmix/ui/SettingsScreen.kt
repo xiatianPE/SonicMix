@@ -83,6 +83,12 @@ internal fun SharedTransitionScope.SettingsScreen(
 ) {
     val context = LocalContext.current
     var showArchiveConfirm by rememberSaveable { mutableStateOf(false) }
+    var excludeSystemRecordings by remember(context) {
+        mutableStateOf(
+            context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                .getBoolean("archive_exclude_system_recordings", true)
+        )
+    }
     val current = currentSong
     val flowMode = settingsUiState.flowMode
     val flowMotion = flowMode.animatesOnHome
@@ -365,6 +371,18 @@ if (settingsPage == "about") {
                                 lineHeight = 15.sp
                             )
                             Spacer(Modifier.height(10.dp))
+                            SettingsSwitchRow(
+                                icon = SettingsIcons.Short,
+                                title = "排除系统录音",
+                                description = "自动跳过录音机、通话录音等常见录音目录和录音文件，默认开启",
+                                checked = excludeSystemRecordings,
+                                onCheckedChange = { enabled ->
+                                    excludeSystemRecordings = enabled
+                                    context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                                        .edit().putBoolean("archive_exclude_system_recordings", enabled).apply()
+                                }
+                            )
+                            Spacer(Modifier.height(8.dp))
                             OutlinedTextField(
                                 value = archiveRootFolderName,
                                 onValueChange = onArchiveRootFolderNameChange,
