@@ -63,8 +63,6 @@ internal fun SharedTransitionScope.SettingsScreen(
     includeShortAudio: Boolean,
     onIncludeShortAudioChange: (Boolean) -> Unit,
     onPickFolder: () -> Unit,
-    archiveRootFolderName: String,
-    onArchiveRootFolderNameChange: (String) -> Unit,
     archiveDestinationSelected: Boolean,
     archiveDestinationPath: String,
     onPickArchiveDestination: () -> Unit,
@@ -420,14 +418,6 @@ if (settingsPage == "about") {
                                 }
                             }
                             Spacer(Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = archiveRootFolderName,
-                                onValueChange = onArchiveRootFolderNameChange,
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                label = { Text("总目录名称") },
-                                placeholder = { Text("例如：SonicMix") }
-                            )
                             Spacer(Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
@@ -444,8 +434,7 @@ if (settingsPage == "about") {
                             }
                             Button(
                                 onClick = { showArchiveConfirm = true },
-                                enabled = tracks.isNotEmpty() && archiveDestinationSelected &&
-                                    archiveRootFolderName.trim().isNotEmpty(),
+                                enabled = tracks.isNotEmpty() && archiveDestinationSelected,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("开始归档 · ${tracks.size} 首")
@@ -463,7 +452,7 @@ if (settingsPage == "about") {
                                 title = { Text("确认移动歌曲？") },
                                 text = {
                                     Text(
-                                        "将尝试把曲库中的 ${tracks.size} 首歌曲按所选分类移动到“${archiveRootFolderName.trim()}”目录；无法识别或解码的文件放入“未识别”。" +
+                                        "将尝试把曲库中的 ${tracks.size} 首歌曲按所选分类移动到你选择的文件夹；无法识别或解码的文件放入“未识别”。" +
                                             "这是文件移动，不会额外复制一份；系统录音会自动排除，重名、跨存储卷或无法移动的文件会保留在原位置。"
                                     )
                                 },
