@@ -410,7 +410,7 @@ if (settingsPage == "about") {
                                 "none" to ("不分类" to "不按类别建子文件夹；有歌词的歌曲仍会单独建一个文件夹"),
                                 "genre" to ("按流派" to "分为流行、说唱、摇滚、电子、民谣、古典与爵士、ACG与影视；其余放入其他"),
                                 "album" to ("按专辑" to "按专辑名称归档；没有专辑信息放入未分类专辑"),
-                                "language" to ("按语言" to "优先读取音频语言标签，并辅助识别中文、英文、日文、韩文、法文、德文和西班牙文；无法判断放入未知语言")
+                                "language" to ("按语言" to "优先按歌词判断；没有歌词时参考语言标签和歌名；无法判断放入未知语言")
                             )
                             val selectedCategory = categoryOptions.firstOrNull { it.first == archiveCategoryMode }?.second
                                 ?: categoryOptions[1].second
@@ -467,6 +467,9 @@ if (settingsPage == "about") {
                                                         excludeSystemRecordings = excludeSystemRecordings,
                                                         categoryMode = archiveCategoryMode,
                                                         dryRun = true,
+                                                        onProgress = { done, total ->
+                                                            archiveBusy = "正在生成预览… $done/$total"
+                                                        },
                                                     )
                                                 }
                                             }.onSuccess {
