@@ -576,6 +576,16 @@ fun SonicMixPlayerUi(
     var showBrowser by rememberSaveable { mutableStateOf(false) }
     // 资料库的分类 / 详情 / 滚动位置放在外层：界面节点重建时不丢
     val browserState = rememberLibraryBrowserState()
+    LaunchedEffect(TrackRequests.view) {
+        val (tab, group) = TrackRequests.view ?: return@LaunchedEffect
+        ui.closeSearch()
+        showNowPlaying = false
+        browserState.tab = tab
+        browserState.group = group
+        browserState.query = ""
+        showBrowser = true
+        TrackRequests.view = null
+    }
     // 非空 = 切换胶囊正在显示
     var switchAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     LaunchedEffect(libraryListState.isScrollInProgress) {
@@ -883,6 +893,7 @@ fun SonicMixPlayerUi(
                         }
                     }
                 }
+            }
                 // 资料库画在悬浮栏之下，底部三个控件保持原样可用
                 // 搜索 / 播放页 / 设置打开时资料库保持在原地（覆盖层盖在上面），返回后仍是资料库。
                 // 与 Haze 源同批重建；浏览状态在 browserState 里，重建不丢。
@@ -907,6 +918,7 @@ fun SonicMixPlayerUi(
                     )
                     }
                 }
+                TrackDialogsHost()
                 switchAnchor?.let { anchor ->
                     LibrarySwitchCapsule(
                         anchor = anchor,

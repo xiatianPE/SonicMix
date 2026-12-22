@@ -783,6 +783,8 @@ if (settingsPage == "about") {
                         
                         }
                         if (settingsPage == "audio") {
+                            SleepTimerPanel()
+                            Spacer(Modifier.height(12.dp))
                         SettingsSectionLabel("音频输出", DeckB)
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
