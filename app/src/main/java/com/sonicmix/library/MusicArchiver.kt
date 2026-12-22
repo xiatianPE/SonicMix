@@ -61,17 +61,17 @@ object MusicArchiver {
                 if (classification == TrackClassification.SYSTEM_RECORDING && excludeSystemRecordings) {
                     skipped++
                     errors += "${track.title}：识别为系统录音，已排除归档"
-                    return@forEach
+                    return@forEachIndexed
                 }
                 val source = sourceDocument(track.filePath) ?: run {
                     skipped++
                     errors += "${track.title}：无法识别原文件位置"
-                    return@forEach
+                    return@forEachIndexed
                 }
                 if (source.volume != targetVolume) {
                     skipped++
                     errors += "${track.title}：来源与目标不在同一存储卷，无法无副本移动"
-                    return@forEach
+                    return@forEachIndexed
                 }
                 val targetDirectory = if (classification == TrackClassification.UNRECOGNIZED) {
                     unrecognizedDirectory
@@ -85,7 +85,7 @@ object MusicArchiver {
                 if (existingNames.any { it.equals(source.name, ignoreCase = true) }) {
                     skipped++
                     errors += "${track.title}：目标已有同名文件 ${source.name}"
-                    return@forEach
+                    return@forEachIndexed
                 }
                 val sourceUri = DocumentsContract.buildDocumentUri(
                     EXTERNAL_STORAGE_AUTHORITY, source.documentId
