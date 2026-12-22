@@ -245,8 +245,14 @@ fun SonicMixPlayerUi(
                 val volume = if (separator >= 0) documentId.substring(0, separator) else "primary"
                 val relative = if (separator >= 0) documentId.substring(separator + 1) else documentId
                 val root = if (volume.equals("primary", true)) "/storage/emulated/0" else "/storage/$volume"
-                listOf(root, relative, archiveRootFolderName.trim(), "Music")
-                    .filter(String::isNotBlank).joinToString("/")
+                val selectedFolderName = relative.substringAfterLast('/')
+                val archiveRootName = archiveRootFolderName.trim()
+                val archiveRoot = if (selectedFolderName.equals(archiveRootName, ignoreCase = true)) {
+                    listOf(root, relative)
+                } else {
+                    listOf(root, relative, archiveRootName)
+                }
+                (archiveRoot + "Music").filter(String::isNotBlank).joinToString("/")
             }.getOrDefault("已选择归档位置 · ${archiveRootFolderName.trim()}/Music")
         }
     }
