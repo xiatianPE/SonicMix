@@ -48,6 +48,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonicmix.library.Track
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import java.util.Locale
@@ -55,13 +62,17 @@ import java.util.Locale
 /**
  * 曲库歌曲行：封面、标题、BPM 与歌手/专辑信息；右侧保留更多操作。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LibraryTrackRow(
     track: Track,
     isCurrent: Boolean,
     bpm: Int?,
     onClick: () -> Unit,
+    /** 非空 = 这一行在某个歌单里，菜单显示“从歌单移除”。 */
+    onRemoveFromPlaylist: (() -> Unit)? = null,
 ) {
+    val commands = LocalPlaybackActions.current
     var moreMenu by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -71,13 +82,25 @@ internal fun LibraryTrackRow(
     val subtitle = if (track.album.isNotBlank()) "${track.artist} - ${track.album}" else track.artist
 
     val divider = Hairline
+    val haptic = LocalHapticFeedback.current
+    var rowCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Row(
         Modifier.fillMaxWidth()
             .drawBehind {
                 // 行间分隔线，从标题处起（让开封面）
                 drawLine(divider, Offset(66.dp.toPx(), size.height), Offset(size.width, size.height), 1.dp.toPx())
             }
-            .clickable(onClick = onClick).padding(start = 6.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
+            .onGloballyPositioned { rowCoordinates = it }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    rowCoordinates?.takeIf { it.isAttached }?.let {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        TrackRequests.menu = TrackMenuRequest(track, it.boundsInRoot(), onClick, onRemoveFromPlaylist)
+                    }
+                },
+            )
+            .padding(start = 6.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(track, 46.dp, corner = 8.dp)
@@ -110,6 +133,18 @@ internal fun LibraryTrackRow(
                     leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
                     onClick = { moreMenu = false; onClick() })
                 DropdownMenuItem(
+                    text = { Text("下一首播放") },
+                    onClick = { moreMenu = false; commands?.playNext(track.id) })
+                DropdownMenuItem(
+                    text = { Text("加入队列") },
+                    onClick = { moreMenu = false; commands?.addToQueue(track.id) })
+                DropdownMenuItem(
+                    text = { Text("添加到歌单") },
+                    onClick = { moreMenu = false; TrackRequests.addToPlaylist = track })
+                if (onRemoveFromPlaylist != null) DropdownMenuItem(
+                    text = { Text("从歌单移除") },
+                    onClick = { moreMenu = false; onRemoveFromPlaylist() })
+                DropdownMenuItem(
                     text = { Text(if (favorite) "取消收藏" else "收藏") },
                     leadingIcon = { Icon(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null) },
                     onClick = { moreMenu = false; Favorites.toggle(context, track) },
@@ -118,6 +153,9 @@ internal fun LibraryTrackRow(
                     text = { Text("歌曲信息") },
                     leadingIcon = { Icon(Icons.Rounded.Info, null) },
                     onClick = { moreMenu = false; showInfo = true })
+                DropdownMenuItem(
+                    text = { Text("删除本地文件") },
+                    onClick = { moreMenu = false; TrackRequests.delete = track })
             }
         }
     }

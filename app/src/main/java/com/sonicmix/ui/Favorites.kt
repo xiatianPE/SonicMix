@@ -11,7 +11,7 @@ internal object Favorites {
     private const val KEY = "songs"
     private var cache: MutableState<Set<String>>? = null
 
-    private fun keyOf(track: Track) = "${track.title}|${track.artist}|${track.durationMs / 1000}"
+    fun keyOf(track: Track) = "${track.title}|${track.artist}|${track.durationMs / 1000}"
 
     private fun state(context: Context): MutableState<Set<String>> = cache ?: mutableStateOf<Set<String>>(
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(KEY, emptySet()).orEmpty().toSet()

@@ -576,6 +576,16 @@ fun SonicMixPlayerUi(
     var showBrowser by rememberSaveable { mutableStateOf(false) }
     // 资料库的分类 / 详情 / 滚动位置放在外层：界面节点重建时不丢
     val browserState = rememberLibraryBrowserState()
+    LaunchedEffect(TrackRequests.view) {
+        val (tab, group) = TrackRequests.view ?: return@LaunchedEffect
+        ui.closeSearch()
+        showNowPlaying = false
+        browserState.tab = tab
+        browserState.group = group
+        browserState.query = ""
+        showBrowser = true
+        TrackRequests.view = null
+    }
     // 非空 = 切换胶囊正在显示
     var switchAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     LaunchedEffect(libraryListState.isScrollInProgress) {
@@ -908,6 +918,7 @@ fun SonicMixPlayerUi(
                     )
                     }
                 }
+                TrackDialogsHost()
                 switchAnchor?.let { anchor ->
                     LibrarySwitchCapsule(
                         anchor = anchor,

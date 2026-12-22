@@ -4,6 +4,7 @@ import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Person
@@ -49,6 +50,8 @@ internal enum class LibraryTab(val label: String, val icon: ImageVector, val gro
     // 用完整路径分组，不同位置的同名文件夹不会混在一起
     FOLDER("文件夹", Icons.Rounded.Folder, true, { it.filePath.substringBeforeLast('/', "") }),
     FAVORITE("收藏", Icons.Rounded.Favorite, false, { "" }),
+    // 分组来自自建歌单，不按曲目字段归类
+    PLAYLIST("歌单", Icons.Rounded.LibraryMusic, true, { "" }),
     RECENT("最近更新", Icons.Rounded.History, false, { "" }),
 }
 
@@ -108,8 +111,12 @@ internal fun LibraryBrowser(
     fun matches(track: Track) = filterText.isBlank() || track.title.contains(filterText, true) ||
         track.artist.contains(filterText, true) || track.album.contains(filterText, true)
 
-    val groups = remember(tracks, tab) {
-        if (!tab.grouped) emptyList()
+    var creatingPlaylist by remember { mutableStateOf(false) }
+    var confirmDeletePlaylist by remember(group) { mutableStateOf(false) }
+    val playlists = if (tab == LibraryTab.PLAYLIST) Playlists.all(context) else emptyList()
+    val groups = remember(tracks, tab, playlists) {
+        if (tab == LibraryTab.PLAYLIST) Playlists.groups(context, tracks)
+        else if (!tab.grouped) emptyList()
         else tracks.indices.groupBy { tab.keyOf(tracks[it]) }.toList()
             .map { (key, list) -> key to list.sortedBy { librarySortText(tracks[it].title) } }
             .sortedBy { librarySortText(label(it.first)) }
@@ -186,8 +193,15 @@ internal fun LibraryBrowser(
                     )
                     Text(
                         label(group.orEmpty()), color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 14.dp),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(start = 14.dp),
                     )
+                    if (tab == LibraryTab.PLAYLIST) TextButton(onClick = {
+                        if (confirmDeletePlaylist) {
+                            Playlists.delete(context, group.orEmpty())
+                            group = null
+                        } else confirmDeletePlaylist = true
+                    }) { Text(if (confirmDeletePlaylist) "确认删除" else "删除歌单") }
                 }
             }
             // 底部搜索打开时用底部的关键词，不同时显示两个搜索框
@@ -211,6 +225,7 @@ internal fun LibraryBrowser(
                     color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 12.dp),
                 )
                 if (songs == null) {
+                    if (tab == LibraryTab.PLAYLIST) TextButton(onClick = { creatingPlaylist = true }) { Text("新建歌单") }
                     TextButton(onClick = { sortByCount = !sortByCount }) {
                         Icon(Icons.Rounded.Sort, null, modifier = Modifier.size(18.dp))
                         Text(if (sortByCount) "按数量" else "按名称")
@@ -241,6 +256,8 @@ internal fun LibraryBrowser(
                             when {
                                 filterText.isNotEmpty() -> "没有匹配的结果"
                                 tab == LibraryTab.FAVORITE -> "还没有收藏。点歌曲右侧的“更多”即可收藏"
+                                tab == LibraryTab.PLAYLIST && group == null -> "还没有歌单，点“新建歌单”创建"
+                                tab == LibraryTab.PLAYLIST -> "歌单是空的。在歌曲的“更多”里添加"
                                 else -> "暂无歌曲"
                             },
                             color = Muted, fontSize = 14.sp, modifier = Modifier.padding(16.dp),
@@ -254,6 +271,8 @@ internal fun LibraryBrowser(
                             track = track, isCurrent = track.id == currentId, bpm = bpmById[track.id],
                             // 从点中的这首开始，播完本组后面的再回到开头
                             onClick = { onPlay(songs.drop(position) + songs.take(position)) },
+                            onRemoveFromPlaylist = group?.takeIf { tab == LibraryTab.PLAYLIST }
+                                ?.let { name -> { Playlists.remove(context, name, track) } },
                         )
                     }
                 } else {
@@ -263,7 +282,9 @@ internal fun LibraryBrowser(
                                 .padding(horizontal = 6.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Cover(tracks[list.first()], 46.dp, corner = 8.dp)
+                            val first = list.firstOrNull()
+                            if (first != null) Cover(tracks[first], 46.dp, corner = 8.dp)
+                            else Icon(Icons.Rounded.LibraryMusic, null, tint = Muted, modifier = Modifier.size(46.dp))
                             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                                 Text(label(name), color = TextMain, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val detail = when (tab) {
@@ -284,4 +305,9 @@ internal fun LibraryBrowser(
             }
         }
     }
+
+    if (creatingPlaylist) NewPlaylistDialog(
+        onDismiss = { creatingPlaylist = false },
+        onCreated = { creatingPlaylist = false },
+    )
 }
