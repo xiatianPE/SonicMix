@@ -89,6 +89,12 @@ internal fun SharedTransitionScope.SettingsScreen(
                 .getBoolean("archive_exclude_system_recordings", true)
         )
     }
+    var archiveCategoryMode by remember(context) {
+        mutableStateOf(
+            context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                .getString("archive_category_mode", "genre") ?: "genre"
+        )
+    }
     val current = currentSong
     val flowMode = settingsUiState.flowMode
     val flowMotion = flowMode.animatesOnHome
@@ -382,6 +388,37 @@ if (settingsPage == "about") {
                                         .edit().putBoolean("archive_exclude_system_recordings", enabled).apply()
                                 }
                             )
+                            Spacer(Modifier.height(12.dp))
+                            Text("子目录分类", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                listOf(
+                                    "genre" to ("按流派" to "根据歌曲标签中的 Genre 分类；缺少流派信息放入未分类"),
+                                    "album" to ("按专辑" to "按专辑名称归档；没有专辑信息放入未分类专辑"),
+                                    "language" to ("按语言" to "根据曲名、歌手和专辑文字判断中文、英文或其他外语")
+                                ).forEach { (value, option) ->
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable {
+                                            archiveCategoryMode = value
+                                            context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                                                .edit().putString("archive_category_mode", value).apply()
+                                        }.padding(vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = archiveCategoryMode == value,
+                                            onClick = {
+                                                archiveCategoryMode = value
+                                                context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                                                    .edit().putString("archive_category_mode", value).apply()
+                                            }
+                                        )
+                                        Column(Modifier.padding(start = 6.dp)) {
+                                            Text(option.first, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                                            Text(option.second, fontSize = 11.sp, color = Muted, lineHeight = 14.sp)
+                                        }
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(8.dp))
                             OutlinedTextField(
                                 value = archiveRootFolderName,
@@ -426,7 +463,7 @@ if (settingsPage == "about") {
                                 title = { Text("确认移动歌曲？") },
                                 text = {
                                     Text(
-                                        "将尝试把曲库中的 ${tracks.size} 首歌曲移动到“${archiveRootFolderName.trim()}/Music”。" +
+                                        "将尝试把曲库中的 ${tracks.size} 首歌曲按所选分类移动到“${archiveRootFolderName.trim()}”目录；无法识别或解码的文件放入“未识别”。" +
                                             "这是文件移动，不会额外复制一份；系统录音会自动排除，重名、跨存储卷或无法移动的文件会保留在原位置。"
                                     )
                                 },
