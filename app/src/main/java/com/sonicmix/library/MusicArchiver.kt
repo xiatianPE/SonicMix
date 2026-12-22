@@ -167,16 +167,84 @@ object MusicArchiver {
         }
     }
 
-    private fun languageFolder(track: Track): String {
+    private fun languageFolder(context: Context, track: Track): String {
+        // Prefer the language tag stored in the audio stream/container. Many
+        // files do not provide one, so use conservative script/text hints next.
+        val taggedLanguage = readAudioLanguageTag(context, track)
+        languageFolderFromTag(taggedLanguage)?.let { return it }
+
         val text = listOf(track.title, track.artist, track.album).joinToString(" ")
-        val chinese = text.count { it in '\u4E00'..'\u9FFF' }
-        val latin = text.count { it in 'A'..'Z' || it in 'a'..'z' }
-        val otherLetters = text.count { Character.isLetter(it) } - chinese - latin
+        val letters = text.filter { Character.isLetter(it) }
+        if (letters.isEmpty()) return "未知语言"
+
+        val hasKana = letters.any { it in '\u3040'..'\u30FF' }
+        val hasHangul = letters.any { it in '\uAC00'..'\uD7AF' || it in '\u1100'..'\u11FF' }
+        val han = letters.count { it in '\u4E00'..'\u9FFF' }
+        val latin = letters.count { it in 'A'..'Z' || it in 'a'..'z' || it in '\u00C0'..'\u024F' }
+        val cyrillic = letters.count { it in '\u0400'..'\u052F' }
+        val other = letters.size - han - latin - cyrillic -
+            letters.count { it in '\u3040'..'\u30FF' || it in '\uAC00'..'\uD7AF' || it in '\u1100'..'\u11FF' }
+
         return when {
-            chinese > 0 && chinese >= latin && chinese >= otherLetters -> "中文"
-            latin > 0 && latin >= otherLetters -> "英文"
-            otherLetters > 0 -> "其他外语"
-            else -> "未分类"
+            hasKana -> "日文"
+            hasHangul -> "韩文"
+            han > 0 && han >= latin -> "中文"
+            cyrillic > 0 || other > 0 -> "其他语言"
+            latin > 0 -> detectCommonLatinLanguage(text) ?: "未知语言"
+            else -> "未知语言"
+        }
+    }
+
+    private fun readAudioLanguageTag(context: Context, track: Track): String? {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(context, track.uri, null)
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                if ((format.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) {
+                    format.getString(MediaFormat.KEY_LANGUAGE)
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() && !it.equals("und", true) }
+                        ?.let { return it }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun languageFolderFromTag(rawTag: String?): String? {
+        val tag = rawTag?.lowercase(Locale.ROOT)
+            ?.substringBefore('-')?.substringBefore('_') ?: return null
+        return when (tag) {
+            "zh", "cmn", "yue" -> "中文"
+            "en" -> "英文"
+            "ja" -> "日文"
+            "ko" -> "韩文"
+            "fr" -> "法文"
+            "de" -> "德文"
+            "es" -> "西班牙文"
+            "it", "pt", "ru", "ar", "hi", "th", "vi", "nl", "pl", "tr" -> "其他语言"
+            else -> null
+        }
+    }
+
+    private fun detectCommonLatinLanguage(text: String): String? {
+        val normalized = text.lowercase(Locale.ROOT)
+        val words = Regex("[a-zÀ-ÿ]+").findAll(normalized).map { it.value }.toSet()
+        val frenchHints = setOf("le", "la", "les", "des", "une", "un", "et", "est", "amour", "avec", "pour")
+        val germanHints = setOf("der", "die", "das", "und", "ist", "nicht", "ich", "ein", "eine", "mit")
+        val spanishHints = setOf("el", "los", "las", "una", "uno", "y", "que", "para", "con", "amor")
+        val englishHints = setOf("the", "you", "your", "and", "love", "with", "for", "this", "that", "my")
+        return when {
+            words.any { it in frenchHints } || normalized.any { it in "éèêëàâçîïôùûüÿœ" } -> "法文"
+            words.any { it in germanHints } || normalized.any { it in "äöüß" } -> "德文"
+            words.any { it in spanishHints } || normalized.any { it in "ñ¿¡" } -> "西班牙文"
+            words.any { it in englishHints } -> "英文"
+            else -> null
         }
     }
 
