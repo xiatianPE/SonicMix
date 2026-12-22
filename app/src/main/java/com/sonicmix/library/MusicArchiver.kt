@@ -140,17 +140,18 @@ object MusicArchiver {
         track: Track,
         mode: String
     ): Uri {
-        val (categoryName, folderName) = when (mode) {
+        // Keep the archive flat: the selected category itself is the only
+        // directory below the archive root. Never create category/subcategory.
+        val folderName = when (mode) {
             CATEGORY_ALBUM -> {
                 val album = track.album.takeIf { it.isNotBlank() } ?: "未分类专辑"
                 val artist = track.artist.takeIf { it.isNotBlank() && it != "<unknown>" }
-                "专辑" to safeFolderName(if (artist == null) album else "$artist - $album")
+                safeFolderName(if (artist == null) album else "$artist - $album")
             }
-            CATEGORY_LANGUAGE -> "语言" to languageFolder(track)
-            else -> "流派" to genreFolder(context, track)
+            CATEGORY_LANGUAGE -> languageFolder(track)
+            else -> genreFolder(context, track)
         }
-        val categoryDirectory = findOrCreateDirectory(resolver, archiveRoot, categoryName)
-        return findOrCreateDirectory(resolver, categoryDirectory, folderName)
+        return findOrCreateDirectory(resolver, archiveRoot, folderName)
     }
 
     private fun genreFolder(context: Context, track: Track): String {
