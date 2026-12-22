@@ -169,7 +169,7 @@ object MusicArchiver {
         val han = letters.count { it in '\u4E00'..'\u9FFF' }
         val latin = letters.count { it in 'A'..'Z' || it in 'a'..'z' || it in '\u00C0'..'\u024F' }
         val cyrillic = letters.count { it in '\u0400'..'\u052F' }
-        val other = letters.size - han - latin - cyrillic -
+        val other = letters.length - han - latin - cyrillic -
             letters.count { it in '\u3040'..'\u30FF' || it in '\uAC00'..'\uD7AF' || it in '\u1100'..'\u11FF' }
 
         return when {
