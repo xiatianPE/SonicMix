@@ -26,19 +26,12 @@ object MusicArchiver {
         context: Context,
         tracks: List<Track>,
         destinationTreeUri: Uri,
-        rootFolderName: String,
         excludeSystemRecordings: Boolean = true,
         categoryMode: String = CATEGORY_GENRE
     ): Result {
         require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             "当前 Android 版本不支持安全的文件移动归档"
         }
-        val safeName = rootFolderName.trim()
-        require(safeName.isNotEmpty()) { "总目录名称不能为空" }
-        require(safeName !in setOf(".", "..") && safeName.none { it in "/\\:" }) {
-            "总目录名称不能包含路径分隔符"
-        }
-
         val resolver = context.contentResolver
         require(destinationTreeUri.authority == EXTERNAL_STORAGE_AUTHORITY) {
             "请选择手机内部存储或 SD 卡中的文件夹作为归档位置"
@@ -48,16 +41,10 @@ object MusicArchiver {
             DocumentsContract.getTreeDocumentId(destinationTreeUri)
         )
         val targetVolume = volumeOfDocumentId(DocumentsContract.getDocumentId(targetRoot))
-        // If the user picked a folder that already has the configured total
-        // directory name (e.g. /音乐 and rootFolderName == 音乐), use it as
-        // the archive root instead of creating /音乐/音乐.
-        val selectedFolderName = DocumentsContract.getDocumentId(targetRoot)
-            .substringAfterLast('/')
-        val archiveRoot = if (selectedFolderName.equals(safeName, ignoreCase = true)) {
-            targetRoot
-        } else {
-            findOrCreateDirectory(resolver, targetRoot, safeName)
-        }
+        // The folder selected in the system picker is the archive root itself.
+        // Users can create or rename it in the picker; never create another
+        // same-named wrapper directory inside it.
+        val archiveRoot = targetRoot
         val unrecognizedDirectory = findOrCreateDirectory(resolver, archiveRoot, "未识别")
         val archiveRootPath = documentIdToPath(DocumentsContract.getDocumentId(archiveRoot))
         val existingNamesByDirectory = mutableMapOf<String, MutableSet<String>>()
