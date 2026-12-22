@@ -44,9 +44,12 @@ object MusicArchiver {
         val targetVolume = volumeOfDocumentId(DocumentsContract.getDocumentId(targetRoot))
         val archiveRoot = findOrCreateDirectory(resolver, targetRoot, safeName)
         val musicDirectory = findOrCreateDirectory(resolver, archiveRoot, "Music")
-        val targetDirectoryId = DocumentsContract.getDocumentId(musicDirectory)
-        val targetDirectoryPath = documentIdToPath(targetDirectoryId)
-        val existingNames = childNames(resolver, musicDirectory).toMutableSet()
+        val unrecognizedDirectory = findOrCreateDirectory(resolver, archiveRoot, "未识别")
+        val archiveRootPath = documentIdToPath(DocumentsContract.getDocumentId(archiveRoot))
+        val existingNamesByDirectory = mutableMapOf(
+            musicDirectory to childNames(resolver, musicDirectory).toMutableSet(),
+            unrecognizedDirectory to childNames(resolver, unrecognizedDirectory).toMutableSet()
+        )
 
         var moved = 0
         var skipped = 0
@@ -55,7 +58,8 @@ object MusicArchiver {
 
         tracks.forEach { track ->
             try {
-                if (excludeSystemRecordings && isLikelySystemRecording(track.filePath)) {
+                val classification = classifyTrack(track)
+                if (classification == TrackClassification.SYSTEM_RECORDING && excludeSystemRecordings) {
                     skipped++
                     errors += "${track.title}：识别为系统录音，已排除归档"
                     return@forEach
@@ -70,6 +74,12 @@ object MusicArchiver {
                     errors += "${track.title}：来源与目标不在同一存储卷，无法无副本移动"
                     return@forEach
                 }
+                val targetDirectory = if (classification == TrackClassification.UNRECOGNIZED) {
+                    unrecognizedDirectory
+                } else {
+                    musicDirectory
+                }
+                val existingNames = existingNamesByDirectory.getValue(targetDirectory)
                 if (existingNames.any { it.equals(source.name, ignoreCase = true) }) {
                     skipped++
                     errors += "${track.title}：目标已有同名文件 ${source.name}"
@@ -82,7 +92,7 @@ object MusicArchiver {
                     EXTERNAL_STORAGE_AUTHORITY, source.parentDocumentId
                 )
                 val movedUri = runCatching {
-                    DocumentsContract.moveDocument(resolver, sourceUri, sourceParentUri, musicDirectory)
+                    DocumentsContract.moveDocument(resolver, sourceUri, sourceParentUri, targetDirectory)
                 }.getOrNull()
                 if (movedUri != null) {
                     existingNames += source.name
@@ -102,8 +112,39 @@ object MusicArchiver {
         if (rescanPaths.isNotEmpty()) {
             MediaScannerConnection.scanFile(context, rescanPaths.toTypedArray(), null, null)
         }
-        return Result(moved, skipped, errors.take(30), targetDirectoryPath)
+        return Result(moved, skipped, errors.take(30), archiveRootPath)
     }
+
+    private enum class TrackClassification {
+        MUSIC,
+        SYSTEM_RECORDING,
+        UNRECOGNIZED
+    }
+
+    /**
+     * Tracks with a known audio extension are treated as music unless their
+     * path/name strongly resembles a system recording. Unknown extensions are
+     * safely moved into the separate 未识别 folder instead of Music.
+     */
+    private fun classifyTrack(track: Track): TrackClassification {
+        if (isLikelySystemRecording(track.filePath)) {
+            return TrackClassification.SYSTEM_RECORDING
+        }
+        val extension = track.filePath.substringBefore('?')
+            .substringAfterLast('.', "")
+            .lowercase(Locale.ROOT)
+        return if (extension in KNOWN_AUDIO_EXTENSIONS) {
+            TrackClassification.MUSIC
+        } else {
+            TrackClassification.UNRECOGNIZED
+        }
+    }
+
+    private val KNOWN_AUDIO_EXTENSIONS = setOf(
+        "mp3", "flac", "wav", "wave", "m4a", "mp4", "aac", "ogg", "oga",
+        "opus", "wma", "ape", "alac", "aiff", "aif", "dsf", "dff",
+        "amr", "3gp", "mid", "midi"
+    )
 
     /**
      * Conservative heuristic: exclude well-known recorder folders and clearly
