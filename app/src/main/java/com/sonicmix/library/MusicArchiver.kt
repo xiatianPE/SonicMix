@@ -54,7 +54,7 @@ object MusicArchiver {
 
         tracks.forEach { track ->
             try {
-                if (isLikelySystemRecording(track.filePath, track.title)) {
+                if (isLikelySystemRecording(track.filePath)) {
                     skipped++
                     errors += "${track.title}：识别为系统录音，已排除归档"
                     return@forEach
@@ -109,18 +109,18 @@ object MusicArchiver {
      * labelled recording files from archive moves. Ordinary music elsewhere is
      * left untouched; this does not change library scanning or playback.
      */
-    private fun isLikelySystemRecording(pathValue: String, title: String): Boolean {
+    private fun isLikelySystemRecording(pathValue: String): Boolean {
         val path = pathValue.replace('\\', '/').lowercase(Locale.ROOT)
         val segments = path.split('/').filter(String::isNotBlank)
         val recordingDirectories = setOf(
             "recordings", "recording", "recorder", "callrecordings", "call recordings",
-            "callrecord", "voicerecorder", "voice recorder", "sound_recorder",
-            "sound recorder", "录音", "录音文件", "录音机", "通话录音", "电话录音"
+            "callrecord", "call_recorder", "call recorder", "voicerecorder", "voice recorder",
+            "voice_recordings", "sound_recorder", "soundrecorder", "sound recorder", "com.android.soundrecorder", "录音", "录音文件", "录音机", "通话录音", "电话录音"
         )
         if (segments.any { it in recordingDirectories }) return true
 
         val fileName = segments.lastOrNull().orEmpty()
-        val searchableName = "$fileName $title".lowercase(Locale.ROOT)
+        val searchableName = fileName
         val recordingNamePatterns = listOf(
             "通话录音", "电话录音", "录音文件", "录音机", "录音", "call_record",
             "call-record", "callrecord", "voice_record", "voice-record", "recorder"
