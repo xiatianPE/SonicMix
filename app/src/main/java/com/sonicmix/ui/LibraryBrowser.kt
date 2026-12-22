@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -42,7 +43,7 @@ import com.sonicmix.library.Track
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
 
-private enum class LibraryTab(val label: String, val icon: ImageVector, val grouped: Boolean, val keyOf: (Track) -> String) {
+internal enum class LibraryTab(val label: String, val icon: ImageVector, val grouped: Boolean, val keyOf: (Track) -> String) {
     ALBUM("专辑", Icons.Rounded.Album, true, { it.album.ifBlank { "未知专辑" } }),
     ARTIST("歌手", Icons.Rounded.Person, true, { it.artist.ifBlank { "未知歌手" } }),
     // 用完整路径分组，不同位置的同名文件夹不会混在一起
@@ -53,9 +54,38 @@ private enum class LibraryTab(val label: String, val icon: ImageVector, val grou
 
 private const val RECENT_LIMIT = 100
 
+/** 资料库的浏览状态。在资料库节点之外持有，节点重建或暂时离开都不丢。 */
+internal class LibraryBrowserState(
+    private val tabState: MutableState<LibraryTab>,
+    private val groupState: MutableState<String?>,
+    private val queryState: MutableState<String>,
+    private val sortByCountState: MutableState<Boolean>,
+    val rootStates: List<LazyListState>,
+) {
+    var tab by tabState
+    var group by groupState
+    var query by queryState
+    var sortByCount by sortByCountState
+}
+
+@Composable
+internal fun rememberLibraryBrowserState(): LibraryBrowserState {
+    val tab = rememberSaveable { mutableStateOf(LibraryTab.ALBUM) }
+    val group = rememberSaveable { mutableStateOf<String?>(null) }
+    val query = rememberSaveable { mutableStateOf("") }
+    val sortByCount = rememberSaveable { mutableStateOf(false) }
+    // 每个分类各记各的滚动位置
+    val rootStates = LibraryTab.values().map { key(it) { rememberLazyListState() } }
+    return remember { LibraryBrowserState(tab, group, query, sortByCount, rootStates) }
+}
+
 /** 资料库：专辑 / 歌手 / 文件夹 / 收藏 / 最近更新。[onPlay] 收到曲目下标列表，从第一首开始播。 */
 @Composable
 internal fun LibraryBrowser(
+    state: LibraryBrowserState,
+    /** 底部搜索框的关键词；null 表示底部搜索未打开。 */
+    searchQuery: String?,
+    backEnabled: Boolean,
     tracks: List<Track>,
     currentId: Long?,
     bpmById: Map<Long, Int>,
@@ -67,15 +97,16 @@ internal fun LibraryBrowser(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var tab by rememberSaveable { mutableStateOf(LibraryTab.ALBUM) }
-    var group by rememberSaveable { mutableStateOf<String?>(null) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var sortByCount by rememberSaveable { mutableStateOf(false) }
+    var tab by state::tab
+    var group by state::group
+    var query by state::query
+    var sortByCount by state::sortByCount
+    val filterText = searchQuery ?: query
 
     fun label(key: String) =
         if (tab == LibraryTab.FOLDER) key.substringAfterLast('/').ifBlank { "其他" } else key
-    fun matches(track: Track) = query.isBlank() || track.title.contains(query, true) ||
-        track.artist.contains(query, true) || track.album.contains(query, true)
+    fun matches(track: Track) = filterText.isBlank() || track.title.contains(filterText, true) ||
+        track.artist.contains(filterText, true) || track.album.contains(filterText, true)
 
     val groups = remember(tracks, tab) {
         if (!tab.grouped) emptyList()
@@ -87,7 +118,10 @@ internal fun LibraryBrowser(
     LaunchedEffect(groups) {
         if (tracks.isNotEmpty() && group != null && groups.none { it.first == group }) group = null
     }
-    val shownGroups = groups.filter { label(it.first).contains(query, true) }
+    // 分组名匹配，或组内有匹配的歌曲
+    val shownGroups = groups.filter { (name, list) ->
+        label(name).contains(filterText, true) || list.any { matches(tracks[it]) }
+    }
         .let { list -> if (sortByCount) list.sortedByDescending { it.second.size } else list }
     // null 表示当前显示的是分组列表
     val songs: List<Int>? = when {
@@ -97,21 +131,22 @@ internal fun LibraryBrowser(
         tab == LibraryTab.RECENT -> tracks.indices.sortedByDescending { tracks[it].modifiedTimeSec }
             .take(RECENT_LIMIT)
         else -> null
-    }?.filter { matches(tracks[it]) }
+    }?.filter {
+        // 按分组名搜到的分组，点进去显示组内全部歌曲
+        matches(tracks[it]) || group?.let { name -> label(name).contains(filterText, true) } == true
+    }
 
     val back = {
         if (query.isNotEmpty()) query = ""
         else if (group != null) group = null
         else onClose()
     }
-    // 每个分类各记各的滚动位置，进出详情页不丢
-    val rootStates = LibraryTab.values().map { key(it) { rememberLazyListState() } }
     val detailState = key(group) { rememberLazyListState() }
-    val listState = if (group == null) rootStates[tab.ordinal] else detailState
+    val listState = if (group == null) state.rootStates[tab.ordinal] else detailState
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) onScrollStarted()
     }
-    BackHandler(onBack = back)
+    BackHandler(enabled = backEnabled, onBack = back)
 
     Column(
         modifier.fillMaxSize()
@@ -155,7 +190,8 @@ internal fun LibraryBrowser(
                     )
                 }
             }
-            BasicTextField(
+            // 底部搜索打开时用底部的关键词，不同时显示两个搜索框
+            if (searchQuery == null) BasicTextField(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
@@ -203,7 +239,7 @@ internal fun LibraryBrowser(
                     item {
                         Text(
                             when {
-                                query.isNotEmpty() -> "没有匹配的结果"
+                                filterText.isNotEmpty() -> "没有匹配的结果"
                                 tab == LibraryTab.FAVORITE -> "还没有收藏。点歌曲右侧的“更多”即可收藏"
                                 else -> "暂无歌曲"
                             },

@@ -18,6 +18,8 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaExtractor
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -572,6 +574,8 @@ fun SonicMixPlayerUi(
     }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showBrowser by rememberSaveable { mutableStateOf(false) }
+    // 资料库的分类 / 详情 / 滚动位置放在外层：界面节点重建时不丢
+    val browserState = rememberLibraryBrowserState()
     // 非空 = 切换胶囊正在显示
     var switchAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     LaunchedEffect(libraryListState.isScrollInProgress) {
@@ -704,7 +708,8 @@ fun SonicMixPlayerUi(
                 }
                 }
                 // 固定在顶部的导航层：列表从其下方滚动，毛玻璃实时模糊背后的曲目内容。
-                if (!showBrowser && !showSearch) {
+                if (!showBrowser) {
+                    key(showSearch, current != null) {
                     Box(
                         Modifier.align(Alignment.TopCenter)
                             .fillMaxWidth()
@@ -768,64 +773,81 @@ fun SonicMixPlayerUi(
                             }
                         }
                     }
+                    }
                 }
-                if (availableLibrarySections.isNotEmpty() && !showSearch) {
-                    Box(
+                if (availableLibrarySections.isNotEmpty() && !showBrowser) {
+                    // 没在拖动时，高亮跟随列表当前最上面那首所在的分组
+                    val scrolledSection by remember(sectionFirstIndex, status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
+                        derivedStateOf {
+                            // 列表第 0 项是输出异常提示位，歌曲从第 1 项开始
+                            val first = (libraryListState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+                            availableLibrarySections.lastOrNull { (sectionFirstIndex[it] ?: 0) <= first }
+                        }
+                    }
+                    val imeBottom = if (showSearch) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
+                    BoxWithConstraints(
                         Modifier.align(Alignment.CenterEnd)
-                            .padding(end = 2.dp, top = 86.dp, bottom = 112.dp)
+                            .padding(end = 2.dp, top = statusTop + 92.dp, bottom = 112.dp + imeBottom)
                             .width(18.dp)
-                            .fillMaxHeight()
-                            .pointerInput(availableLibrarySections, status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
-                                var lastSection = -1
-                                val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
-                                fun selectSection(y: Float) {
-                                    activeLibraryIndexY = y
-                                    val sectionIndex = (y / size.height * availableLibrarySections.size)
-                                        .toInt().coerceIn(availableLibrarySections.indices)
-                                    if (sectionIndex == lastSection) return
-                                    lastSection = sectionIndex
-                                    val section = availableLibrarySections[sectionIndex]
-                                    activeLibrarySection = section
-                                    val target = sectionFirstIndex[section] ?: return
-                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    libraryListState.requestScrollToItem(1 + target)
-                                }
-                                detectVerticalDragGestures(
-                                    onDragStart = { offset ->
-                                        lastSection = -1
-                                        selectSection(offset.y)
-                                    },
-                                    onDragEnd = { activeLibrarySection = null },
-                                    onDragCancel = { activeLibrarySection = null },
-                                ) { change, _ ->
-                                    change.consume()
-                                    selectSection(change.position.y)
-                                }
-                            },
+                            .fillMaxHeight(),
                     ) {
-                        Column(
-                            Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            availableLibrarySections.forEach { section ->
-                                Text(
-                                    section,
-                                    color = if (activeLibrarySection == section) DeckA else Muted,
-                                    fontWeight = if (activeLibrarySection == section) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 9.sp,
-                                    lineHeight = 10.sp,
-                                    modifier = Modifier.clickable {
-                                        activeLibrarySection = section
-                                        val target = sectionFirstIndex[section] ?: -1
-                                        if (target >= 0) {
-                                            val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
-                                            uiScope.launch {
-                                                libraryListState.animateScrollToItem(1 + target)
-                                            }
+                        // 绘制和触摸换算共用同一套格子高度，手指下的字母就是跳转的字母
+                        val count = availableLibrarySections.size
+                        val slot = minOf(14.dp, maxHeight / count)
+                        val letterSize = with(LocalDensity.current) { minOf(9.sp.toPx(), slot.toPx() * .85f).toSp() }
+                        val top = (maxHeight - slot * count) / 2
+                        Box(
+                            Modifier.fillMaxSize()
+                                .pointerInput(sectionFirstIndex, slot, top) {
+                                    awaitEachGesture {
+                                        var lastSection = -1
+                                        fun selectSection(y: Float) {
+                                            val sectionIndex = ((y - top.toPx()) / slot.toPx())
+                                                .toInt().coerceIn(availableLibrarySections.indices)
+                                            if (sectionIndex == lastSection) return
+                                            lastSection = sectionIndex
+                                            val section = availableLibrarySections[sectionIndex]
+                                            activeLibrarySection = section
+                                            activeLibraryIndexY = top.toPx() + slot.toPx() * (sectionIndex + .5f)
+                                            val target = sectionFirstIndex[section] ?: return
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            libraryListState.requestScrollToItem(1 + target)
                                         }
-                                    }.padding(vertical = 1.dp),
-                                )
+                                        // 点按和拖动走同一条路径
+                                        val down = awaitFirstDown()
+                                        down.consume()
+                                        try {
+                                            selectSection(down.position.y)
+                                            while (true) {
+                                                val change = awaitPointerEvent().changes
+                                                    .firstOrNull { it.id == down.id } ?: break
+                                                if (!change.pressed) break
+                                                change.consume()
+                                                selectSection(change.position.y)
+                                            }
+                                        } finally {
+                                            activeLibrarySection = null
+                                        }
+                                    }
+                                },
+                        ) {
+                            Column(
+                                Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                val highlighted = activeLibrarySection ?: scrolledSection
+                                availableLibrarySections.forEach { section ->
+                                    Box(Modifier.height(slot), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            section,
+                                            color = if (highlighted == section) DeckA else Muted,
+                                            fontWeight = if (highlighted == section) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = letterSize,
+                                            lineHeight = letterSize,
+                                        )
+                                    }
+                                }
                             }
                         }
                         AnimatedVisibility(
@@ -860,14 +882,16 @@ fun SonicMixPlayerUi(
                             }
                         }
                     }
-                    }
                 }
                 // 资料库画在悬浮栏之下，底部三个控件保持原样可用
-                val browserStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-                if (showBrowser && !showSearch && !showNowPlaying && !showSettings) {
-                    // 进出播放页 / 设置页后，保留资料库的分类、详情和滚动位置
-                    browserStateHolder.SaveableStateProvider("library-browser") {
+                // 搜索 / 播放页 / 设置打开时资料库保持在原地（覆盖层盖在上面），返回后仍是资料库。
+                // 与 Haze 源同批重建；浏览状态在 browserState 里，重建不丢。
+                if (showBrowser) {
+                    key(showSearch, current != null) {
                     LibraryBrowser(
+                        state = browserState,
+                        searchQuery = if (showSearch) query else null,
+                        backEnabled = !ui.hasOverlay && !showQueue && !showOutputDeviceMenu,
                         tracks = tracks,
                         currentId = current?.id,
                         bpmById = bpmState.value,
@@ -877,7 +901,8 @@ fun SonicMixPlayerUi(
                         hazeState = hazeState,
                         onScrollStarted = { switchAnchor = null },
                         modifier = Modifier.hazeSource(state = hazeState).ambientBackground(
-                            animate = flowMotion, plain = !flowMotion,
+                            animate = flowMotion && !libraryBackdropIdle,
+                            plain = !flowMotion || libraryBackdropIdle,
                         ),
                     )
                     }

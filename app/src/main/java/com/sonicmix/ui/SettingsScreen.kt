@@ -912,40 +912,33 @@ if (settingsPage == "about") {
                         }
                         Spacer(Modifier.height(24.dp))
                         var showRunLog by remember { mutableStateOf(false) }
-                        var runLogText by remember { mutableStateOf("") }
-                        val logContext = LocalContext.current
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            SettingsTitle(SettingsIcons.Log, "运行日志")
-                            Text("记录输出路由、缓冲、欠载（卡顿）等信息。卡顿时打开查看，或复制后发给开发者排查。", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { runLogText = com.sonicmix.AppLog.dump(); showRunLog = true }) { Text("查看") }
-                                TextButton(onClick = {
-                                    val cm = logContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("SonicMix log", com.sonicmix.AppLog.dump()))
-                                    android.widget.Toast.makeText(logContext, "日志已复制", android.widget.Toast.LENGTH_SHORT).show()
-                                }) { Text("复制全部") }
-                                TextButton(onClick = { com.sonicmix.AppLog.clear(); runLogText = "" }) { Text("清空") }
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp, onClick = { showRunLog = true }) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                    SettingsTitle(SettingsIcons.Log, "运行日志")
+                                    Text("终端样式查看，支持单条复制和导出文件", color = Muted, fontSize = 11.sp)
+                                }
+                                Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
                             }
                         }
-                        if (showRunLog) {
-                            AlertDialog(
-                                onDismissRequest = { showRunLog = false },
-                                confirmButton = { TextButton(onClick = { showRunLog = false }) { Text("关闭") } },
-                                title = { Text("运行日志") },
-                                text = {
-                                    androidx.compose.foundation.text.selection.SelectionContainer {
-                                        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                                            Text(
-                                                runLogText.ifEmpty { "（暂无日志）" },
-                                                fontSize = 12.sp, lineHeight = 12.sp,
-                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                                            )
-                                        }
-                                    }
+                        Spacer(Modifier.height(8.dp))
+                        var logEnabled by remember { mutableStateOf(com.sonicmix.AppLog.enabled) }
+                        val logContext = LocalContext.current
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.EditNote, null, tint = if (logEnabled) DeckA else Muted,
+                                    modifier = Modifier.padding(end = 12.dp).size(24.dp))
+                                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("记录运行日志", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Text("关闭后只记录崩溃信息，已有日志保留", color = Muted, fontSize = 11.sp)
                                 }
-                            )
+                                Switch(checked = logEnabled, onCheckedChange = {
+                                    logEnabled = it
+                                    com.sonicmix.AppLog.setEnabled(logContext, it)
+                                })
+                            }
                         }
+                        if (showRunLog) TerminalLogDialog(onDismiss = { showRunLog = false })
                         Spacer(Modifier.height(24.dp))
                         
                         }
