@@ -81,7 +81,10 @@ object MusicArchiver {
 
         tracks.forEachIndexed { index, track ->
             try {
-                val classification = classifyTrack(context, track)
+                // The decode probe is by far the slowest step, so the preview skips it.
+                val classification = if (!dryRun) classifyTrack(context, track)
+                    else if (isLikelySystemRecording(track.filePath)) TrackClassification.SYSTEM_RECORDING
+                    else TrackClassification.MUSIC
                 if (classification == TrackClassification.SYSTEM_RECORDING && excludeSystemRecordings) {
                     skipped++
                     errors += "${track.title}：识别为系统录音，已排除归档"
@@ -363,7 +366,10 @@ object MusicArchiver {
     }
 
     private fun languageFolder(context: Context, track: Track): String {
-        // Prefer the language tag stored in the audio stream/container. Many
+        // What is actually sung beats tags and titles, which are often wrong.
+        languageFromLyrics(context, track)?.let { return it }
+
+        // Without usable lyrics: prefer the language tag stored in the audio stream/container. Many
         // files do not provide one, so use conservative script/text hints next.
         val taggedLanguage = readAudioLanguageTag(context, track)
         languageFolderFromTag(taggedLanguage)?.let { return it }
@@ -388,6 +394,44 @@ object MusicArchiver {
             latin > 0 -> detectCommonLatinLanguage(text) ?: "未知语言"
             else -> "未知语言"
         }
+    }
+
+    /**
+     * Majority vote over the whole lyrics (translations are not counted).
+     * Returns null when there are no lyrics or too few lines to judge.
+     */
+    private fun languageFromLyrics(context: Context, track: Track): String? {
+        val lyrics = runCatching {
+            EmbeddedLyricsParser.findSibling(File(track.filePath), listOf("ttml", "lrc"))
+                ?.takeIf { it.length() in 1..5_000_000L }
+                ?.let { EmbeddedLyricsParser.parse(it.readText(Charsets.UTF_8), "同名歌词") }
+                ?: EmbeddedLyricsParser.read(context, track)
+        }.getOrNull() ?: return null
+        // Drop credits ("作词：…") and placeholders, which are Chinese even for foreign songs.
+        val lines = lyrics.lines.map { it.originalText.trim() }.filter {
+            it.isNotEmpty() && ':' !in it && '：' !in it && "纯音乐" !in it
+        }
+        if (lines.size < 4) return null
+
+        val kana = lines.count { line -> line.any { it in '\u3040'..'\u30FF' } }
+        val hangul = lines.count { line -> line.any { it in '\uAC00'..'\uD7AF' } }
+        // Japanese lyrics have many kanji-only lines, so a quarter with kana is enough.
+        if (kana * 4 >= lines.size) return "日文"
+        if (hangul * 4 >= lines.size) return "韩文"
+        val chinese = lines.count { line -> line.count { it in '\u4E00'..'\u9FFF' } >= 2 }
+        if (chinese * 2 >= lines.size) return "中文"
+
+        val words = Regex("[a-zà-ÿ]+").findAll(lines.joinToString(" ").lowercase(Locale.ROOT))
+            .map { it.value }.toList()
+        val hints = mapOf(
+            "英文" to setOf("the", "you", "and", "my", "to", "it", "is", "of", "i", "me"),
+            "法文" to setOf("je", "le", "les", "et", "est", "pas", "des", "une", "moi", "toi"),
+            "德文" to setOf("ich", "und", "der", "nicht", "du", "ist", "ein", "mich", "das", "wir"),
+            "西班牙文" to setOf("que", "el", "los", "y", "yo", "por", "una", "pero", "mi", "quiero"),
+        )
+        val best = hints.mapValues { (_, set) -> words.count { it in set } }
+            .maxByOrNull { it.value } ?: return null
+        return best.key.takeIf { best.value >= 3 }
     }
 
     private fun readAudioLanguageTag(context: Context, track: Track): String? {
