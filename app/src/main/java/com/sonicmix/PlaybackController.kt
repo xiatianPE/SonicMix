@@ -848,6 +848,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 }
                 status = buildString {
                     append("归档完成 · 已移动 ${result.moved} 首 · 跳过 ${result.skipped} 首")
+                    if (result.alreadyInPlace > 0) append(" · 原本已归位 ${result.alreadyInPlace} 首")
+                    if (result.renamed > 0) append(" · 重名改名 ${result.renamed} 首")
                     result.errors.firstOrNull()?.let { append(" · ").append(it) }
                 }
                 publishPlayerState()
