@@ -252,8 +252,8 @@ fun SonicMixPlayerUi(
                 } else {
                     listOf(root, relative, archiveRootName)
                 }
-                (archiveRoot + "Music").filter(String::isNotBlank).joinToString("/")
-            }.getOrDefault("已选择归档位置 · ${archiveRootFolderName.trim()}/Music")
+                archiveRoot.filter(String::isNotBlank).joinToString("/")
+            }.getOrDefault("已选择归档位置 · ${archiveRootFolderName.trim()}")
         }
     }
     val lastScanAt = remember(status) { libraryScanPreferences.getLong("last_scan_at", 0L) }
