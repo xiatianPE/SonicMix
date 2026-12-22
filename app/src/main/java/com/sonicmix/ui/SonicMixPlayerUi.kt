@@ -580,6 +580,19 @@ fun SonicMixPlayerUi(
         val (tab, group) = TrackRequests.view ?: return@LaunchedEffect
         ui.closeSearch()
         showNowPlaying = false
+        // 记下从哪里进来的，返回时一步回去
+        val wasBrowser = showBrowser
+        val oldTab = browserState.tab
+        val oldGroup = browserState.group
+        val oldQuery = browserState.query
+        val oldReturn = browserState.returnTo
+        browserState.returnTo = {
+            browserState.tab = oldTab
+            browserState.group = oldGroup
+            browserState.query = oldQuery
+            browserState.returnTo = oldReturn
+            showBrowser = wasBrowser
+        }
         browserState.tab = tab
         browserState.group = group
         browserState.query = ""
@@ -924,7 +937,7 @@ fun SonicMixPlayerUi(
                         anchor = anchor,
                         hazeState = hazeState,
                         showBrowser = showBrowser,
-                        onSelect = { showBrowser = it },
+                        onSelect = { showBrowser = it; browserState.returnTo = null },
                         onDismiss = { switchAnchor = null },
                     )
                 }

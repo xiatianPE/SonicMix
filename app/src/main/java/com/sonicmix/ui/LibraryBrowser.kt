@@ -69,6 +69,8 @@ internal class LibraryBrowserState(
     var group by groupState
     var query by queryState
     var sortByCount by sortByCountState
+    /** 从歌曲菜单“查看歌手 / 专辑”进来时非空：返回直接回到进来之前的页面。 */
+    var returnTo by mutableStateOf<(() -> Unit)?>(null)
 }
 
 @Composable
@@ -145,8 +147,7 @@ internal fun LibraryBrowser(
 
     val back = {
         if (query.isNotEmpty()) query = ""
-        else if (group != null) group = null
-        else onClose()
+        else state.returnTo?.invoke() ?: run { if (group != null) group = null else onClose() }
     }
     val detailState = key(group) { rememberLazyListState() }
     val listState = if (group == null) state.rootStates[tab.ordinal] else detailState
@@ -177,7 +178,7 @@ internal fun LibraryBrowser(
                     LibraryTab.values().forEach {
                         val color = if (it == tab) DeckA else Muted
                         Column(
-                            Modifier.clickable { tab = it; query = "" }.padding(horizontal = 12.dp, vertical = 6.dp),
+                            Modifier.clickable { tab = it; query = ""; state.returnTo = null }.padding(horizontal = 12.dp, vertical = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Icon(it.icon, null, tint = color, modifier = Modifier.size(22.dp))
@@ -189,7 +190,11 @@ internal fun LibraryBrowser(
                 Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     FlatCircleButton(
                         Icons.Rounded.ArrowBack, "返回",
-                        onClick = { query = ""; group = null }, size = 40.dp,
+                        onClick = {
+                            query = ""
+                            val returnTo = state.returnTo
+                            if (returnTo != null) returnTo() else group = null
+                        }, size = 40.dp,
                     )
                     Text(
                         label(group.orEmpty()), color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold,
