@@ -359,7 +359,7 @@ if (settingsPage == "about") {
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             SettingsTitle(SettingsIcons.Folder, "歌曲归档整理")
                             Text(
-                                "将分散目录中的歌曲直接移动到统一目录，不额外复制整首音乐文件。",
+                                "将分散目录中的歌曲直接移动到统一目录，不额外复制整首音乐文件；识别到的系统录音会自动排除。",
                                 color = Muted,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp
@@ -396,7 +396,7 @@ if (settingsPage == "about") {
                                 Text("开始归档 · ${tracks.size} 首")
                             }
                             Text(
-                                "仅支持同一存储卷内的系统移动操作；跨存储卷、重名或权限不足的文件会跳过，不会用复制方式占用额外空间，也不会删除未成功移动的原文件。",
+                                "系统录音目录及明显带有录音标记的文件会自动排除；仅支持同一存储卷内移动，跨卷、重名或权限不足的文件会跳过，不覆盖文件，也不会删除未成功移动的原文件。",
                                 color = Muted,
                                 fontSize = 10.sp,
                                 lineHeight = 14.sp
@@ -409,7 +409,7 @@ if (settingsPage == "about") {
                                 text = {
                                     Text(
                                         "将尝试把曲库中的 ${tracks.size} 首歌曲移动到“${archiveRootFolderName.trim()}/Music”。" +
-                                            "这是文件移动，不会额外复制一份；重名、跨存储卷或无法移动的文件会保留在原位置。"
+                                            "这是文件移动，不会额外复制一份；系统录音会自动排除，重名、跨存储卷或无法移动的文件会保留在原位置。"
                                     )
                                 },
                                 confirmButton = {
