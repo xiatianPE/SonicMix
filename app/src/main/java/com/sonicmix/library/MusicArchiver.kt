@@ -27,7 +27,8 @@ object MusicArchiver {
         tracks: List<Track>,
         destinationTreeUri: Uri,
         excludeSystemRecordings: Boolean = true,
-        categoryMode: String = CATEGORY_GENRE
+        categoryMode: String = CATEGORY_GENRE,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
     ): Result {
         require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             "当前 Android 版本不支持安全的文件移动归档"
@@ -54,7 +55,7 @@ object MusicArchiver {
         val errors = mutableListOf<String>()
         val rescanPaths = mutableListOf<String>()
 
-        tracks.forEach { track ->
+        tracks.forEachIndexed { index, track ->
             try {
                 val classification = classifyTrack(context, track)
                 if (classification == TrackClassification.SYSTEM_RECORDING && excludeSystemRecordings) {
@@ -107,6 +108,8 @@ object MusicArchiver {
                 skipped++
                 errors += "${track.title}：${error.message ?: error.javaClass.simpleName}"
                 Log.w(TAG, "Archive move failed for ${track.filePath}", error)
+            } finally {
+                onProgress(index + 1, tracks.size)
             }
         }
 
@@ -143,14 +146,42 @@ object MusicArchiver {
 
     private fun genreFolder(context: Context, track: Track): String {
         val retriever = MediaMetadataRetriever()
-        return try {
+        val rawGenre = try {
             retriever.setDataSource(context, track.uri)
-            safeFolderName(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
-                ?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() } ?: "未分类")
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE).orEmpty()
         } catch (_: Exception) {
-            "未分类"
+            ""
         } finally {
             runCatching { retriever.release() }
+        }
+        // Genre 标签经常包含多个逗号/斜线/下划线拼接的子标签。
+        // 不直接拿原始标签建目录，统一映射到短而稳定的一级分类。
+        val genre = rawGenre.lowercase(Locale.ROOT)
+            .replace('_', ' ')
+            .replace('-', ' ')
+            .replace(Regex("\\s+"), " ")
+        return when {
+            genre.contains("acg") || genre.contains("anime") || genre.contains("game") ||
+                genre.contains("动漫") || genre.contains("游戏") || genre.contains("二次元") -> "ACG"
+            genre.contains("r&b") || genre.contains("rnb") || genre.contains("rhythm and blues") ||
+                genre.contains("节奏布鲁斯") || genre.contains("灵魂乐") -> "R&B"
+            genre.contains("hip hop") || genre.contains("hip-hop") || genre.contains("rap") ||
+                genre.contains("嘻哈") || genre.contains("说唱") -> "嘻哈"
+            genre.contains("classical") || genre.contains("古典") || genre.contains("交响") -> "古典"
+            genre.contains("jazz") || genre.contains("爵士") -> "爵士"
+            genre.contains("metal") || genre.contains("金属") -> "金属"
+            genre.contains("rock") || genre.contains("摇滚") -> "摇滚"
+            genre.contains("electronic") || genre.contains("edm") || genre.contains("dance") ||
+                genre.contains("house") || genre.contains("techno") || genre.contains("trance") ||
+                genre.contains("电子") || genre.contains("舞曲") -> "电子"
+            genre.contains("folk") || genre.contains("民谣") -> "民谣"
+            genre.contains("country") || genre.contains("乡村") -> "乡村"
+            genre.contains("blues") || genre.contains("蓝调") -> "蓝调"
+            genre.contains("reggae") || genre.contains("雷鬼") -> "雷鬼"
+            genre.contains("soundtrack") || genre.contains("原声") || genre.contains("影视") -> "原声"
+            genre.contains("pop") || genre.contains("流行") -> "流行"
+            genre.isBlank() -> "未分类"
+            else -> "其他"
         }
     }
 
