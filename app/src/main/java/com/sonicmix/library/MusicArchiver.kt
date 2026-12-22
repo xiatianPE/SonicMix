@@ -3,11 +3,15 @@ package com.sonicmix.library
 import android.content.ContentResolver
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.util.Log
 import java.util.Locale
+import com.sonicmix.playback.DecoderCatalog
 
 /**
  * Moves existing audio documents into one user-selected archive directory.
@@ -58,7 +62,7 @@ object MusicArchiver {
 
         tracks.forEach { track ->
             try {
-                val classification = classifyTrack(track)
+                val classification = classifyTrack(context, track)
                 if (classification == TrackClassification.SYSTEM_RECORDING && excludeSystemRecordings) {
                     skipped++
                     errors += "${track.title}：识别为系统录音，已排除归档"
@@ -122,29 +126,91 @@ object MusicArchiver {
     }
 
     /**
-     * Tracks with a known audio extension are treated as music unless their
-     * path/name strongly resembles a system recording. Unknown extensions are
-     * safely moved into the separate 未识别 folder instead of Music.
+     * Use the same platform MediaCodec selection as playback to verify that
+     * at least one non-empty PCM buffer can actually be decoded. This is a
+     * lightweight preflight, not a full-file integrity scan.
      */
-    private fun classifyTrack(track: Track): TrackClassification {
+    private fun classifyTrack(context: Context, track: Track): TrackClassification {
         if (isLikelySystemRecording(track.filePath)) {
             return TrackClassification.SYSTEM_RECORDING
         }
-        val extension = track.filePath.substringBefore('?')
-            .substringAfterLast('.', "")
-            .lowercase(Locale.ROOT)
-        return if (extension in KNOWN_AUDIO_EXTENSIONS) {
+        return if (canDecodeFirstAudioBuffer(context, track)) {
             TrackClassification.MUSIC
         } else {
             TrackClassification.UNRECOGNIZED
         }
     }
 
-    private val KNOWN_AUDIO_EXTENSIONS = setOf(
-        "mp3", "flac", "wav", "wave", "m4a", "mp4", "aac", "ogg", "oga",
-        "opus", "wma", "ape", "alac", "aiff", "aif", "dsf", "dff",
-        "amr", "3gp", "mid", "midi"
-    )
+    private fun canDecodeFirstAudioBuffer(context: Context, track: Track): Boolean {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        return try {
+            extractor.setDataSource(context.applicationContext, track.uri, null)
+            var audioFormat: MediaFormat? = null
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                if ((format.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) {
+                    extractor.selectTrack(index)
+                    audioFormat = format
+                    break
+                }
+            }
+            val format = audioFormat ?: return false
+            codec = DecoderCatalog.createStartedDecoder(context, format)
+            val info = MediaCodec.BufferInfo()
+            var inputEos = false
+            var outputEos = false
+            val deadline = android.os.SystemClock.elapsedRealtime() + DECODE_PROBE_TIMEOUT_MS
+            var decoded = false
+
+            while (!decoded && !outputEos &&
+                android.os.SystemClock.elapsedRealtime() < deadline
+            ) {
+                if (!inputEos) {
+                    val inputIndex = codec.dequeueInputBuffer(PROBE_TIMEOUT_US)
+                    if (inputIndex >= 0) {
+                        val inputBuffer = codec.getInputBuffer(inputIndex) ?: return false
+                        inputBuffer.clear()
+                        val size = extractor.readSampleData(inputBuffer, 0)
+                        if (size < 0) {
+                            codec.queueInputBuffer(
+                                inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                            )
+                            inputEos = true
+                        } else {
+                            codec.queueInputBuffer(
+                                inputIndex, 0, size, extractor.sampleTime, extractor.sampleFlags
+                            )
+                            extractor.advance()
+                        }
+                    }
+                }
+
+                val outputIndex = codec.dequeueOutputBuffer(info, PROBE_TIMEOUT_US)
+                if (outputIndex >= 0) {
+                    try {
+                        decoded = info.size > 0
+                        outputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    } finally {
+                        codec.releaseOutputBuffer(outputIndex, false)
+                    }
+                } else if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    // A format change is expected; continue until PCM or EOS.
+                }
+            }
+            decoded
+        } catch (error: Exception) {
+            Log.i(TAG, "Playback preflight failed for ${track.filePath}: ${error.message}")
+            false
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    private const val DECODE_PROBE_TIMEOUT_MS = 3_000L
+    private const val PROBE_TIMEOUT_US = 10_000L
 
     /**
      * Conservative heuristic: exclude well-known recorder folders and clearly
