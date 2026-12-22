@@ -189,7 +189,7 @@ fun SonicMixPlayerUi(
     onRetryAudioOutput: () -> Unit,
     onRefresh: () -> Unit,
     onAnalyzeBpm: () -> Unit,
-    onArchiveMusic: (String, String) -> Unit,
+    onArchiveMusic: (String) -> Unit,
 ) {
     // 页面 / 覆盖层状态集中在 OverlayState；下面用属性委托保留原来的局部变量名，读写点无需改动。
     val ui = rememberOverlayState()
@@ -228,13 +228,10 @@ fun SonicMixPlayerUi(
     var includeShortAudio by remember(context) {
         mutableStateOf(libraryScanPreferences.getBoolean("include_short_audio", false))
     }
-    var archiveRootFolderName by remember(context) {
-        mutableStateOf(libraryScanPreferences.getString("archive_root_folder_name", "SonicMix") ?: "SonicMix")
-    }
     var archiveDestinationTreeUri by remember(context) {
         mutableStateOf(libraryScanPreferences.getString("archive_destination_tree_uri", null))
     }
-    val archiveDestinationPath = remember(archiveDestinationTreeUri, archiveRootFolderName) {
+    val archiveDestinationPath = remember(archiveDestinationTreeUri) {
         if (archiveDestinationTreeUri.isNullOrBlank()) {
             "尚未选择归档位置"
         } else {
@@ -245,15 +242,8 @@ fun SonicMixPlayerUi(
                 val volume = if (separator >= 0) documentId.substring(0, separator) else "primary"
                 val relative = if (separator >= 0) documentId.substring(separator + 1) else documentId
                 val root = if (volume.equals("primary", true)) "/storage/emulated/0" else "/storage/$volume"
-                val selectedFolderName = relative.substringAfterLast('/')
-                val archiveRootName = archiveRootFolderName.trim()
-                val archiveRoot = if (selectedFolderName.equals(archiveRootName, ignoreCase = true)) {
-                    listOf(root, relative)
-                } else {
-                    listOf(root, relative, archiveRootName)
-                }
-                archiveRoot.filter(String::isNotBlank).joinToString("/")
-            }.getOrDefault("已选择归档位置 · ${archiveRootFolderName.trim()}")
+                listOf(root, relative).filter(String::isNotBlank).joinToString("/")
+            }.getOrDefault("已选择归档文件夹")
         }
     }
     val lastScanAt = remember(status) { libraryScanPreferences.getLong("last_scan_at", 0L) }
@@ -1342,17 +1332,12 @@ fun SonicMixPlayerUi(
                     libraryScanPreferences.edit().putBoolean("include_short_audio", enabled).apply()
                 },
                 onPickFolder = { folderPicker.launch(null) },
-                archiveRootFolderName = archiveRootFolderName,
-                onArchiveRootFolderNameChange = { name ->
-                    archiveRootFolderName = name
-                    libraryScanPreferences.edit().putString("archive_root_folder_name", name).apply()
-                },
                 archiveDestinationSelected = !archiveDestinationTreeUri.isNullOrBlank(),
                 archiveDestinationPath = archiveDestinationPath,
                 onPickArchiveDestination = { archiveDestinationPicker.launch(null) },
                 onStartArchive = {
                     archiveDestinationTreeUri?.let { destination ->
-                        onArchiveMusic(destination, archiveRootFolderName.trim())
+                        onArchiveMusic(destination)
                     }
                 },
                 bpmAnalysisRunning = bpmAnalysisRunning,
