@@ -65,6 +65,7 @@ internal fun SharedTransitionScope.SettingsScreen(
     onPickFolder: () -> Unit,
     archiveDestinationSelected: Boolean,
     archiveDestinationPath: String,
+    status: String,
     onPickArchiveDestination: () -> Unit,
     onStartArchive: () -> Unit,
     bpmAnalysisRunning: Boolean,
@@ -430,6 +431,18 @@ if (settingsPage == "about") {
                                 }
                                 TextButton(onClick = onPickArchiveDestination) {
                                     Text(if (archiveDestinationSelected) "更改位置" else "选择位置")
+                                }
+                            }
+                            if (status.startsWith("正在分类歌曲 · ")) {
+                                val progressParts = status.substringAfter("·").trim().split("/")
+                                val completed = progressParts.getOrNull(0)?.toIntOrNull() ?: 0
+                                val total = progressParts.getOrNull(1)?.toIntOrNull() ?: 0
+                                val progress = if (total > 0) (completed.toFloat() / total).coerceIn(0f, 1f) else 0f
+                                Spacer(Modifier.height(8.dp))
+                                Text("正在分类：$completed / $total 首（${(progress * 100).toInt()}%）",
+                                    color = DeckB, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Hairline)) {
+                                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(DeckA))
                                 }
                             }
                             Button(
