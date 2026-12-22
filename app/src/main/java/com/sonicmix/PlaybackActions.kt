@@ -6,6 +6,7 @@ package com.sonicmix
  */
 interface PlaybackActions {
     fun scanMusic()
+    fun archiveMusic(destinationTreeUri: String)
     fun analyzeBpm()
     fun selectTrack(index: Int)
     fun playPlaylist(indices: List<Int>)
@@ -15,6 +16,12 @@ interface PlaybackActions {
     fun moveQueueItem(fromPosition: Int, toPosition: Int)
     /** 清除当前曲目之后的待播队列。 */
     fun clearUpcomingQueue()
+    /** 插到当前曲目后面。 */
+    fun playNext(trackId: Long)
+    /** 移到队列末尾。 */
+    fun addToQueue(trackId: Long)
+    /** 文件已删除：从曲库和队列里移除。 */
+    fun removeTrack(trackId: Long)
     fun setPlaybackMode(mode: PlaybackMode)
     fun previousAction()
     fun seekToPosition(targetMs: Long)

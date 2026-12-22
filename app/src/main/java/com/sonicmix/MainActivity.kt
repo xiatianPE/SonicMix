@@ -16,9 +16,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import com.sonicmix.ui.TrackMenuOverlay
+import com.sonicmix.ui.trackMenuBackdrop
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -105,6 +111,9 @@ class MainActivity : ComponentActivity() {
             }.collectAsState(initial = serviceState.value.isPlaying)
             val positionProvider = remember(positionState) { { positionState.value } }
             val deckBPositionProvider = remember(deckBPositionState) { { deckBPositionState.value } }
+            CompositionLocalProvider(com.sonicmix.ui.LocalPlaybackActions provides c) {
+            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().trackMenuBackdrop()) {
             com.sonicmix.ui.SonicMixPlayerUi(
                 tracks = state.tracks,
                 currentIndex = state.index,
@@ -148,7 +157,12 @@ class MainActivity : ComponentActivity() {
                 onRetryAudioOutput = c::retryAudioOutput,
                 onRefresh = c::scanMusic,
                 onAnalyzeBpm = c::analyzeBpm,
+                onArchiveMusic = c::archiveMusic,
             )
+            }
+            TrackMenuOverlay()
+            }
+            }
         }
     }
 

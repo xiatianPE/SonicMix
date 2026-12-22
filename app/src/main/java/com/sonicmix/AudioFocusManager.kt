@@ -77,6 +77,9 @@ internal class AudioFocusManager(
         }
     }
 
+    /** 取消“焦点归还后自动续播”。 */
+    fun cancelPendingResume() { focusWasPlaying = false }
+
     fun request(): Boolean {
         if (hasFocus) return true
         val manager = audioManager ?: return false

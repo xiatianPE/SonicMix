@@ -5,6 +5,7 @@ import com.sonicmix.playback.AnalysisCoordinator
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioDeviceCallback
@@ -20,9 +21,14 @@ import androidx.core.content.ContextCompat
 import com.sonicmix.audio.AudioTuning
 import com.sonicmix.audio.PlaybackAudioRouter
 import com.sonicmix.library.MusicScanner
+import com.sonicmix.library.MusicArchiver
 import com.sonicmix.library.MusicLibraryStore
 import com.sonicmix.library.Track
 import com.sonicmix.library.TrackBeatAnalysis
+import com.sonicmix.library.LyricsRepository
+import com.sonicmix.library.LyricsSourceMode
+import com.sonicmix.library.VocalEnd
+import com.sonicmix.library.VocalDetector
 import com.sonicmix.playback.MediaCodecDeck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -97,6 +103,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var isPlaylistQueue = false
     /** Stable playlist source order; queueOrder is the active playback permutation. */
     private val playlistQueueSource = mutableListOf<Int>()
+    /** 手动指定“下一首播放”的曲目，队列重排后仍排在当前曲目后面。 */
+    private val pinnedNext = mutableListOf<Int>()
     val bpmById = mutableStateMapOf<Long, Int>()
     val bpmAnalyzing = mutableStateMapOf<Long, Boolean>()
     @set:kotlin.jvm.JvmName("setPlaybackModeState")
@@ -189,6 +197,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         )
     }
     private var scanJob: Job? = null
+    private var archiveJob: Job? = null
     private val libraryStore by lazy { MusicLibraryStore(ctx) }
     private val deckTrackIds = arrayOfNulls<Long>(2)
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
@@ -295,6 +304,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var mixPreparationJob: Job? = null
     /** Retry a transient incoming-deck preparation failure without disabling AutoMix for the whole track. */
     private var mixRetryAfterElapsedMs = 0L
+    /** 当前曲目的人声结束时间（来自歌词）；null = 未知。 */
+    private var vocalEndKey: String? = null
+    private var vocalEndTrackId: Long? = null
+    private var vocalEndMs: Long? = null
+    /** 音频检测到的人声结束时间；只用于推迟过渡。 */
+    private var detectedVocalEndMs: Long? = null
+    private var vocalEndJob: Job? = null
     /** AutoMix 过渡过半后，界面/通知改为展示即将接棒的下一首；-1 表示仍展示当前曲目。仅影响“展示”，不影响播放。 */
     private var mixLabelIndex = -1
     private fun shownIndex(): Int =
@@ -368,6 +384,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 }
                 val current = tracks[currentIndex]
                 val remaining = current.durationMs - positionMs
+                if (autoMixEnabled) ensureVocalEnd(current)
                 if (isMixing) {
                     val outputRate = audioEngine.outputSampleRate().coerceAtLeast(1)
                     val elapsedMixFrames = (audioEngine.outputFrames() - mixTargetAnchorFrames).coerceAtLeast(0L)
@@ -491,6 +508,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         noisyReceiverRegistered = true
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, handler)
         handler.post(tick)
+        SleepTimer.onExpire = {
+            pendingResumePlayback = false
+            resumeRequestId++
+            audioFocusManager.cancelPendingResume()
+            if (isPlaying) togglePlayback()
+            status = "睡眠定时结束 · 已暂停"
+            publishPlayerState()
+        }
 
         // Restore the last successful library snapshot instead of querying MediaStore on every launch.
         val hasCachedSnapshot = runCatching { libraryStore.hasSnapshot() }.getOrDefault(false)
@@ -782,26 +807,102 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         analysisCoordinator.scheduleBpmAnalysis(snapshot, forceReanalyze = true)
     }
 
+    override fun archiveMusic(destinationTreeUri: String) {
+        if (archiveJob?.isActive == true) {
+            status = "歌曲归档正在进行"
+            publishPlayerState()
+            return
+        }
+        val snapshot = tracksSnapshot.ifEmpty { tracks.toList() }
+        if (snapshot.isEmpty()) {
+            status = "曲库为空 · 请先扫描音乐"
+            publishPlayerState()
+            return
+        }
+        archiveJob = activityScope.launch {
+            try {
+                status = "正在整理归档目录…"
+                publishPlayerState()
+                val result = withContext(Dispatchers.IO) {
+                    val archivePreferences = ctx.getSharedPreferences(
+                        "sonicmix_library_settings", Context.MODE_PRIVATE
+                    )
+                    val excludeRecordings = archivePreferences.getBoolean("archive_exclude_system_recordings", true)
+                    val categoryMode = archivePreferences.getString("archive_category_mode", MusicArchiver.CATEGORY_GENRE)
+                        ?: MusicArchiver.CATEGORY_GENRE
+                    MusicArchiver.archive(
+                        ctx, snapshot, Uri.parse(destinationTreeUri),
+                        excludeSystemRecordings = excludeRecordings,
+                        categoryMode = categoryMode,
+                        onProgress = { completed, total ->
+                            val updateInterval = (total / 100).coerceAtLeast(1)
+                            if (completed == total || completed % updateInterval == 0) {
+                                activityScope.launch(Dispatchers.Main.immediate) {
+                                    status = "正在分类歌曲 · $completed/$total"
+                                    publishPlayerState()
+                                }
+                            }
+                        }
+                    )
+                }
+                result.destinationPath?.let { destinationPath ->
+                    val preferences = ctx.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                    val configuredFolders = preferences.getStringSet("scan_folders", emptySet()).orEmpty()
+                    // An empty set means "scan everything"; do not turn that into a
+                    // destination-only restriction after the first archive operation.
+                    if (configuredFolders.isNotEmpty()) {
+                        val folders = configuredFolders.toMutableSet()
+                        folders += destinationPath.trimEnd('/') + "/"
+                        preferences.edit().putStringSet("scan_folders", folders).apply()
+                    }
+                }
+                status = buildString {
+                    append("归档完成 · 已移动 ${result.moved} 首 · 跳过 ${result.skipped} 首")
+                    if (result.alreadyInPlace > 0) append(" · 原本已归位 ${result.alreadyInPlace} 首")
+                    if (result.renamed > 0) append(" · 重名改名 ${result.renamed} 首")
+                    result.errors.firstOrNull()?.let { append(" · ").append(it) }
+                }
+                publishPlayerState()
+                if (result.moved > 0) {
+                    delay(800L)
+                    scanMusic()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("SonicMixArchive", "Music archive failed", error)
+                status = "归档失败 · 原文件已保留：${error.message ?: error.javaClass.simpleName}"
+                publishPlayerState()
+            } finally {
+                if (archiveJob === currentCoroutineContext()[Job]) archiveJob = null
+            }
+        }
+    }
+
     override fun scanMusic() {
         scanJob?.cancel()
         status = "正在扫描曲库…"
         scanJob = activityScope.launch {
             val scanStartedAt = SystemClock.elapsedRealtime()
             try {
+                val previous = tracksSnapshot.toList()
                 val found = withContext(Dispatchers.IO) { MusicScanner.scan(ctx) }
                 currentCoroutineContext().ensureActive()
+                // Persist first and propagate database failures: never publish an unpersisted scan as successful.
+                withContext(Dispatchers.IO) { libraryStore.replace(found) }
+                currentCoroutineContext().ensureActive()
+                val previousPaths = previous.map { it.filePath }.toSet()
+                val foundPaths = found.map { it.filePath }.toSet()
+                val addedCount = (foundPaths - previousPaths).size
+                val removedCount = (previousPaths - foundPaths).size
                 val scanDurationMs = (SystemClock.elapsedRealtime() - scanStartedAt).coerceAtLeast(0L)
                 ctx.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE).edit()
                     .putLong("last_scan_at", System.currentTimeMillis())
                     .putLong("last_scan_duration_ms", scanDurationMs)
                     .putInt("last_scan_count", found.size)
+                    .putInt("last_scan_added", addedCount)
+                    .putInt("last_scan_removed", removedCount)
                     .apply()
-                // Persist only a completed, current scan. A failed scan never replaces the last good snapshot.
-                withContext(Dispatchers.IO) {
-                    runCatching { libraryStore.replace(found) }
-                        .onFailure { Log.e("SonicMixLibrary", "Unable to persist library snapshot", it) }
-                }
-                currentCoroutineContext().ensureActive()
 
                 // Publish one complete scan result only after the latest scan succeeds.
                 tracks.clear()
@@ -810,6 +911,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 queueOrder.clear()
                 queueOrder.addAll(found.indices)
                 playlistQueueSource.clear()
+                pinnedNext.clear()
                 refreshQueueSnapshots()
                 bpmById.clear()
                 bpmAnalyzing.clear()
@@ -829,7 +931,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 throw cancelled
             } catch (error: Exception) {
                 Log.e("SonicMixLibrary", "Music scan failed", error)
-                status = "扫描失败：${error.message ?: error.javaClass.simpleName}"
+                status = "扫描失败，已保留原曲库：${error.message ?: error.javaClass.simpleName}"
             } finally {
                 if (scanJob === currentCoroutineContext()[Job]) scanJob = null
             }
@@ -1106,6 +1208,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         smartQueueDebounceJob?.cancel()
         smartQueueDebounceJob = null
         while (queueOrder.size > current + 1) queueOrder.removeAt(queueOrder.lastIndex)
+        pinnedNext.clear()
         // 已经预载到另一副碟的下一首作废
         val otherDeck = 1 - activeDeck
         deck(otherDeck).stop()
@@ -1117,6 +1220,142 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         refreshQueueSnapshots()
         status = "已清除待播队列"
         saveSession()
+        publishPlayerState()
+    }
+
+    override fun playNext(trackId: Long) = enqueue(trackId, next = true)
+
+    override fun addToQueue(trackId: Long) = enqueue(trackId, next = false)
+
+    private fun enqueue(trackId: Long, next: Boolean) {
+        val index = tracks.indexOfFirst { it.id == trackId }
+        if (index < 0) return
+        if (currentIndex !in tracks.indices) {
+            playPlaylist(listOf(index))
+            return
+        }
+        if (index == currentIndex) {
+            status = "这首歌正在播放"
+            publishPlayerState()
+            return
+        }
+        if (isMixing) {
+            status = "正在过渡，稍后再试"
+            publishPlayerState()
+            return
+        }
+        dropPreparedNext()
+        queueOrder.remove(index)
+        pinnedNext.remove(index)
+        if (next) {
+            queueOrder.add(queueOrder.indexOf(currentIndex) + 1, index)
+            pinnedNext.add(0, index)
+        } else {
+            queueOrder.add(index)
+        }
+        if (isPlaylistQueue && index !in playlistQueueSource) playlistQueueSource.add(index)
+        refreshQueueSnapshots()
+        if (isPlaying && playbackMode != PlaybackMode.REPEAT_ONE) loadUpcoming()
+        status = if (next) "下一首播放：${tracks[index].title}" else "已加入队列末尾：${tracks[index].title}"
+        saveSession()
+        publishPlayerState()
+    }
+
+    private fun applyPinnedNext() {
+        val current = queueOrder.indexOf(currentIndex)
+        if (current < 0) return
+        val played = queueOrder.take(current + 1).toSet()
+        pinnedNext.removeAll { it in played }
+        val pinned = pinnedNext.filter { it in queueOrder }
+        queueOrder.removeAll(pinned.toSet())
+        queueOrder.addAll(current + 1, pinned)
+    }
+
+    /** 队列即将改变：取消正在准备的过渡，作废已预载的下一首。 */
+    private fun dropPreparedNext() {
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            mixPreparationJob?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+        }
+        smartQueueGeneration++
+        smartQueueDebounceJob?.cancel()
+        smartQueueDebounceJob = null
+        val otherDeck = 1 - activeDeck
+        deck(otherDeck).stop()
+        deck(otherDeck).setTimeStretchRatio(1f)
+        audioEngine.setCrossfade(0f, false)
+        audioEngine.setDeckGain(activeDeck, 1f)
+        audioEngine.setDeckGain(otherDeck, 0f)
+        crossfadeValue = 0f
+    }
+
+    override fun removeTrack(trackId: Long) {
+        // 切换输出设备期间有异步任务按下标持有曲目，等它结束再移除
+        if (routeRestartInFlight || outputDeckRebuildInFlight) {
+            handler.postDelayed({ removeTrack(trackId) }, 300L)
+            return
+        }
+        if (isMixing) finishMix()
+        val removed = tracks.indexOfFirst { it.id == trackId }
+        if (removed < 0) return
+        val removingCurrent = removed == currentIndex
+        val wasPlaying = isPlaying || pendingResumePlayback
+        val nextId = if (removingCurrent) nextTrackIndex()?.let { tracks.getOrNull(it)?.id } else null
+        dropPreparedNext()
+        mixLabelIndex = -1
+        if (removingCurrent) {
+            playRequestId++
+            seekRequestId++
+            resumeRequestId++
+            pendingPlayRequest = null
+            pendingResumePlayback = false
+            isPlaying = false
+            lastClock = 0L
+            audioEngine.setPaused(true)
+            deck(activeDeck).stop()
+            currentIndex = -1
+            positionMs = 0L
+            positionBaseMs = 0L
+            deckBPositionMs = 0L
+        }
+        deckTrackIds[0] = null
+        deckTrackIds[1] = null
+
+        fun shift(i: Int) = if (i > removed) i - 1 else i
+        fun remap(list: List<Int>) = list.filter { it != removed }.map { shift(it) }
+        val queue = remap(queueOrder.toList())
+        val source = remap(playlistQueueSource.toList())
+        val pinned = remap(pinnedNext.toList())
+        val newCurrent = if (currentIndex >= 0) shift(currentIndex) else -1
+        pendingPlayRequest = pendingPlayRequest?.takeIf { it.index != removed }
+            ?.let { it.copy(index = shift(it.index)) }
+
+        tracks.removeAt(removed)
+        tracksSnapshot = tracks.toList()
+        queueOrder.clear()
+        queueOrder.addAll(queue)
+        playlistQueueSource.clear()
+        playlistQueueSource.addAll(source)
+        pinnedNext.clear()
+        pinnedNext.addAll(pinned)
+        currentIndex = newCurrent
+        refreshQueueSnapshots()
+
+        val snapshot = tracksSnapshot
+        activityScope.launch(Dispatchers.IO) {
+            runCatching { libraryStore.replace(snapshot) }
+                .onFailure { Log.e("SonicMixLibrary", "remove track failed", it) }
+        }
+        val next = nextId?.let { id -> tracks.indexOfFirst { it.id == id } } ?: -1
+        if (removingCurrent && next >= 0) {
+            playIndex(next, "removed-current", startPaused = !wasPlaying)
+        } else if (isPlaying && playbackMode != PlaybackMode.REPEAT_ONE) {
+            loadUpcoming()
+        }
+        saveSession()
+        syncMedia(forceState = true)
         publishPlayerState()
     }
 
@@ -1136,6 +1375,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         queueOrder.clear()
         queueOrder.addAll((playedPrefix + startIndex + future).distinct())
+        if (preservePlayed) applyPinnedNext() else pinnedNext.clear()
         refreshQueueSnapshots()
     }
 
@@ -1161,6 +1401,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val previousNextId = nextTrackIndex()?.let { tracks.getOrNull(it)?.id }
             queueOrder.clear()
             queueOrder.addAll((playedPrefix + sorted).distinct())
+            applyPinnedNext()
             refreshQueueSnapshots()
             val updatedNextId = nextTrackIndex()?.let { tracks.getOrNull(it)?.id }
             if (isPlaying && previousNextId != updatedNextId) loadUpcoming()
@@ -1600,6 +1841,55 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         target.start(nextTrack.uri)
     }
 
+    /** 切歌或歌词设置变化时，在后台读取当前曲目的歌词。 */
+    private fun ensureVocalEnd(track: Track) {
+        val prefs = ctx.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
+        val online = prefs.getBoolean("lyrics_online_enabled", true)
+        val mode = LyricsSourceMode.fromKey(prefs.getString("lyrics_source_mode", null))
+        val key = "${track.id}|${track.modifiedTimeSec}|$online|${mode.key}"
+        if (key == vocalEndKey) return
+        vocalEndKey = key
+        vocalEndTrackId = track.id
+        vocalEndMs = null
+        detectedVocalEndMs = null
+        vocalEndJob?.cancel()
+        vocalEndJob = activityScope.launch {
+            var wordTimed = false
+            val end = try {
+                withContext(Dispatchers.IO) {
+                    val lyrics = LyricsRepository.load(ctx, track, allowOnline = online, mode = mode)
+                    wordTimed = lyrics.synced && lyrics.hasWordTimings
+                    VocalEnd.estimate(lyrics)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.w("AutoMix", "lyrics unavailable: ${e.message}")
+                null
+            }
+            if (key == vocalEndKey) {
+                vocalEndMs = end
+                AppLog.i("AutoMix", "vocal end track=${track.title} vocalEndMs=$end durationMs=${track.durationMs}")
+            }
+            // 逐字歌词已经足够准；其余情况再用音频检测兜底。
+            if (wordTimed || key != vocalEndKey) return@launch
+            val detected = try {
+                withContext(Dispatchers.Default) {
+                    VocalDetector.detectEndMs(ctx, track.uri, track.durationMs)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.w("AutoMix", "vocal detection failed: ${e.message}")
+                null
+            }
+            if (key == vocalEndKey) {
+                detectedVocalEndMs = detected
+                AppLog.i("AutoMix", "vocal detected track=${track.title} detectedMs=$detected")
+            }
+        }
+    }
+
     /** 普通模式：不变速，只有两首歌速度几乎一致时才做节拍锁定的重叠。 */
     private fun buildStandardTransitionPlan(current: Track, next: Track): AutoMixPlan =
         buildTransitionPlan(current, next, allowTempoShift = false)
@@ -1625,6 +1915,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val outgoing = reliableBeatAnalysis(current)
         val incoming = reliableBeatAnalysis(next)
         val limitMs = transitionSeconds.coerceIn(2, 16) * 1_000L
+        // 过渡不得早于人声结束。唱到最后一刻的歌只在结尾做一个极短的淡化。
+        val vocalEnd = vocalEndMs.takeIf { vocalEndTrackId == current.id }
+        // 检测可能把乐器当成人声，所以至少保留 2 秒淡化。
+        val detectedEnd = detectedVocalEndMs.takeIf { vocalEndTrackId == current.id } ?: 0L
+        val earliestStartMs = max(vocalEnd ?: 0L, detectedEnd.coerceAtMost(current.durationMs - 2_000L))
+            .coerceIn(0L, (current.durationMs - 500L).coerceAtLeast(0L))
 
         // 速度兼容性：同时比较原速、半速和倍速解读，选与旧歌最接近的那一个。
         var tempoSpeed = 1f
@@ -1655,16 +1951,20 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (locked) {
             val out = outgoing!!
             val period = out.beatPeriodMs
-            val lockedLimitMs = max(limitMs, MIX_LOCKED_MIN_OVERLAP_MS).coerceAtMost(MIX_MAX_OVERLAP_MS)
+            // 不知道人声在哪里结束时，重叠不超过用户设置的秒数。
+            val lockedLimitMs = if (vocalEnd == null) limitMs
+                else max(limitMs, MIX_LOCKED_MIN_OVERLAP_MS).coerceAtMost(MIX_MAX_OVERLAP_MS)
             val endLimit = (current.durationMs - MIX_TAIL_GUARD_MS).coerceAtLeast(0L).toDouble()
             for (count in intArrayOf(32, 16, 8, 4)) {
                 val duration = period * count
                 if (duration > lockedLimitMs) continue
-                val rawStart = outgoingAnalysis?.energyDropStartMs?.toDouble() ?: (endLimit - duration)
-                val idealStart = out.nextBarTimeMs(rawStart.coerceAtLeast(0.0))
+                // 能量下降点可能只是安静的副歌或清唱，只有歌词能确认人声结束时才采用。
+                val rawStart = vocalEnd?.let { outgoingAnalysis?.energyDropStartMs?.toDouble() }
+                    ?: (endLimit - duration)
+                val idealStart = out.nextBarTimeMs(rawStart.coerceAtLeast(earliestStartMs.toDouble()))
                 // 留不够尾巴就整小节地往前挪，保证终点也落在小节线上，而不是被硬截断。
                 val start = if (idealStart + duration > endLimit) out.prevBarTimeMs(endLimit - duration) else idealStart
-                if (start < 0.0 || start + duration > endLimit + 1.0) continue
+                if (start < earliestStartMs || start + duration > endLimit + 1.0) continue
                 // 为了放下更长的重叠而提前太多（>2 小节）会把旧歌还很满的段落提前切走，此时改用更短的版本。
                 if (count > 4 && idealStart - start > period * 8.0) continue
                 // 低频交接点：中段内离中点最近的下拍；找不到下拍（4 拍的短过渡）就用中点（本身就在拍点上）。
@@ -1692,9 +1992,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
 
         // 平滑淡化：不对拍、不变速。
-        val rawStart = outgoingAnalysis?.energyDropStartMs
-            ?: (current.durationMs - limitMs).coerceAtLeast(0L)
-        val startMs = rawStart.coerceIn(0L, current.durationMs)
+        val rawStart = vocalEnd?.let { outgoingAnalysis?.energyDropStartMs }
+            ?: (current.durationMs - limitMs)
+        val startMs = rawStart.coerceAtLeast(earliestStartMs).coerceIn(0L, current.durationMs)
         val durationMs = limitMs.coerceAtMost((current.durationMs - startMs).coerceAtLeast(1L)).coerceAtLeast(500L)
         return AutoMixPlan(
             startPositionMs = startMs,
@@ -2355,7 +2655,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     override fun setAutoMix(enabled: Boolean) {
         autoMixEnabled = enabled
         saveSession()
-        status = if (enabled) "AutoMix 已开启 · 将在曲目剩余 " + transitionSeconds + " 秒时自动衔接"
+        status = if (enabled) "AutoMix 已开启 · 将在人声结束后或曲目末尾自动衔接"
                  else "AutoMix 已关闭"
     }
 
@@ -2446,6 +2746,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     /** 只在服务被关闭（划掉任务且未在播放）时调用。 */
     fun release() {
+        SleepTimer.cancel()
+        SleepTimer.onExpire = null
         handler.removeCallbacks(tick)
         handler.removeCallbacks(routeRestartRunnable)
         artworkJob?.cancel()
