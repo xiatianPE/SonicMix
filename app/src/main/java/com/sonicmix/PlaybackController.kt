@@ -103,6 +103,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var isPlaylistQueue = false
     /** Stable playlist source order; queueOrder is the active playback permutation. */
     private val playlistQueueSource = mutableListOf<Int>()
+    /** 手动指定“下一首播放”的曲目，队列重排后仍排在当前曲目后面。 */
+    private val pinnedNext = mutableListOf<Int>()
     val bpmById = mutableStateMapOf<Long, Int>()
     val bpmAnalyzing = mutableStateMapOf<Long, Boolean>()
     @set:kotlin.jvm.JvmName("setPlaybackModeState")
@@ -506,6 +508,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         noisyReceiverRegistered = true
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, handler)
         handler.post(tick)
+        SleepTimer.onExpire = {
+            pendingResumePlayback = false
+            resumeRequestId++
+            audioFocusManager.cancelPendingResume()
+            if (isPlaying) togglePlayback()
+            status = "睡眠定时结束 · 已暂停"
+            publishPlayerState()
+        }
 
         // Restore the last successful library snapshot instead of querying MediaStore on every launch.
         val hasCachedSnapshot = runCatching { libraryStore.hasSnapshot() }.getOrDefault(false)
@@ -901,6 +911,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 queueOrder.clear()
                 queueOrder.addAll(found.indices)
                 playlistQueueSource.clear()
+                pinnedNext.clear()
                 refreshQueueSnapshots()
                 bpmById.clear()
                 bpmAnalyzing.clear()
@@ -1197,6 +1208,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         smartQueueDebounceJob?.cancel()
         smartQueueDebounceJob = null
         while (queueOrder.size > current + 1) queueOrder.removeAt(queueOrder.lastIndex)
+        pinnedNext.clear()
         // 已经预载到另一副碟的下一首作废
         val otherDeck = 1 - activeDeck
         deck(otherDeck).stop()
@@ -1208,6 +1220,142 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         refreshQueueSnapshots()
         status = "已清除待播队列"
         saveSession()
+        publishPlayerState()
+    }
+
+    override fun playNext(trackId: Long) = enqueue(trackId, next = true)
+
+    override fun addToQueue(trackId: Long) = enqueue(trackId, next = false)
+
+    private fun enqueue(trackId: Long, next: Boolean) {
+        val index = tracks.indexOfFirst { it.id == trackId }
+        if (index < 0) return
+        if (currentIndex !in tracks.indices) {
+            playPlaylist(listOf(index))
+            return
+        }
+        if (index == currentIndex) {
+            status = "这首歌正在播放"
+            publishPlayerState()
+            return
+        }
+        if (isMixing) {
+            status = "正在过渡，稍后再试"
+            publishPlayerState()
+            return
+        }
+        dropPreparedNext()
+        queueOrder.remove(index)
+        pinnedNext.remove(index)
+        if (next) {
+            queueOrder.add(queueOrder.indexOf(currentIndex) + 1, index)
+            pinnedNext.add(0, index)
+        } else {
+            queueOrder.add(index)
+        }
+        if (isPlaylistQueue && index !in playlistQueueSource) playlistQueueSource.add(index)
+        refreshQueueSnapshots()
+        if (isPlaying && playbackMode != PlaybackMode.REPEAT_ONE) loadUpcoming()
+        status = if (next) "下一首播放：${tracks[index].title}" else "已加入队列末尾：${tracks[index].title}"
+        saveSession()
+        publishPlayerState()
+    }
+
+    private fun applyPinnedNext() {
+        val current = queueOrder.indexOf(currentIndex)
+        if (current < 0) return
+        val played = queueOrder.take(current + 1).toSet()
+        pinnedNext.removeAll { it in played }
+        val pinned = pinnedNext.filter { it in queueOrder }
+        queueOrder.removeAll(pinned.toSet())
+        queueOrder.addAll(current + 1, pinned)
+    }
+
+    /** 队列即将改变：取消正在准备的过渡，作废已预载的下一首。 */
+    private fun dropPreparedNext() {
+        if (mixPreparing) {
+            mixPreparationGeneration++
+            mixPreparationJob?.cancel()
+            mixPreparationJob = null
+            mixPreparing = false
+        }
+        smartQueueGeneration++
+        smartQueueDebounceJob?.cancel()
+        smartQueueDebounceJob = null
+        val otherDeck = 1 - activeDeck
+        deck(otherDeck).stop()
+        deck(otherDeck).setTimeStretchRatio(1f)
+        audioEngine.setCrossfade(0f, false)
+        audioEngine.setDeckGain(activeDeck, 1f)
+        audioEngine.setDeckGain(otherDeck, 0f)
+        crossfadeValue = 0f
+    }
+
+    override fun removeTrack(trackId: Long) {
+        // 切换输出设备期间有异步任务按下标持有曲目，等它结束再移除
+        if (routeRestartInFlight || outputDeckRebuildInFlight) {
+            handler.postDelayed({ removeTrack(trackId) }, 300L)
+            return
+        }
+        if (isMixing) finishMix()
+        val removed = tracks.indexOfFirst { it.id == trackId }
+        if (removed < 0) return
+        val removingCurrent = removed == currentIndex
+        val wasPlaying = isPlaying || pendingResumePlayback
+        val nextId = if (removingCurrent) nextTrackIndex()?.let { tracks.getOrNull(it)?.id } else null
+        dropPreparedNext()
+        mixLabelIndex = -1
+        if (removingCurrent) {
+            playRequestId++
+            seekRequestId++
+            resumeRequestId++
+            pendingPlayRequest = null
+            pendingResumePlayback = false
+            isPlaying = false
+            lastClock = 0L
+            audioEngine.setPaused(true)
+            deck(activeDeck).stop()
+            currentIndex = -1
+            positionMs = 0L
+            positionBaseMs = 0L
+            deckBPositionMs = 0L
+        }
+        deckTrackIds[0] = null
+        deckTrackIds[1] = null
+
+        fun shift(i: Int) = if (i > removed) i - 1 else i
+        fun remap(list: List<Int>) = list.filter { it != removed }.map { shift(it) }
+        val queue = remap(queueOrder.toList())
+        val source = remap(playlistQueueSource.toList())
+        val pinned = remap(pinnedNext.toList())
+        val newCurrent = if (currentIndex >= 0) shift(currentIndex) else -1
+        pendingPlayRequest = pendingPlayRequest?.takeIf { it.index != removed }
+            ?.let { it.copy(index = shift(it.index)) }
+
+        tracks.removeAt(removed)
+        tracksSnapshot = tracks.toList()
+        queueOrder.clear()
+        queueOrder.addAll(queue)
+        playlistQueueSource.clear()
+        playlistQueueSource.addAll(source)
+        pinnedNext.clear()
+        pinnedNext.addAll(pinned)
+        currentIndex = newCurrent
+        refreshQueueSnapshots()
+
+        val snapshot = tracksSnapshot
+        activityScope.launch(Dispatchers.IO) {
+            runCatching { libraryStore.replace(snapshot) }
+                .onFailure { Log.e("SonicMixLibrary", "remove track failed", it) }
+        }
+        val next = nextId?.let { id -> tracks.indexOfFirst { it.id == id } } ?: -1
+        if (removingCurrent && next >= 0) {
+            playIndex(next, "removed-current", startPaused = !wasPlaying)
+        } else if (isPlaying && playbackMode != PlaybackMode.REPEAT_ONE) {
+            loadUpcoming()
+        }
+        saveSession()
+        syncMedia(forceState = true)
         publishPlayerState()
     }
 
@@ -1227,6 +1375,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         queueOrder.clear()
         queueOrder.addAll((playedPrefix + startIndex + future).distinct())
+        if (preservePlayed) applyPinnedNext() else pinnedNext.clear()
         refreshQueueSnapshots()
     }
 
@@ -1252,6 +1401,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val previousNextId = nextTrackIndex()?.let { tracks.getOrNull(it)?.id }
             queueOrder.clear()
             queueOrder.addAll((playedPrefix + sorted).distinct())
+            applyPinnedNext()
             refreshQueueSnapshots()
             val updatedNextId = nextTrackIndex()?.let { tracks.getOrNull(it)?.id }
             if (isPlaying && previousNextId != updatedNextId) loadUpcoming()
@@ -2596,6 +2746,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     /** 只在服务被关闭（划掉任务且未在播放）时调用。 */
     fun release() {
+        SleepTimer.cancel()
+        SleepTimer.onExpire = null
         handler.removeCallbacks(tick)
         handler.removeCallbacks(routeRestartRunnable)
         artworkJob?.cancel()
