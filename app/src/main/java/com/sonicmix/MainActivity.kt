@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.sonicmix.ui.TrackMenuOverlay
 import com.sonicmix.ui.trackMenuBackdrop
+import dev.chrisbanes.haze.hazeSource
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -113,7 +114,7 @@ class MainActivity : ComponentActivity() {
             val deckBPositionProvider = remember(deckBPositionState) { { deckBPositionState.value } }
             CompositionLocalProvider(com.sonicmix.ui.LocalPlaybackActions provides c) {
             Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().trackMenuBackdrop()) {
+            Box(Modifier.fillMaxSize().trackMenuBackdrop().hazeSource(com.sonicmix.ui.TrackMenuHaze)) {
             com.sonicmix.ui.SonicMixPlayerUi(
                 tracks = state.tracks,
                 currentIndex = state.index,
