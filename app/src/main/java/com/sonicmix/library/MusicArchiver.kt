@@ -9,6 +9,8 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import java.io.File
 import android.provider.DocumentsContract
 import android.util.Log
 import java.util.Locale
@@ -16,11 +18,13 @@ import com.sonicmix.playback.DecoderCatalog
 
 /**
  * Moves existing audio documents into one user-selected archive directory.
- * It deliberately uses the Storage Access Framework move operation: no second
- * copy of a large FLAC/WAV file is created.
+ * With "All files access" (Android 11+) it renames files within one volume,
+ * otherwise it falls back to the Storage Access Framework move (which only
+ * works for sources the app holds a grant for). Neither creates a second copy.
  */
 object MusicArchiver {
-    data class Result(val moved: Int, val skipped: Int, val errors: List<String>, val destinationPath: String?)
+    data class Result(val moved: Int, val skipped: Int, val errors: List<String>, val destinationPath: String?,
+        val alreadyInPlace: Int = 0, val renamed: Int = 0)
 
     fun archive(
         context: Context,
@@ -46,12 +50,17 @@ object MusicArchiver {
         // Users can create or rename it in the picker; never create another
         // same-named wrapper directory inside it.
         val archiveRoot = targetRoot
-        val unrecognizedDirectory = findOrCreateDirectory(resolver, archiveRoot, "未识别")
+        // Created on first use, and never when subfolders are turned off.
+        val unrecognizedDirectory by lazy { findOrCreateDirectory(resolver, archiveRoot, "未识别") }
         val archiveRootPath = documentIdToPath(DocumentsContract.getDocumentId(archiveRoot))
         val existingNamesByDirectory = mutableMapOf<String, MutableSet<String>>()
 
+        val directAccess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            Environment.isExternalStorageManager()
         var moved = 0
         var skipped = 0
+        var alreadyInPlace = 0
+        var renamed = 0
         val errors = mutableListOf<String>()
         val rescanPaths = mutableListOf<String>()
 
@@ -73,12 +82,45 @@ object MusicArchiver {
                     errors += "${track.title}：来源与目标不在同一存储卷，无法无副本移动"
                     return@forEachIndexed
                 }
-                val targetDirectory = if (classification == TrackClassification.UNRECOGNIZED) {
+                val targetDirectory = if (categoryMode == CATEGORY_NONE) {
+                    archiveRoot
+                } else if (classification == TrackClassification.UNRECOGNIZED) {
                     unrecognizedDirectory
                 } else {
                     categoryDirectory(context, resolver, archiveRoot, track, categoryMode)
                 }
                 val targetDirectoryId = DocumentsContract.getDocumentId(targetDirectory)
+                // Re-running the archive must not treat archived songs as name clashes.
+                // A song with lyrics belongs in its own folder: <target>/<song name>/.
+                val hasLyrics = directAccess && sidecarsOf(File(track.filePath)).isNotEmpty()
+                val expectedParentId = if (!hasLyrics) targetDirectoryId else {
+                    val separator = if (targetDirectoryId.endsWith(':')) "" else "/"
+                    targetDirectoryId + separator + File(source.name).nameWithoutExtension
+                }
+                if (source.parentDocumentId.equals(expectedParentId, ignoreCase = true)) {
+                    alreadyInPlace++
+                    return@forEachIndexed
+                }
+                if (directAccess) {
+                    val targetPath = documentIdToPath(targetDirectoryId)
+                        ?: throw IllegalStateException("无法解析目标目录")
+                    val sourceFile = File(track.filePath)
+                    val result = moveWithSidecars(sourceFile, File(targetPath))
+                    if (result == null) {
+                        skipped++
+                        errors += "${track.title}：移动失败，原文件已保留"
+                    } else {
+                        moved++
+                        if (result.first.name != sourceFile.name) renamed++
+                        // Scan old and new paths so MediaStore drops stale entries.
+                        rescanPaths += sourceFile.path
+                        rescanPaths += result.first.path
+                        if (result.second > 0) {
+                            errors += "${track.title}：歌曲已移动，但 ${result.second} 个歌词文件留在原处"
+                        }
+                    }
+                    return@forEachIndexed
+                }
                 val existingNames = existingNamesByDirectory.getOrPut(targetDirectoryId) {
                     childNames(resolver, targetDirectory).toMutableSet()
                 }
@@ -116,9 +158,54 @@ object MusicArchiver {
         if (rescanPaths.isNotEmpty()) {
             MediaScannerConnection.scanFile(context, rescanPaths.toTypedArray(), null, null)
         }
-        return Result(moved, skipped, errors.take(30), archiveRootPath)
+        return Result(moved, skipped, errors.take(30), archiveRootPath, alreadyInPlace, renamed)
     }
 
+    private val SIDECAR_SUFFIXES = listOf(
+        ".lrc", ".ttml", ".trans.lrc", ".tr.lrc", ".zh.lrc", ".cn.lrc", ".chs.lrc",
+        "_trans.lrc", "_tr.lrc", ".translation.lrc", ".tlrc"
+    )
+
+    private fun sidecarsOf(source: File): List<Pair<File, String>> {
+        val base = source.nameWithoutExtension
+        return source.parentFile?.listFiles().orEmpty().mapNotNull { file ->
+            SIDECAR_SUFFIXES.firstOrNull { file.isFile && file.name.equals(base + it, true) }
+                ?.let { file to file.name.substring(base.length) }
+        }
+    }
+
+    /**
+     * Renames [source] into [directory] without overwriting anything. A song with
+     * lyrics files gets its own folder there, holding the song and the lyrics.
+     * Clashes get a " (2)" style name. Returns the new audio file and the number
+     * of lyrics files left behind, or null when the audio could not be moved.
+     */
+    private fun moveWithSidecars(source: File, directory: File): Pair<File, Int>? {
+        if (!source.isFile || !directory.isDirectory) return null
+        val base = source.nameWithoutExtension
+        val extension = source.name.removePrefix(base)
+        val sidecars = sidecarsOf(source)
+        // File.renameTo silently replaces existing files, so pick an unused name.
+        val newBase = (1..999).asSequence()
+            .map { if (it == 1) base else "$base ($it)" }
+            .firstOrNull { candidate ->
+                if (sidecars.isEmpty()) !File(directory, candidate + extension).exists()
+                else !File(directory, candidate).exists()
+            } ?: return null
+        val folder = if (sidecars.isEmpty()) directory else File(directory, newBase)
+        if (sidecars.isNotEmpty() && !folder.mkdir()) return null
+        val target = File(folder, newBase + extension)
+        if (!source.renameTo(target)) {
+            if (folder != directory) folder.delete() // only succeeds while empty
+            return null
+        }
+        val leftBehind = sidecars.count { (file, suffix) ->
+            !file.renameTo(File(folder, newBase + suffix))
+        }
+        return target to leftBehind
+    }
+
+    const val CATEGORY_NONE = "none"
     const val CATEGORY_GENRE = "genre"
     const val CATEGORY_ALBUM = "album"
     const val CATEGORY_LANGUAGE = "language"
@@ -160,27 +247,18 @@ object MusicArchiver {
             .replace('_', ' ')
             .replace('-', ' ')
             .replace(Regex("\\s+"), " ")
+        // Order matters: the first match wins, so a song lands in exactly one folder.
+        fun has(vararg keys: String) = keys.any { genre.contains(it) }
         return when {
-            genre.contains("acg") || genre.contains("anime") || genre.contains("game") ||
-                genre.contains("动漫") || genre.contains("游戏") || genre.contains("二次元") -> "ACG"
-            genre.contains("r&b") || genre.contains("rnb") || genre.contains("rhythm and blues") ||
-                genre.contains("节奏布鲁斯") || genre.contains("灵魂乐") -> "R&B"
-            genre.contains("hip hop") || genre.contains("hip-hop") || genre.contains("rap") ||
-                genre.contains("嘻哈") || genre.contains("说唱") -> "嘻哈"
-            genre.contains("classical") || genre.contains("古典") || genre.contains("交响") -> "古典"
-            genre.contains("jazz") || genre.contains("爵士") -> "爵士"
-            genre.contains("metal") || genre.contains("金属") -> "金属"
-            genre.contains("rock") || genre.contains("摇滚") -> "摇滚"
-            genre.contains("electronic") || genre.contains("edm") || genre.contains("dance") ||
-                genre.contains("house") || genre.contains("techno") || genre.contains("trance") ||
-                genre.contains("电子") || genre.contains("舞曲") -> "电子"
-            genre.contains("folk") || genre.contains("民谣") -> "民谣"
-            genre.contains("country") || genre.contains("乡村") -> "乡村"
-            genre.contains("blues") || genre.contains("蓝调") -> "蓝调"
-            genre.contains("reggae") || genre.contains("雷鬼") -> "雷鬼"
-            genre.contains("soundtrack") || genre.contains("原声") || genre.contains("影视") -> "原声"
-            genre.contains("pop") || genre.contains("流行") -> "流行"
-            genre.isBlank() -> "未分类"
+            has("acg", "anime", "game", "动漫", "游戏", "二次元", "soundtrack", "原声", "影视") -> "ACG与影视"
+            // Before the folk/blues group, because "rhythm and blues" contains "blues".
+            has("r&b", "rnb", "rhythm and blues", "节奏布鲁斯", "灵魂乐") -> "流行"
+            has("hip hop", "rap", "嘻哈", "说唱") -> "说唱"
+            has("classical", "古典", "交响", "jazz", "爵士") -> "古典与爵士"
+            has("metal", "金属", "rock", "摇滚") -> "摇滚"
+            has("electronic", "edm", "dance", "house", "techno", "trance", "电子", "舞曲") -> "电子"
+            has("folk", "民谣", "country", "乡村", "blues", "蓝调") -> "民谣"
+            has("pop", "soul", "流行") -> "流行"
             else -> "其他"
         }
     }
