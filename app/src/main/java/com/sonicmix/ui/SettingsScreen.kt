@@ -394,7 +394,7 @@ if (settingsPage == "about") {
                                 listOf(
                                     "genre" to ("按流派" to "根据歌曲标签中的 Genre 分类；缺少流派信息放入未分类"),
                                     "album" to ("按专辑" to "按专辑名称归档；没有专辑信息放入未分类专辑"),
-                                    "language" to ("按语言" to "根据曲名、歌手和专辑文字判断中文、英文或其他外语")
+                                    "language" to ("按语言" to "优先读取音频语言标签，并辅助识别中文、英文、日文、韩文、法文、德文和西班牙文；无法判断放入未知语言")
                                 ).forEach { (value, option) ->
                                     Row(
                                         Modifier.fillMaxWidth().clickable {
