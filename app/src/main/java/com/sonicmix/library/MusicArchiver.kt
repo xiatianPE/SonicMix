@@ -6,6 +6,7 @@ import android.media.MediaScannerConnection
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
@@ -26,7 +27,8 @@ object MusicArchiver {
         tracks: List<Track>,
         destinationTreeUri: Uri,
         rootFolderName: String,
-        excludeSystemRecordings: Boolean = true
+        excludeSystemRecordings: Boolean = true,
+        categoryMode: String = CATEGORY_GENRE
     ): Result {
         require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             "当前 Android 版本不支持安全的文件移动归档"
@@ -56,13 +58,9 @@ object MusicArchiver {
         } else {
             findOrCreateDirectory(resolver, targetRoot, safeName)
         }
-        val musicDirectory = findOrCreateDirectory(resolver, archiveRoot, "Music")
         val unrecognizedDirectory = findOrCreateDirectory(resolver, archiveRoot, "未识别")
         val archiveRootPath = documentIdToPath(DocumentsContract.getDocumentId(archiveRoot))
-        val existingNamesByDirectory = mutableMapOf(
-            musicDirectory to childNames(resolver, musicDirectory).toMutableSet(),
-            unrecognizedDirectory to childNames(resolver, unrecognizedDirectory).toMutableSet()
-        )
+        val existingNamesByDirectory = mutableMapOf<String, MutableSet<String>>()
 
         var moved = 0
         var skipped = 0
@@ -90,9 +88,12 @@ object MusicArchiver {
                 val targetDirectory = if (classification == TrackClassification.UNRECOGNIZED) {
                     unrecognizedDirectory
                 } else {
-                    musicDirectory
+                    categoryDirectory(context, resolver, archiveRoot, track, categoryMode)
                 }
-                val existingNames = existingNamesByDirectory.getValue(targetDirectory)
+                val targetDirectoryId = DocumentsContract.getDocumentId(targetDirectory)
+                val existingNames = existingNamesByDirectory.getOrPut(targetDirectoryId) {
+                    childNames(resolver, targetDirectory).toMutableSet()
+                }
                 if (existingNames.any { it.equals(source.name, ignoreCase = true) }) {
                     skipped++
                     errors += "${track.title}：目标已有同名文件 ${source.name}"
@@ -126,6 +127,57 @@ object MusicArchiver {
             MediaScannerConnection.scanFile(context, rescanPaths.toTypedArray(), null, null)
         }
         return Result(moved, skipped, errors.take(30), archiveRootPath)
+    }
+
+    const val CATEGORY_GENRE = "genre"
+    const val CATEGORY_ALBUM = "album"
+    const val CATEGORY_LANGUAGE = "language"
+
+    private fun categoryDirectory(
+        context: Context,
+        resolver: ContentResolver,
+        archiveRoot: Uri,
+        track: Track,
+        mode: String
+    ): Uri {
+        val folder = when (mode) {
+            CATEGORY_ALBUM -> safeFolderName(track.album.takeIf { it.isNotBlank() } ?: "未分类专辑")
+            CATEGORY_LANGUAGE -> languageFolder(track)
+            else -> genreFolder(context, track)
+        }
+        return findOrCreateDirectory(resolver, archiveRoot, folder)
+    }
+
+    private fun genreFolder(context: Context, track: Track): String {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, track.uri)
+            safeFolderName(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
+                ?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() } ?: "未分类")
+        } catch (_: Exception) {
+            "未分类"
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun languageFolder(track: Track): String {
+        val text = listOf(track.title, track.artist, track.album).joinToString(" ")
+        val chinese = text.count { it in '\u4E00'..'\u9FFF' }
+        val latin = text.count { it in 'A'..'Z' || it in 'a'..'z' }
+        val otherLetters = text.count { Character.isLetter(it) } - chinese - latin
+        return when {
+            chinese > 0 && chinese >= latin && chinese >= otherLetters -> "中文"
+            latin > 0 && latin >= otherLetters -> "英文"
+            otherLetters > 0 -> "其他外语"
+            else -> "未分类"
+        }
+    }
+
+    private fun safeFolderName(value: String): String {
+        val cleaned = value.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim('.', ' ')
+        return cleaned.take(80).ifBlank { "未分类" }
     }
 
     private enum class TrackClassification {
