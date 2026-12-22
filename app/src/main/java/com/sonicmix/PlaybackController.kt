@@ -797,7 +797,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         analysisCoordinator.scheduleBpmAnalysis(snapshot, forceReanalyze = true)
     }
 
-    override fun archiveMusic(destinationTreeUri: String, rootFolderName: String) {
+    override fun archiveMusic(destinationTreeUri: String) {
         if (archiveJob?.isActive == true) {
             status = "歌曲归档正在进行"
             publishPlayerState()
@@ -821,7 +821,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     val categoryMode = archivePreferences.getString("archive_category_mode", MusicArchiver.CATEGORY_GENRE)
                         ?: MusicArchiver.CATEGORY_GENRE
                     MusicArchiver.archive(
-                        ctx, snapshot, Uri.parse(destinationTreeUri), rootFolderName,
+                        ctx, snapshot, Uri.parse(destinationTreeUri),
                         excludeSystemRecordings = excludeRecordings,
                         categoryMode = categoryMode
                     )
