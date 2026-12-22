@@ -46,7 +46,16 @@ object MusicArchiver {
             DocumentsContract.getTreeDocumentId(destinationTreeUri)
         )
         val targetVolume = volumeOfDocumentId(DocumentsContract.getDocumentId(targetRoot))
-        val archiveRoot = findOrCreateDirectory(resolver, targetRoot, safeName)
+        // If the user picked a folder that already has the configured total
+        // directory name (e.g. /音乐 and rootFolderName == 音乐), use it as
+        // the archive root instead of creating /音乐/音乐.
+        val selectedFolderName = DocumentsContract.getDocumentId(targetRoot)
+            .substringAfterLast('/')
+        val archiveRoot = if (selectedFolderName.equals(safeName, ignoreCase = true)) {
+            targetRoot
+        } else {
+            findOrCreateDirectory(resolver, targetRoot, safeName)
+        }
         val musicDirectory = findOrCreateDirectory(resolver, archiveRoot, "Music")
         val unrecognizedDirectory = findOrCreateDirectory(resolver, archiveRoot, "未识别")
         val archiveRootPath = documentIdToPath(DocumentsContract.getDocumentId(archiveRoot))
