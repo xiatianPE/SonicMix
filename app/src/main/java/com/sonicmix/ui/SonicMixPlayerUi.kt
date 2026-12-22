@@ -1,5 +1,10 @@
 package com.sonicmix.ui
 
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Person
 import android.content.Context
 import android.content.Intent
 import android.provider.DocumentsContract
@@ -13,6 +18,8 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaExtractor
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -189,6 +196,7 @@ fun SonicMixPlayerUi(
     onRetryAudioOutput: () -> Unit,
     onRefresh: () -> Unit,
     onAnalyzeBpm: () -> Unit,
+    onArchiveMusic: (String) -> Unit,
 ) {
     // 页面 / 覆盖层状态集中在 OverlayState；下面用属性委托保留原来的局部变量名，读写点无需改动。
     val ui = rememberOverlayState()
@@ -206,6 +214,12 @@ fun SonicMixPlayerUi(
     val playerHazeState = remember { HazeState() } // 播放页自己的 Haze 源：右上角面板的液态玻璃从这里取背景
     val libraryListState = rememberLazyListState() // 提到 key 外面，重建列表时滚动位置不丢
     var librarySortAscending by rememberSaveable { mutableStateOf(true) }
+    val sortContext = LocalContext.current
+    var librarySortMode by remember {
+        mutableStateOf(sortContext.getSharedPreferences("sonicmix_library_settings", android.content.Context.MODE_PRIVATE)
+            .getString("library_sort_mode", "title") ?: "title")
+    }
+    var librarySortMenu by remember { mutableStateOf(false) }
     var showLyrics by ui::showLyrics
     var showOutputDeviceMenu by remember { mutableStateOf(false) }
     var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE).getInt("out_device_id", -1)) }
@@ -226,6 +240,24 @@ fun SonicMixPlayerUi(
     }
     var includeShortAudio by remember(context) {
         mutableStateOf(libraryScanPreferences.getBoolean("include_short_audio", false))
+    }
+    var archiveDestinationTreeUri by remember(context) {
+        mutableStateOf(libraryScanPreferences.getString("archive_destination_tree_uri", null))
+    }
+    val archiveDestinationPath = remember(archiveDestinationTreeUri) {
+        if (archiveDestinationTreeUri.isNullOrBlank()) {
+            "尚未选择归档位置"
+        } else {
+            runCatching {
+                val treeUri = Uri.parse(archiveDestinationTreeUri)
+                val documentId = DocumentsContract.getTreeDocumentId(treeUri)
+                val separator = documentId.indexOf(':')
+                val volume = if (separator >= 0) documentId.substring(0, separator) else "primary"
+                val relative = if (separator >= 0) documentId.substring(separator + 1) else documentId
+                val root = if (volume.equals("primary", true)) "/storage/emulated/0" else "/storage/$volume"
+                listOf(root, relative).filter(String::isNotBlank).joinToString("/")
+            }.getOrDefault("已选择归档文件夹")
+        }
     }
     val lastScanAt = remember(status) { libraryScanPreferences.getLong("last_scan_at", 0L) }
     val lastScanDuration = remember(status) { libraryScanPreferences.getLong("last_scan_duration_ms", 0L) }
@@ -255,6 +287,20 @@ fun SonicMixPlayerUi(
         }
     }
     var lyricsReload by remember { mutableIntStateOf(0) }
+    val archiveDestinationPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+                archiveDestinationTreeUri = treeUri.toString()
+                libraryScanPreferences.edit().putString("archive_destination_tree_uri", treeUri.toString()).apply()
+            }.onFailure {
+                android.util.Log.e("SonicMixArchive", "Unable to retain archive destination permission", it)
+            }
+        }
+    }
     // 点「刷新歌词」时置 true：跳过预载与本地缓存，重新走一遍所有来源
     var lyricsForceRefresh by remember { mutableStateOf(false) }
     var lyricsRequestGeneration by remember { mutableIntStateOf(0) }
@@ -400,19 +446,36 @@ fun SonicMixPlayerUi(
             )
         }
     }
-    val filtered = remember(keyedTracks, query, librarySortAscending) {
+    val filtered = remember(keyedTracks, query, librarySortAscending, librarySortMode) {
         val source = if (query.isBlank()) keyedTracks else keyedTracks.filter { (track, _) ->
-            track.title.contains(query, true) || track.artist.contains(query, true)
+            track.title.contains(query, true) || track.artist.contains(query, true) ||
+                track.album.contains(query, true)
         }
-        val comparator = compareBy<Pair<Track, LibrarySortKey>> { it.second.section }
+        val byTitle = compareBy<Pair<Track, LibrarySortKey>> { it.second.section }
             .thenBy { it.second.title }
             .thenBy { it.second.artist }
+        val comparator = when (librarySortMode) {
+            "artist" -> compareBy<Pair<Track, LibrarySortKey>> {
+                LibraryIndexSections.indexOf(libraryIndexKey(it.first.artist))
+            }.thenBy { it.second.artist }.thenBy { it.second.title }
+            "recent" -> compareByDescending<Pair<Track, LibrarySortKey>> { it.first.modifiedTimeSec }
+                .thenBy { it.second.title }
+            "duration" -> compareBy<Pair<Track, LibrarySortKey>> { it.first.durationMs }
+                .thenBy { it.second.title }
+            else -> byTitle
+        }
         source.sortedWith(if (librarySortAscending) comparator else comparator.reversed()).map { it.first }
     }
     // 字母 → 列表中第一首的位置：索引条拖动时 O(1) 查表，不再每个触摸事件线性扫描整张曲库。
     val sectionFirstIndex = remember(filtered) {
         HashMap<String, Int>(64).also { map ->
-            filtered.forEachIndexed { index, track -> map.putIfAbsent(libraryIndexKey(track.title), index) }
+            // 字母索引只在按标题 / 歌手排序时有意义
+            if (librarySortMode == "title" || librarySortMode == "artist") {
+                filtered.forEachIndexed { index, track ->
+                    val value = if (librarySortMode == "artist") track.artist else track.title
+                    map.putIfAbsent(libraryIndexKey(value), index)
+                }
+            }
         }
     }
     // 索引必须与当前列表的实际排序一致；降序时数字/符号分组也会随列表移动。
@@ -511,6 +574,8 @@ fun SonicMixPlayerUi(
     }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showBrowser by rememberSaveable { mutableStateOf(false) }
+    // 资料库的分类 / 详情 / 滚动位置放在外层：界面节点重建时不丢
+    val browserState = rememberLibraryBrowserState()
     // 非空 = 切换胶囊正在显示
     var switchAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     LaunchedEffect(libraryListState.isScrollInProgress) {
@@ -643,7 +708,8 @@ fun SonicMixPlayerUi(
                 }
                 }
                 // 固定在顶部的导航层：列表从其下方滚动，毛玻璃实时模糊背后的曲目内容。
-                if (!showBrowser && !showSearch) {
+                if (!showBrowser) {
+                    key(showSearch, current != null) {
                     Box(
                         Modifier.align(Alignment.TopCenter)
                             .fillMaxWidth()
@@ -660,73 +726,128 @@ fun SonicMixPlayerUi(
                                 Box(Modifier.weight(1f)) {
                                     LibrarySwitchLabel("曲库 · ${filtered.size} 首", onClick = { switchAnchor = it })
                                 }
-                                Text(if (librarySortAscending) "A↓" else "Z↑", color = TextMain,
-                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.clip(CircleShape).clickable {
-                                        librarySortAscending = !librarySortAscending
-                                        uiScope.launch { libraryListState.animateScrollToItem(0) }
-                                    }.padding(horizontal = 12.dp, vertical = 7.dp))
+                                androidx.compose.material3.Icon(Icons.Rounded.Shuffle, "随机播放", tint = TextMain,
+                                    modifier = Modifier.clip(CircleShape)
+                                        .clickable(enabled = filtered.isNotEmpty()) {
+                                            onPlayPlaylist(filtered.mapNotNull { indexById[it.id] }.shuffled())
+                                        }.padding(horizontal = 10.dp, vertical = 5.dp).size(20.dp))
+                                Box {
+                                    val sortOptions = listOf(
+                                        "title" to "标题", "artist" to "歌手",
+                                        "recent" to "最近更新", "duration" to "时长",
+                                    )
+                                    val sortLabel = sortOptions.firstOrNull { it.first == librarySortMode }?.second ?: "标题"
+                                    Text(sortLabel + if (librarySortAscending) " ↓" else " ↑", color = TextMain,
+                                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clip(CircleShape).clickable { librarySortMenu = true }
+                                            .padding(horizontal = 10.dp, vertical = 7.dp))
+                                    androidx.compose.material3.DropdownMenu(
+                                        expanded = librarySortMenu,
+                                        onDismissRequest = { librarySortMenu = false },
+                                    ) {
+                                        sortOptions.forEach { (mode, name) ->
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                // 再点一次当前项即倒序
+                                                text = { Text(if (mode == librarySortMode) "$name ✓" else name) },
+                                                leadingIcon = {
+                                                    androidx.compose.material3.Icon(
+                                                        when (mode) {
+                                                            "artist" -> Icons.Rounded.Person
+                                                            "recent" -> Icons.Rounded.History
+                                                            "duration" -> Icons.Rounded.Schedule
+                                                            else -> Icons.Rounded.SortByAlpha
+                                                        }, null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    librarySortAscending = if (mode == librarySortMode) !librarySortAscending else true
+                                                    librarySortMode = mode
+                                                    libraryScanPreferences.edit().putString("library_sort_mode", mode).apply()
+                                                    librarySortMenu = false
+                                                    uiScope.launch { libraryListState.scrollToItem(0) }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
+                    }
                 }
-                if (availableLibrarySections.isNotEmpty() && !showSearch) {
-                    Box(
+                if (availableLibrarySections.isNotEmpty() && !showBrowser) {
+                    // 没在拖动时，高亮跟随列表当前最上面那首所在的分组
+                    val scrolledSection by remember(sectionFirstIndex, status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
+                        derivedStateOf {
+                            // 列表第 0 项是输出异常提示位，歌曲从第 1 项开始
+                            val first = (libraryListState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+                            availableLibrarySections.lastOrNull { (sectionFirstIndex[it] ?: 0) <= first }
+                        }
+                    }
+                    val imeBottom = if (showSearch) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
+                    BoxWithConstraints(
                         Modifier.align(Alignment.CenterEnd)
-                            .padding(end = 2.dp, top = 86.dp, bottom = 112.dp)
+                            .padding(end = 2.dp, top = statusTop + 92.dp, bottom = 112.dp + imeBottom)
                             .width(18.dp)
-                            .fillMaxHeight()
-                            .pointerInput(availableLibrarySections, status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
-                                var lastSection = -1
-                                val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
-                                fun selectSection(y: Float) {
-                                    activeLibraryIndexY = y
-                                    val sectionIndex = (y / size.height * availableLibrarySections.size)
-                                        .toInt().coerceIn(availableLibrarySections.indices)
-                                    if (sectionIndex == lastSection) return
-                                    lastSection = sectionIndex
-                                    val section = availableLibrarySections[sectionIndex]
-                                    activeLibrarySection = section
-                                    val target = sectionFirstIndex[section] ?: return
-                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    libraryListState.requestScrollToItem(1 + target)
-                                }
-                                detectVerticalDragGestures(
-                                    onDragStart = { offset ->
-                                        lastSection = -1
-                                        selectSection(offset.y)
-                                    },
-                                    onDragEnd = { activeLibrarySection = null },
-                                    onDragCancel = { activeLibrarySection = null },
-                                ) { change, _ ->
-                                    change.consume()
-                                    selectSection(change.position.y)
-                                }
-                            },
+                            .fillMaxHeight(),
                     ) {
-                        Column(
-                            Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            availableLibrarySections.forEach { section ->
-                                Text(
-                                    section,
-                                    color = if (activeLibrarySection == section) DeckA else Muted,
-                                    fontWeight = if (activeLibrarySection == section) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 9.sp,
-                                    lineHeight = 10.sp,
-                                    modifier = Modifier.clickable {
-                                        activeLibrarySection = section
-                                        val target = sectionFirstIndex[section] ?: -1
-                                        if (target >= 0) {
-                                            val statusHeaderCount = if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) 1 else 0
-                                            uiScope.launch {
-                                                libraryListState.animateScrollToItem(1 + target)
-                                            }
+                        // 绘制和触摸换算共用同一套格子高度，手指下的字母就是跳转的字母
+                        val count = availableLibrarySections.size
+                        val slot = minOf(14.dp, maxHeight / count)
+                        val letterSize = with(LocalDensity.current) { minOf(9.sp.toPx(), slot.toPx() * .85f).toSp() }
+                        val top = (maxHeight - slot * count) / 2
+                        Box(
+                            Modifier.fillMaxSize()
+                                .pointerInput(sectionFirstIndex, slot, top) {
+                                    awaitEachGesture {
+                                        var lastSection = -1
+                                        fun selectSection(y: Float) {
+                                            val sectionIndex = ((y - top.toPx()) / slot.toPx())
+                                                .toInt().coerceIn(availableLibrarySections.indices)
+                                            if (sectionIndex == lastSection) return
+                                            lastSection = sectionIndex
+                                            val section = availableLibrarySections[sectionIndex]
+                                            activeLibrarySection = section
+                                            activeLibraryIndexY = top.toPx() + slot.toPx() * (sectionIndex + .5f)
+                                            val target = sectionFirstIndex[section] ?: return
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            libraryListState.requestScrollToItem(1 + target)
                                         }
-                                    }.padding(vertical = 1.dp),
-                                )
+                                        // 点按和拖动走同一条路径
+                                        val down = awaitFirstDown()
+                                        down.consume()
+                                        try {
+                                            selectSection(down.position.y)
+                                            while (true) {
+                                                val change = awaitPointerEvent().changes
+                                                    .firstOrNull { it.id == down.id } ?: break
+                                                if (!change.pressed) break
+                                                change.consume()
+                                                selectSection(change.position.y)
+                                            }
+                                        } finally {
+                                            activeLibrarySection = null
+                                        }
+                                    }
+                                },
+                        ) {
+                            Column(
+                                Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                val highlighted = activeLibrarySection ?: scrolledSection
+                                availableLibrarySections.forEach { section ->
+                                    Box(Modifier.height(slot), contentAlignment = Alignment.Center) {
+                                        Text(
+                                            section,
+                                            color = if (highlighted == section) DeckA else Muted,
+                                            fontWeight = if (highlighted == section) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = letterSize,
+                                            lineHeight = letterSize,
+                                        )
+                                    }
+                                }
                             }
                         }
                         AnimatedVisibility(
@@ -761,11 +882,16 @@ fun SonicMixPlayerUi(
                             }
                         }
                     }
-                    }
                 }
                 // 资料库画在悬浮栏之下，底部三个控件保持原样可用
-                if (showBrowser && !showSearch && !showNowPlaying && !showSettings) {
+                // 搜索 / 播放页 / 设置打开时资料库保持在原地（覆盖层盖在上面），返回后仍是资料库。
+                // 与 Haze 源同批重建；浏览状态在 browserState 里，重建不丢。
+                if (showBrowser) {
+                    key(showSearch, current != null) {
                     LibraryBrowser(
+                        state = browserState,
+                        searchQuery = if (showSearch) query else null,
+                        backEnabled = !ui.hasOverlay && !showQueue && !showOutputDeviceMenu,
                         tracks = tracks,
                         currentId = current?.id,
                         bpmById = bpmState.value,
@@ -775,9 +901,11 @@ fun SonicMixPlayerUi(
                         hazeState = hazeState,
                         onScrollStarted = { switchAnchor = null },
                         modifier = Modifier.hazeSource(state = hazeState).ambientBackground(
-                            animate = flowMotion, plain = !flowMotion,
+                            animate = flowMotion && !libraryBackdropIdle,
+                            plain = !flowMotion || libraryBackdropIdle,
                         ),
                     )
+                    }
                 }
                 switchAnchor?.let { anchor ->
                     LibrarySwitchCapsule(
@@ -1299,6 +1427,15 @@ fun SonicMixPlayerUi(
                     libraryScanPreferences.edit().putBoolean("include_short_audio", enabled).apply()
                 },
                 onPickFolder = { folderPicker.launch(null) },
+                archiveDestinationSelected = !archiveDestinationTreeUri.isNullOrBlank(),
+                archiveDestinationPath = archiveDestinationPath,
+                status = status,
+                onPickArchiveDestination = { archiveDestinationPicker.launch(null) },
+                onStartArchive = {
+                    archiveDestinationTreeUri?.let { destination ->
+                        onArchiveMusic(destination)
+                    }
+                },
                 bpmAnalysisRunning = bpmAnalysisRunning,
                 bpmAnalysisDone = bpmAnalysisDone,
                 bpmAnalysisTotal = bpmAnalysisTotal,

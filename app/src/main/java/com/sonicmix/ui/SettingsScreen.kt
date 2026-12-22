@@ -30,6 +30,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonicmix.library.Track
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import com.sonicmix.library.MusicArchiver
 import com.sonicmix.library.LyricsRepository
 import com.sonicmix.library.LyricsSourceMode
 import com.sonicmix.playback.DecoderCatalog
@@ -63,6 +67,11 @@ internal fun SharedTransitionScope.SettingsScreen(
     includeShortAudio: Boolean,
     onIncludeShortAudioChange: (Boolean) -> Unit,
     onPickFolder: () -> Unit,
+    archiveDestinationSelected: Boolean,
+    archiveDestinationPath: String,
+    status: String,
+    onPickArchiveDestination: () -> Unit,
+    onStartArchive: () -> Unit,
     bpmAnalysisRunning: Boolean,
     bpmAnalysisDone: Int,
     bpmAnalysisTotal: Int,
@@ -76,6 +85,24 @@ internal fun SharedTransitionScope.SettingsScreen(
     outputEngineStatus: () -> String,
 ) {
     val context = LocalContext.current
+    var showArchiveConfirm by remember { mutableStateOf(false) }
+    var showUndoConfirm by remember { mutableStateOf(false) }
+    var archivePreview by remember { mutableStateOf<MusicArchiver.Result?>(null) }
+    var archiveBusy by remember { mutableStateOf<String?>(null) }
+    var archiveMessage by remember { mutableStateOf<String?>(null) }
+    val archiveScope = rememberCoroutineScope()
+    var excludeSystemRecordings by remember(context) {
+        mutableStateOf(
+            context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                .getBoolean("archive_exclude_system_recordings", true)
+        )
+    }
+    var archiveCategoryMode by remember(context) {
+        mutableStateOf(
+            context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                .getString("archive_category_mode", "genre") ?: "genre"
+        )
+    }
     val current = currentSong
     val flowMode = settingsUiState.flowMode
     val flowMotion = flowMode.animatesOnHome
@@ -176,7 +203,16 @@ internal fun SharedTransitionScope.SettingsScreen(
                             SurfacePanel(Modifier.fillMaxWidth()) {
                                 categories.forEachIndexed { index, (key, details) ->
                                     val (title, description, iconKey) = details
-                                    val accent = DeckA
+                                    // 每个分类固定一种颜色，不跟随系统莫奈取色
+                                    val accent = when (key) {
+                                        "library" -> Color(0xFFF59E0B)
+                                        "appearance" -> Color(0xFFEC4899)
+                                        "lyrics" -> Color(0xFF8B5CF6)
+                                        "audio" -> Color(0xFF3B82F6)
+                                        "decoder" -> Color(0xFF10B981)
+                                        "diagnostics" -> Color(0xFFEF4444)
+                                        else -> Color(0xFF06B6D4)
+                                    }
                                     Row(
                                         Modifier.fillMaxWidth()
                                             .clickable { onSettingsPageChange(key) }
@@ -270,6 +306,11 @@ if (settingsPage == "about") {
                                     SettingsTitle(SettingsIcons.Scan, "曲库扫描结果")
                                     Text("当前曲库 ${tracks.size} 首 · 上次扫描 ${lastScanCount} 首", color = Muted, fontSize = 11.sp)
                                     Text(
+                                        "新增 ${context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE).getInt("last_scan_added", 0)} · 移除 ${context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE).getInt("last_scan_removed", 0)}",
+                                        color = Muted,
+                                        fontSize = 11.sp
+                                    )
+                                    Text(
                                         if (lastScanAt > 0L) "时间：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(lastScanAt))} · 耗时：${lastScanDuration / 1000.0}s"
                                         else "尚无扫描记录",
                                         color = Muted,
@@ -341,6 +382,195 @@ if (settingsPage == "about") {
                                 color = Muted,
                                 fontSize = 12.sp,
                                 lineHeight = 14.sp
+                            )
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            SettingsTitle(SettingsIcons.Archive, "歌曲归档整理")
+                            Text(
+                                "将分散目录中的歌曲直接移动到统一目录，不额外复制整首音乐文件；识别到的系统录音会自动排除。",
+                                color = Muted,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            SettingsSwitchRow(
+                                icon = SettingsIcons.Recording,
+                                title = "排除系统录音",
+                                description = "自动跳过录音机、通话录音等常见录音目录和录音文件，默认开启",
+                                checked = excludeSystemRecordings,
+                                onCheckedChange = { enabled ->
+                                    excludeSystemRecordings = enabled
+                                    context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                                        .edit().putBoolean("archive_exclude_system_recordings", enabled).apply()
+                                }
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            val categoryOptions = listOf(
+                                "none" to ("不分类" to "不按类别建子文件夹；有歌词的歌曲仍会单独建一个文件夹"),
+                                "genre" to ("按流派" to "分为流行、说唱、摇滚、电子、民谣、古典与爵士、ACG与影视；其余放入其他"),
+                                "album" to ("按专辑" to "按专辑名称归档；没有专辑信息放入未分类专辑"),
+                                "language" to ("按语言" to "优先按歌词判断；没有歌词时参考语言标签和歌名；无法判断放入未知语言")
+                            )
+                            val selectedCategory = categoryOptions.firstOrNull { it.first == archiveCategoryMode }?.second
+                                ?: categoryOptions[1].second
+                            SettingsDropdownRow(
+                                title = "子目录分类",
+                                selectedLabel = selectedCategory.first,
+                                options = categoryOptions.map { it.first to it.second.first },
+                                onSelected = { value ->
+                                    archiveCategoryMode = value
+                                    context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                                        .edit().putString("archive_category_mode", value).apply()
+                                }
+                            )
+                            Text(selectedCategory.second, color = Muted, fontSize = 11.sp, lineHeight = 14.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (archiveDestinationSelected) archiveDestinationPath
+                                        else "尚未选择归档位置",
+                                        color = Muted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                TextButton(onClick = onPickArchiveDestination) {
+                                    Text(if (archiveDestinationSelected) "更改位置" else "选择位置")
+                                }
+                            }
+                            if (status.startsWith("正在分类歌曲 · ")) {
+                                val progressParts = status.substringAfter("·").trim().split("/")
+                                val completed = progressParts.getOrNull(0)?.toIntOrNull() ?: 0
+                                val total = progressParts.getOrNull(1)?.toIntOrNull() ?: 0
+                                val progress = if (total > 0) (completed.toFloat() / total).coerceIn(0f, 1f) else 0f
+                                Spacer(Modifier.height(8.dp))
+                                Text("正在分类：$completed / $total 首（${(progress * 100).toInt()}%）",
+                                    color = DeckB, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Hairline)) {
+                                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(DeckA))
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    if (allFilesAccess) {
+                                        archiveBusy = "正在生成预览…"
+                                        archiveMessage = null
+                                        archiveScope.launch {
+                                            runCatching {
+                                                withContext(Dispatchers.IO) {
+                                                    val treeUri = context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                                                        .getString("archive_destination_tree_uri", null)
+                                                    MusicArchiver.archive(
+                                                        context, tracks.toList(), Uri.parse(treeUri),
+                                                        excludeSystemRecordings = excludeSystemRecordings,
+                                                        categoryMode = archiveCategoryMode,
+                                                        dryRun = true,
+                                                        onProgress = { done, total ->
+                                                            archiveBusy = "正在生成预览… $done/$total"
+                                                        },
+                                                    )
+                                                }
+                                            }.onSuccess {
+                                                archivePreview = it
+                                                showArchiveConfirm = true
+                                            }.onFailure { archiveMessage = "预览失败：${it.message}" }
+                                            archiveBusy = null
+                                        }
+                                    }
+                                    else runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(
+                                                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                Uri.parse("package:${context.packageName}")
+                                            )
+                                        )
+                                    }.onFailure {
+                                        runCatching {
+                                            context.startActivity(
+                                                android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                            )
+                                        }
+                                    }
+                                },
+                                enabled = tracks.isNotEmpty() && archiveDestinationSelected && archiveBusy == null &&
+                                    !status.startsWith("正在分类歌曲"),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(archiveBusy ?: if (allFilesAccess) "预览归档 · ${tracks.size} 首" else "先授予「所有文件访问权限」")
+                            }
+                            Text(
+                                "系统录音目录及明显带有录音标记的文件会自动排除；有同名歌词文件的歌曲会和歌词一起放进单独的文件夹，重名时自动加序号；仅支持同一存储卷内移动，跨卷或权限不足的文件会跳过，不覆盖文件，也不会删除未成功移动的原文件。",
+                                color = Muted,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                        val undoCount = remember(status, archiveMessage, archiveBusy) { MusicArchiver.undoableCount(context) }
+                        if (undoCount > 0 && allFilesAccess) {
+                            TextButton(
+                                onClick = { showUndoConfirm = true },
+                                enabled = archiveBusy == null && !status.startsWith("正在分类歌曲"),
+                            ) {
+                                Icon(Icons.Rounded.Undo, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("撤销上次归档（$undoCount 个文件）")
+                            }
+                        }
+                        archiveMessage?.let { Text(it, color = Muted, fontSize = 12.sp) }
+                        val preview = archivePreview
+                        if (showArchiveConfirm && preview != null) {
+                            AlertDialog(
+                                onDismissRequest = { showArchiveConfirm = false },
+                                title = { Text("将移动 ${preview.planned.size} 首") },
+                                text = {
+                                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                                        Text(
+                                            "跳过 ${preview.skipped} 首 · 原本已归位 ${preview.alreadyInPlace} 首。重名文件会自动加序号。",
+                                            fontSize = 13.sp,
+                                        )
+                                        preview.planned.take(200).forEach { Text(it, fontSize = 12.sp) }
+                                        if (preview.planned.size > 200) Text("另有 ${preview.planned.size - 200} 首未列出", fontSize = 12.sp)
+                                        preview.errors.forEach { Text("跳过：$it", color = Muted, fontSize = 12.sp) }
+                                    }
+                                },
+                                confirmButton = {
+                                    TextButton(
+                                        onClick = {
+                                            showArchiveConfirm = false
+                                            onStartArchive()
+                                        },
+                                        enabled = preview.planned.isNotEmpty(),
+                                    ) { Text("确认移动") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showArchiveConfirm = false }) { Text("取消") }
+                                }
+                            )
+                        }
+                        if (showUndoConfirm) {
+                            AlertDialog(
+                                onDismissRequest = { showUndoConfirm = false },
+                                title = { Text("撤销上次归档？") },
+                                text = { Text("将把上次移动的 $undoCount 个文件（含歌词）移回原位置，不覆盖已有文件。") },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        showUndoConfirm = false
+                                        archiveBusy = "正在撤销…"
+                                        archiveScope.launch {
+                                            val (restored, failed) = withContext(Dispatchers.IO) { MusicArchiver.undo(context) }
+                                            archiveMessage = "已移回 $restored 个文件" +
+                                                if (failed > 0) "，$failed 个未能移回" else ""
+                                            archiveBusy = null
+                                            kotlinx.coroutines.delay(800L)
+                                            onRefresh()
+                                        }
+                                    }) { Text("撤销归档") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showUndoConfirm = false }) { Text("取消") }
+                                }
                             )
                         }
                         Spacer(Modifier.height(24.dp))
@@ -682,40 +912,33 @@ if (settingsPage == "about") {
                         }
                         Spacer(Modifier.height(24.dp))
                         var showRunLog by remember { mutableStateOf(false) }
-                        var runLogText by remember { mutableStateOf("") }
-                        val logContext = LocalContext.current
-                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
-                            SettingsTitle(SettingsIcons.Log, "运行日志")
-                            Text("记录输出路由、缓冲、欠载（卡顿）等信息。卡顿时打开查看，或复制后发给开发者排查。", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { runLogText = com.sonicmix.AppLog.dump(); showRunLog = true }) { Text("查看") }
-                                TextButton(onClick = {
-                                    val cm = logContext.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("SonicMix log", com.sonicmix.AppLog.dump()))
-                                    android.widget.Toast.makeText(logContext, "日志已复制", android.widget.Toast.LENGTH_SHORT).show()
-                                }) { Text("复制全部") }
-                                TextButton(onClick = { com.sonicmix.AppLog.clear(); runLogText = "" }) { Text("清空") }
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp, onClick = { showRunLog = true }) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                    SettingsTitle(SettingsIcons.Log, "运行日志")
+                                    Text("终端样式查看，支持单条复制和导出文件", color = Muted, fontSize = 11.sp)
+                                }
+                                Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
                             }
                         }
-                        if (showRunLog) {
-                            AlertDialog(
-                                onDismissRequest = { showRunLog = false },
-                                confirmButton = { TextButton(onClick = { showRunLog = false }) { Text("关闭") } },
-                                title = { Text("运行日志") },
-                                text = {
-                                    androidx.compose.foundation.text.selection.SelectionContainer {
-                                        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                                            Text(
-                                                runLogText.ifEmpty { "（暂无日志）" },
-                                                fontSize = 12.sp, lineHeight = 12.sp,
-                                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
-                                            )
-                                        }
-                                    }
+                        Spacer(Modifier.height(8.dp))
+                        var logEnabled by remember { mutableStateOf(com.sonicmix.AppLog.enabled) }
+                        val logContext = LocalContext.current
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.EditNote, null, tint = if (logEnabled) DeckA else Muted,
+                                    modifier = Modifier.padding(end = 12.dp).size(24.dp))
+                                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("记录运行日志", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Text("关闭后只记录崩溃信息，已有日志保留", color = Muted, fontSize = 11.sp)
                                 }
-                            )
+                                Switch(checked = logEnabled, onCheckedChange = {
+                                    logEnabled = it
+                                    com.sonicmix.AppLog.setEnabled(logContext, it)
+                                })
+                            }
                         }
+                        if (showRunLog) TerminalLogDialog(onDismiss = { showRunLog = false })
                         Spacer(Modifier.height(24.dp))
                         
                         }
