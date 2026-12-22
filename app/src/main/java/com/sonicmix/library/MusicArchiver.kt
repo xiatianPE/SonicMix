@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.util.Log
+import java.util.Locale
 
 /**
  * Moves existing audio documents into one user-selected archive directory.
@@ -109,7 +110,7 @@ object MusicArchiver {
      * left untouched; this does not change library scanning or playback.
      */
     private fun isLikelySystemRecording(pathValue: String, title: String): Boolean {
-        val path = pathValue.replace('\\\\', '/').lowercase(Locale.ROOT)
+        val path = pathValue.replace('\\', '/').lowercase(Locale.ROOT)
         val segments = path.split('/').filter(String::isNotBlank)
         val recordingDirectories = setOf(
             "recordings", "recording", "recorder", "callrecordings", "call recordings",
