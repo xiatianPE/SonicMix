@@ -2,6 +2,7 @@ package com.sonicmix.library
 
 import android.content.ContentResolver
 import android.content.Context
+import org.json.JSONArray
 import android.media.MediaScannerConnection
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -24,7 +25,9 @@ import com.sonicmix.playback.DecoderCatalog
  */
 object MusicArchiver {
     data class Result(val moved: Int, val skipped: Int, val errors: List<String>, val destinationPath: String?,
-        val alreadyInPlace: Int = 0, val renamed: Int = 0)
+        val alreadyInPlace: Int = 0, val renamed: Int = 0,
+        /** Dry run only: "title → folder" for every song that would move. */
+        val planned: List<String> = emptyList())
 
     fun archive(
         context: Context,
@@ -32,7 +35,8 @@ object MusicArchiver {
         destinationTreeUri: Uri,
         excludeSystemRecordings: Boolean = true,
         categoryMode: String = CATEGORY_GENRE,
-        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
+        dryRun: Boolean = false
     ): Result {
         require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             "当前 Android 版本不支持安全的文件移动归档"
@@ -64,6 +68,17 @@ object MusicArchiver {
         val errors = mutableListOf<String>()
         val rescanPaths = mutableListOf<String>()
 
+        val rootId = DocumentsContract.getDocumentId(archiveRoot)
+        val planned = mutableListOf<String>()
+        // The journal of the previous run is replaced only once this run moves something.
+        var journalStarted = false
+        val record: (File, File) -> Unit = { from, to ->
+            if (!journalStarted) journalFile(context).delete()
+            journalStarted = true
+            val line = JSONArray(listOf(from.path, to.path, archiveRootPath.orEmpty())).toString()
+            journalFile(context).appendText(line + "\n")
+        }
+
         tracks.forEachIndexed { index, track ->
             try {
                 val classification = classifyTrack(context, track)
@@ -82,30 +97,40 @@ object MusicArchiver {
                     errors += "${track.title}：来源与目标不在同一存储卷，无法无副本移动"
                     return@forEachIndexed
                 }
-                val targetDirectory = if (categoryMode == CATEGORY_NONE) {
-                    archiveRoot
-                } else if (classification == TrackClassification.UNRECOGNIZED) {
-                    unrecognizedDirectory
-                } else {
-                    categoryDirectory(context, resolver, archiveRoot, track, categoryMode)
+                val folderName = when {
+                    categoryMode == CATEGORY_NONE -> null
+                    classification == TrackClassification.UNRECOGNIZED -> "未识别"
+                    else -> categoryFolderName(context, track, categoryMode)
                 }
-                val targetDirectoryId = DocumentsContract.getDocumentId(targetDirectory)
+                // A dry run only computes the folder; nothing is created.
+                val targetDirectory = if (dryRun) null else when {
+                    folderName == null -> archiveRoot
+                    classification == TrackClassification.UNRECOGNIZED -> unrecognizedDirectory
+                    else -> findOrCreateDirectory(resolver, archiveRoot, folderName)
+                }
+                val targetDirectoryId = targetDirectory?.let { DocumentsContract.getDocumentId(it) }
+                    ?: folderName?.let { childId(rootId, it) } ?: rootId
                 // Re-running the archive must not treat archived songs as name clashes.
                 // A song with lyrics belongs in its own folder: <target>/<song name>/.
                 val hasLyrics = directAccess && sidecarsOf(File(track.filePath)).isNotEmpty()
                 val expectedParentId = if (!hasLyrics) targetDirectoryId else {
-                    val separator = if (targetDirectoryId.endsWith(':')) "" else "/"
-                    targetDirectoryId + separator + File(source.name).nameWithoutExtension
+                    childId(targetDirectoryId, File(source.name).nameWithoutExtension)
                 }
                 if (source.parentDocumentId.equals(expectedParentId, ignoreCase = true)) {
                     alreadyInPlace++
+                    return@forEachIndexed
+                }
+                if (dryRun || targetDirectory == null) {
+                    val shown = documentIdToPath(expectedParentId).orEmpty()
+                        .removePrefix(archiveRootPath.orEmpty()).trim('/')
+                    planned += "${track.title} → ${shown.ifBlank { "归档文件夹" }}"
                     return@forEachIndexed
                 }
                 if (directAccess) {
                     val targetPath = documentIdToPath(targetDirectoryId)
                         ?: throw IllegalStateException("无法解析目标目录")
                     val sourceFile = File(track.filePath)
-                    val result = moveWithSidecars(sourceFile, File(targetPath))
+                    val result = moveWithSidecars(sourceFile, File(targetPath), record)
                     if (result == null) {
                         skipped++
                         errors += "${track.title}：移动失败，原文件已保留"
@@ -155,10 +180,84 @@ object MusicArchiver {
             }
         }
 
+        if (!dryRun && directAccess && archiveRootPath != null) {
+            deleteEmptyFolders(File(archiveRootPath), rescanPaths)
+        }
+
         if (rescanPaths.isNotEmpty()) {
             MediaScannerConnection.scanFile(context, rescanPaths.toTypedArray(), null, null)
         }
-        return Result(moved, skipped, errors.take(30), archiveRootPath, alreadyInPlace, renamed)
+        return Result(moved, skipped, errors.take(30), archiveRootPath, alreadyInPlace, renamed, planned)
+    }
+
+    private fun childId(parentId: String, name: String): String =
+        if (parentId.endsWith(':')) parentId + name else "$parentId/$name"
+
+    private fun journalFile(context: Context) = File(context.filesDir, "archive_journal.jsonl")
+
+    /** Number of files the last archive run moved and that can still be moved back. */
+    fun undoableCount(context: Context): Int =
+        journalFile(context).takeIf { it.isFile }?.readLines()?.count { it.isNotBlank() } ?: 0
+
+    /**
+     * Moves the files of the last archive run back, newest first, never overwriting.
+     * Entries that cannot be restored stay in the journal for another try.
+     */
+    fun undo(context: Context): Pair<Int, Int> {
+        val journal = journalFile(context)
+        if (!journal.isFile) return 0 to 0
+        var restored = 0
+        val failed = mutableListOf<String>()
+        val rescanPaths = mutableListOf<String>()
+        journal.readLines().filter { it.isNotBlank() }.asReversed().forEach { line ->
+            val moved = runCatching {
+                val entry = JSONArray(line)
+                val from = File(entry.getString(0))
+                val to = File(entry.getString(1))
+                val root = entry.getString(2).trimEnd('/') + "/"
+                from.parentFile?.mkdirs()
+                if (!to.isFile || from.exists() || !to.renameTo(from)) return@runCatching false
+                rescanPaths += from.path
+                rescanPaths += to.path
+                var folder = to.parentFile
+                while (folder != null && folder.path.startsWith(root, ignoreCase = true) && folder.delete()) {
+                    folder = folder.parentFile
+                }
+                true
+            }.getOrDefault(false)
+            if (moved) restored++ else failed += line
+        }
+        if (failed.isEmpty()) journal.delete()
+        else journal.writeText(failed.asReversed().joinToString("\n", postfix = "\n"))
+        if (rescanPaths.isNotEmpty()) {
+            MediaScannerConnection.scanFile(context, rescanPaths.toTypedArray(), null, null)
+        }
+        return restored to failed.size
+    }
+
+    private val OLD_GENRE_FOLDERS = listOf(
+        "ACG", "R&B", "嘻哈", "古典", "爵士", "金属", "乡村", "蓝调", "雷鬼", "原声", "未分类"
+    )
+
+    /**
+     * Removes folders inside [root] that this run emptied, plus empty folders
+     * left by the old genre names. File.delete() refuses non-empty directories,
+     * so nothing that still holds a file is ever removed, and [root] stays.
+     */
+    private fun deleteEmptyFolders(root: File, movedPaths: List<String>) {
+        val prefix = root.path.trimEnd('/') + "/"
+        movedPaths.forEach { path ->
+            var folder = File(path).parentFile
+            while (folder != null && folder.path.startsWith(prefix, ignoreCase = true) &&
+                folder.delete()
+            ) {
+                folder = folder.parentFile
+            }
+        }
+        OLD_GENRE_FOLDERS.forEach { name ->
+            val folder = File(root, name)
+            if (folder.isDirectory) folder.delete()
+        }
     }
 
     private val SIDECAR_SUFFIXES = listOf(
@@ -180,7 +279,11 @@ object MusicArchiver {
      * Clashes get a " (2)" style name. Returns the new audio file and the number
      * of lyrics files left behind, or null when the audio could not be moved.
      */
-    private fun moveWithSidecars(source: File, directory: File): Pair<File, Int>? {
+    private fun moveWithSidecars(
+        source: File,
+        directory: File,
+        onMoved: (File, File) -> Unit
+    ): Pair<File, Int>? {
         if (!source.isFile || !directory.isDirectory) return null
         val base = source.nameWithoutExtension
         val extension = source.name.removePrefix(base)
@@ -199,8 +302,12 @@ object MusicArchiver {
             if (folder != directory) folder.delete() // only succeeds while empty
             return null
         }
+        onMoved(source, target)
         val leftBehind = sidecars.count { (file, suffix) ->
-            !file.renameTo(File(folder, newBase + suffix))
+            val destination = File(folder, newBase + suffix)
+            val ok = file.renameTo(destination)
+            if (ok) onMoved(file, destination)
+            !ok
         }
         return target to leftBehind
     }
@@ -210,16 +317,10 @@ object MusicArchiver {
     const val CATEGORY_ALBUM = "album"
     const val CATEGORY_LANGUAGE = "language"
 
-    private fun categoryDirectory(
-        context: Context,
-        resolver: ContentResolver,
-        archiveRoot: Uri,
-        track: Track,
-        mode: String
-    ): Uri {
+    private fun categoryFolderName(context: Context, track: Track, mode: String): String =
         // Keep the archive flat: the selected category itself is the only
         // directory below the archive root. Never create category/subcategory.
-        val folderName = when (mode) {
+        when (mode) {
             CATEGORY_ALBUM -> {
                 val album = track.album.takeIf { it.isNotBlank() } ?: "未分类专辑"
                 val artist = track.artist.takeIf { it.isNotBlank() && it != "<unknown>" }
@@ -228,8 +329,6 @@ object MusicArchiver {
             CATEGORY_LANGUAGE -> languageFolder(context, track)
             else -> genreFolder(context, track)
         }
-        return findOrCreateDirectory(resolver, archiveRoot, folderName)
-    }
 
     private fun genreFolder(context: Context, track: Track): String {
         val retriever = MediaMetadataRetriever()
