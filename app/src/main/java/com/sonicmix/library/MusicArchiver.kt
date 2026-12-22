@@ -27,7 +27,7 @@ object MusicArchiver {
         }
         val safeName = rootFolderName.trim()
         require(safeName.isNotEmpty()) { "总目录名称不能为空" }
-        require(safeName !in setOf(".", "..") && safeName.none { it in "/\\\\:" }) {
+        require(safeName !in setOf(".", "..") && safeName.none { it in "/\\:" }) {
             "总目录名称不能包含路径分隔符"
         }
 
@@ -106,7 +106,7 @@ object MusicArchiver {
     )
 
     private fun sourceDocument(pathValue: String): SourceDocument? {
-        val path = pathValue.replace('\\\\', '/').trimEnd('/')
+        val path = pathValue.replace('\\', '/').trimEnd('/')
         val volume: String
         val relative: String
         when {
