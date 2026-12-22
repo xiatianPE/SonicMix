@@ -814,7 +814,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 status = "正在整理归档目录…"
                 publishPlayerState()
                 val result = withContext(Dispatchers.IO) {
-                    MusicArchiver.archive(ctx, snapshot, Uri.parse(destinationTreeUri), rootFolderName)
+                    val excludeRecordings = ctx.getSharedPreferences(
+                        "sonicmix_library_settings", Context.MODE_PRIVATE
+                    ).getBoolean("archive_exclude_system_recordings", true)
+                    MusicArchiver.archive(
+                        ctx, snapshot, Uri.parse(destinationTreeUri), rootFolderName,
+                        excludeSystemRecordings = excludeRecordings
+                    )
                 }
                 result.destinationPath?.let { destinationPath ->
                     val preferences = ctx.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
