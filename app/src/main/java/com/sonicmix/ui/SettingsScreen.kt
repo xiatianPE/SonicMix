@@ -388,36 +388,25 @@ if (settingsPage == "about") {
                                 }
                             )
                             Spacer(Modifier.height(12.dp))
-                            Text("子目录分类", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                listOf(
-                                    "genre" to ("按流派" to "根据歌曲标签中的 Genre 分类；缺少流派信息放入未分类"),
-                                    "album" to ("按专辑" to "按专辑名称归档；没有专辑信息放入未分类专辑"),
-                                    "language" to ("按语言" to "优先读取音频语言标签，并辅助识别中文、英文、日文、韩文、法文、德文和西班牙文；无法判断放入未知语言")
-                                ).forEach { (value, option) ->
-                                    Row(
-                                        Modifier.fillMaxWidth().clickable {
-                                            archiveCategoryMode = value
-                                            context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
-                                                .edit().putString("archive_category_mode", value).apply()
-                                        }.padding(vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        RadioButton(
-                                            selected = archiveCategoryMode == value,
-                                            onClick = {
-                                                archiveCategoryMode = value
-                                                context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
-                                                    .edit().putString("archive_category_mode", value).apply()
-                                            }
-                                        )
-                                        Column(Modifier.padding(start = 6.dp)) {
-                                            Text(option.first, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-                                            Text(option.second, fontSize = 11.sp, color = Muted, lineHeight = 14.sp)
-                                        }
-                                    }
+                            val categoryOptions = listOf(
+                                "none" to ("不分类" to "不按类别建子文件夹；有歌词的歌曲仍会单独建一个文件夹"),
+                                "genre" to ("按流派" to "分为流行、说唱、摇滚、电子、民谣、古典与爵士、ACG与影视；其余放入其他"),
+                                "album" to ("按专辑" to "按专辑名称归档；没有专辑信息放入未分类专辑"),
+                                "language" to ("按语言" to "优先读取音频语言标签，并辅助识别中文、英文、日文、韩文、法文、德文和西班牙文；无法判断放入未知语言")
+                            )
+                            val selectedCategory = categoryOptions.firstOrNull { it.first == archiveCategoryMode }?.second
+                                ?: categoryOptions[1].second
+                            SettingsDropdownRow(
+                                title = "子目录分类",
+                                selectedLabel = selectedCategory.first,
+                                options = categoryOptions.map { it.first to it.second.first },
+                                onSelected = { value ->
+                                    archiveCategoryMode = value
+                                    context.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+                                        .edit().putString("archive_category_mode", value).apply()
                                 }
-                            }
+                            )
+                            Text(selectedCategory.second, color = Muted, fontSize = 11.sp, lineHeight = 14.sp)
                             Spacer(Modifier.height(8.dp))
                             Spacer(Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -446,14 +435,30 @@ if (settingsPage == "about") {
                                 }
                             }
                             Button(
-                                onClick = { showArchiveConfirm = true },
+                                onClick = {
+                                    if (allFilesAccess) showArchiveConfirm = true
+                                    else runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(
+                                                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                                Uri.parse("package:${context.packageName}")
+                                            )
+                                        )
+                                    }.onFailure {
+                                        runCatching {
+                                            context.startActivity(
+                                                android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                            )
+                                        }
+                                    }
+                                },
                                 enabled = tracks.isNotEmpty() && archiveDestinationSelected,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("开始归档 · ${tracks.size} 首")
+                                Text(if (allFilesAccess) "开始归档 · ${tracks.size} 首" else "先授予「所有文件访问权限」")
                             }
                             Text(
-                                "系统录音目录及明显带有录音标记的文件会自动排除；仅支持同一存储卷内移动，跨卷、重名或权限不足的文件会跳过，不覆盖文件，也不会删除未成功移动的原文件。",
+                                "系统录音目录及明显带有录音标记的文件会自动排除；有同名歌词文件的歌曲会和歌词一起放进单独的文件夹，重名时自动加序号；仅支持同一存储卷内移动，跨卷或权限不足的文件会跳过，不覆盖文件，也不会删除未成功移动的原文件。",
                                 color = Muted,
                                 fontSize = 10.sp,
                                 lineHeight = 14.sp
@@ -465,8 +470,8 @@ if (settingsPage == "about") {
                                 title = { Text("确认移动歌曲？") },
                                 text = {
                                     Text(
-                                        "将尝试把曲库中的 ${tracks.size} 首歌曲按所选分类移动到你选择的文件夹；无法识别或解码的文件放入“未识别”。" +
-                                            "这是文件移动，不会额外复制一份；系统录音会自动排除，重名、跨存储卷或无法移动的文件会保留在原位置。"
+                                        "将尝试把曲库中的 ${tracks.size} 首歌曲${if (archiveCategoryMode == "none") "直接移动到你选择的文件夹，不按类别分子文件夹。" else "按所选分类移动到你选择的文件夹；无法识别或解码的文件放入“未识别”。"}" +
+                                            "这是文件移动，不会额外复制一份；系统录音会自动排除，重名文件会自动加序号；跨存储卷或无法移动的文件会保留在原位置。"
                                     )
                                 },
                                 confirmButton = {
