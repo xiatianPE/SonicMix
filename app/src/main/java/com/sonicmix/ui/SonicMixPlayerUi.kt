@@ -1334,6 +1334,7 @@ fun SonicMixPlayerUi(
                 onPickFolder = { folderPicker.launch(null) },
                 archiveDestinationSelected = !archiveDestinationTreeUri.isNullOrBlank(),
                 archiveDestinationPath = archiveDestinationPath,
+                status = status,
                 onPickArchiveDestination = { archiveDestinationPicker.launch(null) },
                 onStartArchive = {
                     archiveDestinationTreeUri?.let { destination ->
