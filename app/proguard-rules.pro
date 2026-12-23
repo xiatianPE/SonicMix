@@ -7,6 +7,5 @@
 -keep class org.tensorflow.lite.** { *; }
 -dontwarn org.tensorflow.lite.**
 
-# 崩溃日志里保留可读的类名和行号
--dontobfuscate
+# 允许 R8 混淆以缩小 DEX；CI 会归档 mapping.txt 用于还原崩溃堆栈。
 -keepattributes SourceFile,LineNumberTable
