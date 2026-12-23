@@ -62,17 +62,6 @@ android {
         }
     }
 
-    // 按 ABI 输出独立 APK，避免手机安装包同时携带模拟器架构。
-    // ARM64 手机安装 arm64-v8a 产物；x86_64 产物继续供模拟器使用。
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "x86_64")
-            isUniversalApk = false
-        }
-    }
-
     buildFeatures {
         prefab = true
         compose = true
