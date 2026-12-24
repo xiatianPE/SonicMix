@@ -1867,6 +1867,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 if (pendingPlayRequest != null && audioEngine.isOutputRunning()) {
                     handleOutputAvailable()
                 }
+                if (routeRestartPending) {
+                    routeRestartPending = false
+                    restartOutputAfterRouteChange()
+                }
             }
         }
     }
