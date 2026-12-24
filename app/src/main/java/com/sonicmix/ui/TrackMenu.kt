@@ -1,5 +1,6 @@
 package com.sonicmix.ui
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -49,8 +50,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.offset
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -84,24 +92,33 @@ private val MenuDim = Color(0xFF9A9CA0)
 /** 菜单玻璃的背景源：MainActivity 里整个界面是源，浮层是它的兄弟节点。 */
 internal val TrackMenuHaze = HazeState()
 
-/** 菜单玻璃比胶囊糊得更重并压一层暗色，保证背后的歌曲文字不干扰阅读。 */
-private val MenuGlassStyle = HazeStyle(
-    backgroundColor = Color(0xFF101114),
-    tints = listOf(HazeTint(Color(0x732A2C32))),
-    blurRadius = 22.dp,
+/** 通透的液态玻璃：少模糊、薄压色，让折射和边缘反射看得出来。浅色主题压深一些，保证白字可读。 */
+private fun menuGlassStyle(dark: Boolean) = HazeStyle(
+    backgroundColor = Color.Transparent,
+    tints = listOf(HazeTint(if (dark) Color(0x59202228) else Color(0x99202228))),
+    blurRadius = 8.dp,
     noiseFactor = 0f,
     fallbackTint = HazeTint(Color(0xE62A2C30)),
 )
 
-private var menuClosing by mutableStateOf(false)
+private var menuClosing = false
 
-/** 菜单打开时给整个界面加模糊（Android 12+；更低版本只有压暗）。 */
-@Composable
-internal fun Modifier.trackMenuBackdrop(): Modifier {
-    val radius = androidx.compose.animation.core.animateDpAsState(
-        if (TrackRequests.menu != null && !menuClosing) 24.dp else 0.dp, tween(220), label = "menu-blur",
-    ).value
-    return if (radius > 0.dp) blur(radius) else this
+/** 浮起进度：背景模糊只在绘制阶段读取它，动画期间不触发重组。 */
+private val menuProgress = mutableFloatStateOf(0f)
+
+/** 飞出：带一点回弹。 */
+private val FlyOutSpec = spring(dampingRatio = .72f, stiffness = 380f, visibilityThreshold = .001f)
+
+/** 飞回：不回弹，稳稳落回原行。 */
+private val FlyBackSpec = spring(dampingRatio = 1f, stiffness = 550f, visibilityThreshold = .002f)
+
+/** 菜单打开时给整个界面加模糊（Android 12+；更低版本只有压暗），与飞出/飞回同步。 */
+internal fun Modifier.trackMenuBackdrop(): Modifier = graphicsLayer {
+    val radius = 24.dp.toPx() * menuProgress.floatValue.coerceIn(0f, 1f)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && radius > .5f) {
+        renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+        clip = true
+    }
 }
 
 @Composable
@@ -122,15 +139,18 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         menuClosing = false
-        progress.animateTo(1f, spring(dampingRatio = .8f, stiffness = 420f))
+        // 量出菜单高度后再起飞，落点从第一帧就是对的，不会中途拐弯
+        snapshotFlow { contentHeight }.first { it > 0 }
+        if (!menuClosing) progress.animateTo(1f, FlyOutSpec) { menuProgress.floatValue = value }
     }
+    DisposableEffect(Unit) { onDispose { menuProgress.floatValue = 0f } }
 
     // 先飞回原位，再移除浮层、执行动作
     fun run(action: () -> Unit) {
         if (menuClosing) return
         menuClosing = true
         scope.launch {
-            progress.animateTo(0f, tween(200))
+            progress.animateTo(0f, FlyBackSpec) { menuProgress.floatValue = value }
             TrackRequests.menu = null
             menuClosing = false
             action()
@@ -144,7 +164,7 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
 
     BoxWithConstraints(
         Modifier.fillMaxSize()
-            .background(Color.Black.copy(alpha = .55f * progress.value.coerceIn(0f, 1f)))
+            .drawBehind { drawRect(Color.Black, alpha = .55f * progress.value.coerceIn(0f, 1f)) }
             .pointerInput(Unit) { detectTapGestures { close() } },
     ) {
         // 位置：整条尽量留在原处，下方放不下菜单时整体上移
@@ -157,33 +177,58 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
         val targetTop = request.bounds.top
             .coerceAtMost(maxBottom - request.bounds.height - with(density) { gap.toPx() } - contentHeight)
             .coerceAtLeast(minTop)
-        val top by animateFloatAsState(targetTop, spring(dampingRatio = .85f, stiffness = 420f), label = "menu-top")
-        val p = progress.value
-        val shown = p.coerceIn(0f, 1f)
-        // 浮起时左右各放大一点（改布局尺寸而不是缩放，玻璃的取样位置才不会错位）
-        val grow = 4.dp * shown
+        val top = remember { Animatable(request.bounds.top) }
+        var placed by remember { mutableStateOf(false) }
+        LaunchedEffect(targetTop, contentHeight > 0) {
+            if (contentHeight == 0) return@LaunchedEffect
+            if (!placed) {
+                top.snapTo(targetTop)
+                placed = true
+            } else {
+                top.animateTo(targetTop, spring(dampingRatio = .85f, stiffness = 420f))
+            }
+        }
+        fun rowTop() = request.bounds.top + (top.value - request.bounds.top) * progress.value
 
         val rowShape = RoundedCornerShape(18.dp)
+        val dark = LocalSonicPalette.current.dark
+        val glassStyle = menuGlassStyle(dark)
         Box(
             Modifier
                 .offset {
-                    IntOffset(
-                        (request.bounds.left - grow.toPx()).roundToInt(),
-                        (request.bounds.top + (top - request.bounds.top) * progress.value).roundToInt(),
-                    )
+                    val grow = 6.dp.toPx() * progress.value.coerceIn(0f, 1f)
+                    IntOffset((request.bounds.left - grow).roundToInt(), rowTop().roundToInt())
                 }
-                .width(with(density) { request.bounds.width.toDp() } + grow * 2)
-                .height(rowHeight)
-                .liquidGlassFrame(rowShape, elevation = 14.dp * shown)
-                .border(0.5.dp, Color.White.copy(alpha = .18f * shown), rowShape)
+                // 浮起时左右放大一点（改布局尺寸而不是缩放，玻璃的取样位置才不会错位）
+                .layout { measurable, _ ->
+                    val grow = 6.dp.toPx() * progress.value.coerceIn(0f, 1f)
+                    val width = (request.bounds.width + grow * 2).roundToInt()
+                    val height = request.bounds.height.roundToInt()
+                    val placeable = measurable.measure(Constraints.fixed(width, height))
+                    layout(width, height) { placeable.place(0, 0) }
+                }
+                .graphicsLayer {
+                    shadowElevation = 18.dp.toPx() * progress.value.coerceIn(0f, 1f)
+                    shape = rowShape
+                    clip = true
+                }
+                .then(if (dark) Modifier else Modifier.border(1.dp, Hairline, rowShape))
                 .clickable { run(request.onPlay) },
         ) {
             Box(Modifier.matchParentSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }) {
-                LiquidGlassBackdrop(TrackMenuHaze, MenuGlassStyle, cornerRadius = 18.dp,
-                    refraction = 14.dp, animated = false, reflect = 0f)
+                LiquidGlassBackdrop(TrackMenuHaze, glassStyle, cornerRadius = 18.dp,
+                    refraction = 20.dp, animated = false, reflect = 1.6f, distortion = 2f)
+                Box(Modifier.matchParentSize().border(0.5.dp, Color.White.copy(alpha = .18f), rowShape))
             }
             Row(
-                Modifier.fillMaxSize().padding(start = 6.dp + grow, end = 2.dp + grow),
+                Modifier.fillMaxSize()
+                    .layout { measurable, constraints ->
+                        // 内容左右边距跟着放大量走，封面和文字在屏幕上保持不动
+                        val grow = (6.dp.toPx() * progress.value.coerceIn(0f, 1f)).roundToInt()
+                        val placeable = measurable.measure(constraints.offset(horizontal = -grow * 2))
+                        layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(grow, 0) }
+                    }
+                    .padding(start = 6.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TrackRowInfo(track, request.isCurrent, request.bpm)
@@ -202,25 +247,28 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
         Box(
             Modifier
                 .offset {
-                    val rowTop = request.bounds.top + (top - request.bounds.top) * progress.value
-                    // 菜单从条目下沿滑出
-                    val slide = -16.dp.toPx() * (1f - progress.value)
+                    // 菜单从条目下沿飞出，收起时飞回去
+                    val slide = -24.dp.toPx() * (1f - progress.value)
                     IntOffset(
                         request.bounds.left.roundToInt(),
-                        (rowTop + request.bounds.height + gap.toPx() + slide).roundToInt(),
+                        (rowTop() + request.bounds.height + gap.toPx() + slide).roundToInt(),
                     )
                 }
                 .width(menuWidth)
                 .onSizeChanged { contentHeight = it.height }
                 .graphicsLayer {
-                    // 量出高度之前先不显示，避免跳一下
-                    alpha = if (contentHeight == 0) 0f else progress.value.coerceIn(0f, 1f)
+                    val p = progress.value
+                    alpha = (p * 1.6f).coerceIn(0f, 1f)
+                    val scale = .55f + .45f * p
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(.2f, 0f)
                 }
                 .liquidGlassFrame(shape)
                 .border(0.5.dp, Color.White.copy(alpha = .18f), shape),
         ) {
-            LiquidGlassBackdrop(TrackMenuHaze, MenuGlassStyle, cornerRadius = 24.dp,
-                refraction = 18.dp, animated = false, reflect = 0f)
+            LiquidGlassBackdrop(TrackMenuHaze, glassStyle, cornerRadius = 24.dp,
+                refraction = 24.dp, animated = false, reflect = 1.6f, distortion = 2f)
             AnimatedContent(
                 targetState = page,
                 modifier = Modifier.fillMaxWidth()
