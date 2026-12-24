@@ -21,8 +21,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import com.sonicmix.ui.LaunchSplash
 import com.sonicmix.ui.TrackMenuOverlay
 import com.sonicmix.ui.trackMenuBackdrop
 import dev.chrisbanes.haze.hazeSource
@@ -39,6 +42,7 @@ class MainActivity : ComponentActivity() {
     private var controller: PlaybackActions? = null
     private var playerState: StateFlow<PlayerState>? = null
     private var bound = false
+    private var showSplash by mutableStateOf(false)
     private val serviceStartHandler = Handler(Looper.getMainLooper())
     private var serviceStartAttempts = 0
     private val serviceStartRetry = Runnable { startPlaybackService() }
@@ -68,6 +72,7 @@ class MainActivity : ComponentActivity() {
             playerState = localBinder.getPlayerState()
             bound = true
             renderPlayer()
+            controller?.refreshLibrary()
             requestPermissionsIfNeeded()
         }
 
@@ -78,8 +83,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // 从标签编辑器等应用切回来时同步一次
+        controller?.refreshLibrary()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 只在冷启动时放开屏动画，旋转/恢复界面不重复放
+        showSplash = savedInstanceState == null
         // 首帧先跟随系统明暗；进入 Compose 后由 SonicTheme 按 App 内主题设置再次校正。
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
@@ -162,6 +175,7 @@ class MainActivity : ComponentActivity() {
             )
             }
             TrackMenuOverlay()
+            if (showSplash) LaunchSplash(onFinished = { showSplash = false })
             }
             }
         }

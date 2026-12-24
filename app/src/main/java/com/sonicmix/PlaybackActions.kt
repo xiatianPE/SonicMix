@@ -6,6 +6,8 @@ package com.sonicmix
  */
 interface PlaybackActions {
     fun scanMusic()
+    /** 静默同步系统媒体库的改动（标签、封面、新增、删除），不打断播放。 */
+    fun refreshLibrary()
     fun archiveMusic(destinationTreeUri: String)
     fun analyzeBpm()
     fun selectTrack(index: Int)

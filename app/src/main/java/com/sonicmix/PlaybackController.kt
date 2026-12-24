@@ -3,6 +3,10 @@ package com.sonicmix
 import com.sonicmix.playback.AnalysisCoordinator
 
 import android.content.Context
+import android.database.ContentObserver
+import android.media.MediaScannerConnection
+import android.provider.MediaStore
+import java.io.File
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
@@ -197,6 +201,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         )
     }
     private var scanJob: Job? = null
+    private var refreshJob: Job? = null
+    /** 已请求系统重新读取过的文件，避免反复请求。 */
+    private val rescanRequested = mutableSetOf<String>()
+    private val refreshRunnable = Runnable { syncLibrary() }
     private var archiveJob: Job? = null
     private val libraryStore by lazy { MusicLibraryStore(ctx) }
     private val deckTrackIds = arrayOfNulls<Long>(2)
@@ -323,6 +331,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private lateinit var deckA: MediaCodecDeck
     private lateinit var deckB: MediaCodecDeck
     private val handler = Handler(Looper.getMainLooper())
+    private val mediaObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) = refreshLibrary()
+    }
     private val appLogInit = AppLog.init(context.applicationContext)
     private var routeRestartInFlight = false
     private var routeRestartPending = false
@@ -507,6 +518,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         ContextCompat.registerReceiver(ctx, noisyReceiver, noisyFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
         noisyReceiverRegistered = true
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, handler)
+        ctx.contentResolver.registerContentObserver(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver,
+        )
         handler.post(tick)
         SleepTimer.onExpire = {
             pendingResumePlayback = false
@@ -879,8 +893,106 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
+    override fun refreshLibrary() {
+        // 合并短时间内的多次通知
+        handler.removeCallbacks(refreshRunnable)
+        handler.postDelayed(refreshRunnable, 1_500L)
+    }
+
+    private fun hiddenIds(): Set<String> =
+        ctx.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+            .getStringSet("removed_ids", emptySet()).orEmpty()
+
+    private fun syncLibrary() {
+        if (scanJob != null || refreshJob?.isActive == true || isMixing || pendingPlayRequest != null ||
+            routeRestartInFlight || outputDeckRebuildInFlight
+        ) {
+            refreshLibrary()
+            return
+        }
+        val before = tracksSnapshot
+        if (!runCatching { libraryStore.hasSnapshot() }.getOrDefault(false)) return
+        refreshJob = activityScope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    // 有些编辑器改完标签不通知系统：文件时间对不上的，让系统重新读取（完成后会再触发同步）
+                    val stale = before.filter {
+                        val modified = File(it.filePath).lastModified() / 1000L
+                        modified > 0L && modified != it.modifiedTimeSec &&
+                            rescanRequested.add("${it.filePath}|$modified")
+                    }.map { it.filePath }
+                    if (stale.isNotEmpty()) {
+                        MediaScannerConnection.scanFile(ctx, stale.toTypedArray(), null, null)
+                    }
+                    val hidden = hiddenIds()
+                    MusicScanner.scan(ctx).filterNot { it.id.toString() in hidden }
+                }
+                // 查不到任何歌曲时（权限被收回、存储未挂载）保留原曲库
+                if (found.isEmpty() || found == before) return@launch
+                if (before !== tracksSnapshot || scanJob != null || isMixing || pendingPlayRequest != null ||
+                    routeRestartInFlight || outputDeckRebuildInFlight
+                ) {
+                    refreshLibrary()
+                    return@launch
+                }
+                applyLibraryUpdate(found)
+                val snapshot = tracksSnapshot
+                withContext(Dispatchers.IO) { libraryStore.replace(snapshot) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("SonicMixLibrary", "library sync failed", error)
+            }
+        }
+    }
+
+    /** 按曲目 ID 把队列和当前曲目映射到新列表上，播放不中断。 */
+    private fun applyLibraryUpdate(found: List<Track>) {
+        val old = tracks.toList()
+        val current = old.getOrNull(currentIndex)
+        // 正在播放的曲目即使查不到了，也先保留到下次同步
+        val updated = if (current != null && found.none { it.id == current.id }) found + current else found
+        val newIndex = updated.indices.associateBy { updated[it].id }
+        fun remap(list: List<Int>) = list.mapNotNull { i -> old.getOrNull(i)?.let { newIndex[it.id] } }
+        val oldIds = old.map { it.id }.toSet()
+        val added = updated.indices.filter { updated[it].id !in oldIds }
+        val source = remap(playlistQueueSource.toList())
+        val queue = remap(queueOrder.toList()) + if (source.isEmpty()) added else emptyList()
+        val pinned = remap(pinnedNext.toList())
+
+        dropPreparedNext()
+        mixLabelIndex = -1
+        tracks.clear()
+        tracks.addAll(updated)
+        tracksSnapshot = updated.toList()
+        queueOrder.clear()
+        queueOrder.addAll(queue.distinct())
+        playlistQueueSource.clear()
+        playlistQueueSource.addAll(source)
+        pinnedNext.clear()
+        pinnedNext.addAll(pinned)
+        currentIndex = current?.let { newIndex[it.id] } ?: -1
+        refreshQueueSnapshots()
+
+        val oldFiles = old.map { it.bpmCacheKey() }.toSet()
+        if (updated.size != old.size || updated.any { it.bpmCacheKey() !in oldFiles }) {
+            analysisCoordinator.scheduleBpmAnalysis(updated)
+            analysisCoordinator.scheduleLoudnessAnalysis(updated)
+        }
+        val now = tracks.getOrNull(currentIndex)
+        if (now != null && now != current) loadArtwork(now)
+        if (isPlaying && playbackMode != PlaybackMode.REPEAT_ONE) loadUpcoming()
+        saveSession()
+        syncMedia(forceState = true)
+        publishPlayerState()
+    }
+
     override fun scanMusic() {
         scanJob?.cancel()
+        refreshJob?.cancel()
+        // 手动扫描会把移除过的歌曲重新找回来
+        ctx.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE)
+            .edit().remove("removed_ids").apply()
         status = "正在扫描曲库…"
         scanJob = activityScope.launch {
             val scanStartedAt = SystemClock.elapsedRealtime()
@@ -1300,6 +1412,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (isMixing) finishMix()
         val removed = tracks.indexOfFirst { it.id == trackId }
         if (removed < 0) return
+        ctx.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE).edit()
+            .putStringSet("removed_ids", hiddenIds() + trackId.toString()).apply()
         val removingCurrent = removed == currentIndex
         val wasPlaying = isPlaying || pendingResumePlayback
         val nextId = if (removingCurrent) nextTrackIndex()?.let { tracks.getOrNull(it)?.id } else null
@@ -2750,6 +2864,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         SleepTimer.onExpire = null
         handler.removeCallbacks(tick)
         handler.removeCallbacks(routeRestartRunnable)
+        ctx.contentResolver.unregisterContentObserver(mediaObserver)
+        handler.removeCallbacks(refreshRunnable)
+        refreshJob?.cancel()
         artworkJob?.cancel()
         artworkJob = null
         if (controlReceiverRegistered) { ctx.unregisterReceiver(controlReceiver); controlReceiverRegistered = false }
