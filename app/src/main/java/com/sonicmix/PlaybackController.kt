@@ -649,17 +649,17 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     suspend fun setOutputDeviceId(deviceId: Int): Boolean = withContext(Dispatchers.Main.immediate) {
         if (deviceId < -1) return@withContext false
 
-        // A system route callback may already be rebuilding the output when the user
-        // taps a device. Wait for that rebuild instead of rejecting the first selection;
-        // otherwise the menu closes and the user has to tap the same device again.
-        val waitDeadline = SystemClock.elapsedRealtime() + OUTPUT_SWITCH_WAIT_TIMEOUT_MS
-        while ((routeRestartInFlight || outputDeckRebuildInFlight) &&
-            SystemClock.elapsedRealtime() < waitDeadline
-        ) {
-            delay(50L)
-        }
-        if (routeRestartInFlight || outputDeckRebuildInFlight) return@withContext false
         if (audioPrefs.getInt("out_device_id", -1) == deviceId) return@withContext true
+
+        // A route callback can already be rebuilding because Android reported the
+        // device change. Accept the user's selection immediately and fold it into
+        // that rebuild (or schedule one follow-up if the current rebuild read the
+        // previous preference already). Never make the first tap wait or fail.
+        if (routeRestartInFlight || outputDeckRebuildInFlight) {
+            audioPrefs.edit().putInt("out_device_id", deviceId).apply()
+            routeRestartPending = true
+            return@withContext true
+        }
 
         // Before the engine starts, only persist the preferred device. There are no
         // live decoder clocks or PCM rings to rebuild yet.
@@ -2917,7 +2917,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private const val REPLAY_GAIN_REFERENCE_LUFS = -18f // ReplayGain 2.0 tag reference level
         private const val MIN_GAIN_DB = -30f
         private const val ROUTE_RESTART_DEBOUNCE_MS = 350L
-        private const val OUTPUT_SWITCH_WAIT_TIMEOUT_MS = 8_000L
         // Prepare/seek the incoming Deck before the energy-drop-aligned fade point.
         private const val MIX_PREP_LEAD_MS = 4_000L
         private const val MIX_PREP_RETRY_DELAY_MS = 1_000L
