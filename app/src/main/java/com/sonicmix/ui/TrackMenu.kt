@@ -84,22 +84,27 @@ internal data class TrackMenuRequest(
     val bpm: Int?,
     val onPlay: () -> Unit,
     val onRemoveFromPlaylist: (() -> Unit)?,
+    /** 打开菜单那一行的配色；浮层在主题外面，需要带过来。 */
+    val palette: SonicPalette,
 )
 
-private val MenuText = Color(0xFFF2F2F2)
-private val MenuDim = Color(0xFF9A9CA0)
+private val MenuText: Color @Composable get() = TextMain
+private val MenuDim: Color @Composable get() = Muted
 
 /** 菜单玻璃的背景源：MainActivity 里整个界面是源，浮层是它的兄弟节点。 */
 internal val TrackMenuHaze = HazeState()
 
-/** 通透的液态玻璃：少模糊、薄压色，让折射和边缘反射看得出来。浅色主题压深一些，保证白字可读。 */
-private fun menuGlassStyle(dark: Boolean) = HazeStyle(
-    backgroundColor = Color.Transparent,
-    tints = listOf(HazeTint(if (dark) Color(0x59202228) else Color(0x99202228))),
-    blurRadius = 8.dp,
-    noiseFactor = 0f,
-    fallbackTint = HazeTint(Color(0xE62A2C30)),
-)
+/** 玻璃压色跟随主题：浅色主题用白色磨砂配深色字，深色主题用暗色磨砂配浅色字。 */
+private fun menuGlassStyle(dark: Boolean): HazeStyle {
+    val base = if (dark) Color(0xFF202228) else Color.White
+    return HazeStyle(
+        backgroundColor = Color.Transparent,
+        tints = listOf(HazeTint(base.copy(alpha = if (dark) .55f else .68f))),
+        blurRadius = 16.dp,
+        noiseFactor = 0f,
+        fallbackTint = HazeTint(base.copy(alpha = .92f)),
+    )
+}
 
 private var menuClosing = false
 
@@ -124,7 +129,9 @@ internal fun Modifier.trackMenuBackdrop(): Modifier = graphicsLayer {
 @Composable
 internal fun TrackMenuOverlay() {
     val request = TrackRequests.menu ?: return
-    key(request) { TrackMenuContent(request) }
+    key(request) {
+        CompositionLocalProvider(LocalSonicPalette provides request.palette) { TrackMenuContent(request) }
+    }
 }
 
 @Composable
@@ -167,16 +174,15 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
             .drawBehind { drawRect(Color.Black, alpha = .55f * progress.value.coerceIn(0f, 1f)) }
             .pointerInput(Unit) { detectTapGestures { close() } },
     ) {
-        // 位置：整条尽量留在原处，下方放不下菜单时整体上移
+        // 位置：条目连同菜单一起飞到屏幕中间悬浮；收起时原路飞回
         val gap = 10.dp
         val rowHeight = with(density) { request.bounds.height.toDp() }
         val minTop = with(density) { (topInset + 8.dp).toPx() }
         val maxBottom = with(density) { (maxHeight - bottomInset - 8.dp).toPx() }
         val menuMax = (maxHeight - topInset - bottomInset - rowHeight - gap - 16.dp)
             .coerceIn(120.dp, if (page == "info") 480.dp else 360.dp)
-        val targetTop = request.bounds.top
-            .coerceAtMost(maxBottom - request.bounds.height - with(density) { gap.toPx() } - contentHeight)
-            .coerceAtLeast(minTop)
+        val groupHeight = request.bounds.height + with(density) { gap.toPx() } + contentHeight
+        val targetTop = ((minTop + maxBottom - groupHeight) / 2f).coerceAtLeast(minTop)
         val top = remember { Animatable(request.bounds.top) }
         var placed by remember { mutableStateOf(false) }
         LaunchedEffect(targetTop, contentHeight > 0) {
@@ -193,6 +199,8 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
         val rowShape = RoundedCornerShape(18.dp)
         val dark = LocalSonicPalette.current.dark
         val glassStyle = menuGlassStyle(dark)
+        // 刚起飞和快落地时不挂玻璃层，避免原行位置闪出一块灰框
+        val showGlass by remember { derivedStateOf { progress.value > .12f } }
         Box(
             Modifier
                 .offset {
@@ -216,8 +224,8 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
                 .clickable { run(request.onPlay) },
         ) {
             Box(Modifier.matchParentSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }) {
-                LiquidGlassBackdrop(TrackMenuHaze, glassStyle, cornerRadius = 18.dp,
-                    refraction = 20.dp, animated = false, reflect = 1.6f, distortion = 2f)
+                if (showGlass) LiquidGlassBackdrop(TrackMenuHaze, glassStyle, cornerRadius = 18.dp,
+                    refraction = 20.dp, animated = false, reflect = .35f, distortion = 1.2f)
                 Box(Modifier.matchParentSize().border(0.5.dp, Color.White.copy(alpha = .18f), rowShape))
             }
             Row(
@@ -250,7 +258,7 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
                     // 菜单从条目下沿飞出，收起时飞回去
                     val slide = -24.dp.toPx() * (1f - progress.value)
                     IntOffset(
-                        request.bounds.left.roundToInt(),
+                        (request.bounds.left + (request.bounds.width - menuWidth.toPx()) / 2f).roundToInt(),
                         (rowTop() + request.bounds.height + gap.toPx() + slide).roundToInt(),
                     )
                 }
@@ -262,13 +270,13 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
                     val scale = .55f + .45f * p
                     scaleX = scale
                     scaleY = scale
-                    transformOrigin = TransformOrigin(.2f, 0f)
+                    transformOrigin = TransformOrigin(.5f, 0f)
                 }
                 .liquidGlassFrame(shape)
                 .border(0.5.dp, Color.White.copy(alpha = .18f), shape),
         ) {
             LiquidGlassBackdrop(TrackMenuHaze, glassStyle, cornerRadius = 24.dp,
-                refraction = 24.dp, animated = false, reflect = 1.6f, distortion = 2f)
+                refraction = 24.dp, animated = false, reflect = .35f, distortion = 1.2f)
             AnimatedContent(
                 targetState = page,
                 modifier = Modifier.fillMaxWidth()

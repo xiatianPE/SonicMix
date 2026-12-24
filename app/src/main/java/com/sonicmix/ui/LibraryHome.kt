@@ -56,13 +56,14 @@ internal fun LibraryTrackRow(
 ) {
     val divider = Hairline
     val haptic = LocalHapticFeedback.current
+    val palette = LocalSonicPalette.current
     var rowCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     // 长按和右侧三个点打开同一个浮起菜单
     fun openMenu() {
         rowCoordinates?.takeIf { it.isAttached }?.let {
             TrackRequests.menu = TrackMenuRequest(
                 track, Rect(it.positionInRoot(), it.size.toSize()), isCurrent, bpm,
-                onClick, onRemoveFromPlaylist,
+                onClick, onRemoveFromPlaylist, palette,
             )
         }
     }
