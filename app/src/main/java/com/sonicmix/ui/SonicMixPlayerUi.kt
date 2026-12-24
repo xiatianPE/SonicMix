@@ -698,7 +698,17 @@ fun SonicMixPlayerUi(
             val statusTop = TopSystemInsets.asPaddingValues().calculateTopPadding()
             // 不再给外层 Box 加 statusBarsPadding：那会让列表在状态栏下沿被硬裁断（产生一条“隔断线”）。
             // 改为让列表一直铺到屏幕顶端，顶部留出状态栏高度作为内边距，滚动内容在状态栏区域内渐隐。
-            Box(Modifier.fillMaxSize()) {
+            // 曲库页与资料库交叉过渡：一边淡出左移，另一边淡入
+            val libraryShown = animateFloatAsState(
+                if (showBrowser) 0f else 1f,
+                tween(if (showBrowser) 140 else 240, delayMillis = if (showBrowser) 0 else 80),
+                label = "library-switch",
+            )
+            val libraryComposed by remember { derivedStateOf { libraryShown.value > 0f } }
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                alpha = libraryShown.value
+                translationX = -32.dp.toPx() * (1f - libraryShown.value)
+            }) {
                 key(showSearch, current != null) {
                 LazyColumn(
                     state = libraryListState,
@@ -731,7 +741,7 @@ fun SonicMixPlayerUi(
                 }
                 }
                 // 固定在顶部的导航层：列表从其下方滚动，毛玻璃实时模糊背后的曲目内容。
-                if (!showBrowser) {
+                if (!showBrowser || libraryComposed) {
                     key(showSearch, current != null) {
                     Box(
                         Modifier.align(Alignment.TopCenter)
@@ -798,7 +808,7 @@ fun SonicMixPlayerUi(
                     }
                     }
                 }
-                if (availableLibrarySections.isNotEmpty() && !showBrowser) {
+                if (availableLibrarySections.isNotEmpty() && (!showBrowser || libraryComposed)) {
                     // 没在拖动时，高亮跟随列表当前最上面那首所在的分组
                     val scrolledSection by remember(sectionFirstIndex, status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                         derivedStateOf {
@@ -910,8 +920,15 @@ fun SonicMixPlayerUi(
                 // 资料库画在悬浮栏之下，底部三个控件保持原样可用
                 // 搜索 / 播放页 / 设置打开时资料库保持在原地（覆盖层盖在上面），返回后仍是资料库。
                 // 与 Haze 源同批重建；浏览状态在 browserState 里，重建不丢。
-                if (showBrowser) {
-                    key(showSearch, current != null) {
+                key(showSearch, current != null) {
+                    // 全限定名：避免误用外层 Column/Row 作用域的同名扩展
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showBrowser,
+                        enter = androidx.compose.animation.fadeIn(tween(240, delayMillis = 80)) +
+                            androidx.compose.animation.slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it / 8 },
+                        exit = androidx.compose.animation.fadeOut(tween(140)) +
+                            androidx.compose.animation.slideOutHorizontally(tween(200)) { it / 8 },
+                    ) {
                     LibraryBrowser(
                         state = browserState,
                         searchQuery = if (showSearch) query else null,
