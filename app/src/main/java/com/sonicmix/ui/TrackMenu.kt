@@ -174,15 +174,25 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
             .drawBehind { drawRect(Color.Black, alpha = .55f * progress.value.coerceIn(0f, 1f)) }
             .pointerInput(Unit) { detectTapGestures { close() } },
     ) {
-        // 位置：条目连同菜单一起飞到屏幕中间悬浮；收起时原路飞回
+        // 位置：条目在原处附近浮起，不离开手指；下方放不下时菜单改为向上弹出
         val gap = 10.dp
         val rowHeight = with(density) { request.bounds.height.toDp() }
         val minTop = with(density) { (topInset + 8.dp).toPx() }
         val maxBottom = with(density) { (maxHeight - bottomInset - 8.dp).toPx() }
         val menuMax = (maxHeight - topInset - bottomInset - rowHeight - gap - 16.dp)
             .coerceIn(120.dp, if (page == "info") 480.dp else 360.dp)
-        val groupHeight = request.bounds.height + with(density) { gap.toPx() } + contentHeight
-        val targetTop = ((minTop + maxBottom - groupHeight) / 2f).coerceAtLeast(minTop)
+        val gapPx = with(density) { gap.toPx() }
+        val rowPx = request.bounds.height
+        val liftedTop = request.bounds.top - with(density) { 20.dp.toPx() }
+        // 第一次量出菜单高度时决定方向，之后切页不再翻面
+        val above = remember(contentHeight > 0) {
+            contentHeight > 0 && liftedTop + rowPx + gapPx + contentHeight > maxBottom
+        }
+        val targetTop = if (above) {
+            liftedTop.coerceAtLeast(minTop + contentHeight + gapPx).coerceAtMost(maxBottom - rowPx)
+        } else {
+            liftedTop.coerceAtMost(maxBottom - rowPx - gapPx - contentHeight).coerceAtLeast(minTop)
+        }
         val top = remember { Animatable(request.bounds.top) }
         var placed by remember { mutableStateOf(false) }
         LaunchedEffect(targetTop, contentHeight > 0) {
@@ -256,10 +266,14 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
             Modifier
                 .offset {
                     // 菜单从条目下沿飞出，收起时飞回去
-                    val slide = -24.dp.toPx() * (1f - progress.value)
+                    val slide = (if (above) 24 else -24).dp.toPx() * (1f - progress.value)
                     IntOffset(
                         (request.bounds.left + (request.bounds.width - menuWidth.toPx()) / 2f).roundToInt(),
-                        (rowTop() + request.bounds.height + gap.toPx() + slide).roundToInt(),
+                        (if (above) {
+                            rowTop() - gap.toPx() - contentHeight + slide
+                        } else {
+                            rowTop() + request.bounds.height + gap.toPx() + slide
+                        }).roundToInt(),
                     )
                 }
                 .width(menuWidth)
@@ -270,7 +284,7 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
                     val scale = .55f + .45f * p
                     scaleX = scale
                     scaleY = scale
-                    transformOrigin = TransformOrigin(.5f, 0f)
+                    transformOrigin = TransformOrigin(.5f, if (above) 1f else 0f)
                 }
                 .liquidGlassFrame(shape)
                 .border(0.5.dp, Color.White.copy(alpha = .18f), shape),
