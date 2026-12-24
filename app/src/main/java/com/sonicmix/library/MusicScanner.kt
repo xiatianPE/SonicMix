@@ -70,7 +70,10 @@ object MusicScanner {
                 val duration = cursor.getLong(durationCol)
                 val artUri: Uri = ContentUris.withAppendedId(
                     Uri.parse("content://media/external/audio/albumart"), albumId
-                )
+                ).buildUpon()
+                    // 专辑 ID 不变时换了封面，带上修改时间才不会命中旧的图片缓存
+                    .appendQueryParameter("v", modified.toString())
+                    .build()
                 val metadataTrack = Track(
                     id = id,
                     title = title,
