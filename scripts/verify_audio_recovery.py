@@ -138,6 +138,14 @@ assert "outgoingTempoSpeed" in controller and "kotlin.math.sqrt(rawSpeed)" in co
 assert "preMix = true" in controller and "tempoGlideTo" in controller
 assert "previousRatio + ratio" in controller
 assert "MIX_TEMPO_RELAX_START" not in controller
+# Consecutive tracks in the same MediaStore album bypass AutoMix and use a preloaded deck.
+track_model = read("app/src/main/java/com/sonicmix/library/Track.kt")
+scanner = read("app/src/main/java/com/sonicmix/library/MusicScanner.kt")
+assert "val albumId: Long = 0L" in track_model and "val trackNumber: Int = 0" in track_model
+assert "MediaStore.Audio.Media.TRACK" in scanner and "albumId = albumId" in scanner
+assert "isConsecutiveAlbumTrack" in controller and "finishGaplessAlbumHandoff" in controller
+assert "gaplessPreparedNextId" in controller and "awaitDeckReady(targetDeck" in controller
+assert '"album-gapless"' in controller and "audioEngine.setDeckGain(nextDeck, 1f)" in controller
 assert "audioEngine.setCrossfade(fraction, true)" not in controller
 
 # Equal-power gains remain constant-power for uncorrelated input.

@@ -31,7 +31,8 @@ object MusicScanner {
             MediaStore.Audio.Media.DATA,
             MediaStore.Audio.Media.SIZE,
             MediaStore.Audio.Media.BITRATE,
-            MediaStore.Audio.Media.DATE_MODIFIED
+            MediaStore.Audio.Media.DATE_MODIFIED,
+            MediaStore.Audio.Media.TRACK
         )
         val byFingerprint = LinkedHashMap<String, Track>()
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?"
@@ -51,6 +52,7 @@ object MusicScanner {
             val sizeCol = longColumn(MediaStore.Audio.Media.SIZE)
             val bitrateCol = longColumn(MediaStore.Audio.Media.BITRATE)
             val modifiedCol = longColumn(MediaStore.Audio.Media.DATE_MODIFIED)
+            val trackNumberCol = longColumn(MediaStore.Audio.Media.TRACK)
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
@@ -67,6 +69,9 @@ object MusicScanner {
                 val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
                 val bitrate = if (bitrateCol >= 0 && !cursor.isNull(bitrateCol)) cursor.getLong(bitrateCol) else 0L
                 val modified = if (modifiedCol >= 0 && !cursor.isNull(modifiedCol)) cursor.getLong(modifiedCol) else 0L
+                val trackNumber = if (trackNumberCol >= 0 && !cursor.isNull(trackNumberCol)) {
+                    (cursor.getInt(trackNumberCol) and 0xFFFF).coerceAtLeast(0)
+                } else 0
                 val duration = cursor.getLong(durationCol)
                 val artUri: Uri = ContentUris.withAppendedId(
                     Uri.parse("content://media/external/audio/albumart"), albumId
@@ -85,7 +90,9 @@ object MusicScanner {
                     fileSizeBytes = size,
                     bitrate = bitrate,
                     modifiedTimeSec = modified,
-                    album = album
+                    album = album,
+                    albumId = albumId,
+                    trackNumber = trackNumber
                 )
                 val replayGain = replayGainDatabase.getOrRead(metadataTrack)
                 val track = metadataTrack.copy(

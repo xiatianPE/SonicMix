@@ -19,7 +19,11 @@ data class Track(
     val replayGainTrackPeak: Float? = null,
     val replayGainAlbumPeak: Float? = null,
     val soundCheckGainDb: Float? = null,
-    val soundCheckPeak: Float? = null
+    val soundCheckPeak: Float? = null,
+    /** MediaStore album identity; album titles alone are not unique. */
+    val albumId: Long = 0L,
+    /** 1-based position within the album, when MediaStore has it. */
+    val trackNumber: Int = 0
 ) {
     fun bpmCacheKey(): String = "$filePath|$modifiedTimeSec"
 

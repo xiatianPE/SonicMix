@@ -336,6 +336,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var mixStartPositionBase = 0L
     private var lastClock = 0L
     private var mixCompleted = false
+    private var gaplessPreparedNextId = Long.MIN_VALUE
+    private var gaplessPreparingNextId = Long.MIN_VALUE
+    private var gaplessPreparationJob: Job? = null
     var autoMixEnabled by mutableStateOf(true)
     private lateinit var deckA: MediaCodecDeck
     private lateinit var deckB: MediaCodecDeck
@@ -429,6 +432,21 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     if (remaining <= 0L) {
                         Log.i("SonicMixTrack", "repeat-one -> replay current index=$currentIndex")
                         playIndex(currentIndex, "repeat-one")
+                    }
+                } else if (tracks.getOrNull(nextTrackIndex() ?: -1)?.let { isConsecutiveAlbumTrack(current, it) } == true) {
+                    // 同专辑连续曲目不走 AutoMix：下一 Deck 已提前解码，边界处直接切换增益。
+                    if (remaining <= 0L) {
+                        val nextIndex = nextTrackIndex()
+                        val nextTrack = nextIndex?.let { tracks.getOrNull(it) }
+                        if (nextIndex != null && nextTrack != null &&
+                            gaplessPreparedNextId == nextTrack.id &&
+                            deck(1 - activeDeck).currentUri == nextTrack.uri
+                        ) {
+                            finishGaplessAlbumHandoff(nextIndex)
+                        } else if (nextIndex != null) {
+                            AppLog.w("无缝专辑", "下一曲未及时预载，回退普通切歌")
+                            playIndex(nextIndex, "album-gapless-fallback")
+                        } else finishQueueAtEnd()
                     }
                 } else if (autoMixEnabled && !manualOverrideForTrack && tracks.size > 1) {
                     val nextIndex = nextTrackIndex()
@@ -1978,18 +1996,85 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         mediaSessionManager.sync(forceState)
     }
 
+    private fun isConsecutiveAlbumTrack(current: Track, next: Track): Boolean =
+        current.albumId > 0L && current.albumId == next.albumId &&
+            current.trackNumber > 0 && next.trackNumber == current.trackNumber + 1
+
     private fun loadUpcoming() {
         if (tracks.size < 2) return
         val next = nextTrackIndex() ?: return
         val nextTrack = tracks[next]
         val targetDeck = 1 - activeDeck
         val target = deck(targetDeck)
-        if (target.currentUri == nextTrack.uri && target.isWorkerRunning) return
         mixTargetDeck = targetDeck
-        audioEngine.setDeckGain(mixTargetDeck, 0f)
-        analysisCoordinator.ensureQuickLoudness(nextTrack)
-        assignDeckTrack(mixTargetDeck, nextTrack)
-        target.start(nextTrack.uri)
+        audioEngine.setDeckGain(targetDeck, 0f)
+        if (target.currentUri != nextTrack.uri) {
+            gaplessPreparationJob?.cancel()
+            gaplessPreparationJob = null
+            gaplessPreparedNextId = Long.MIN_VALUE
+            gaplessPreparingNextId = Long.MIN_VALUE
+            analysisCoordinator.ensureQuickLoudness(nextTrack)
+            assignDeckTrack(targetDeck, nextTrack)
+            target.start(nextTrack.uri)
+        }
+        val current = tracks.getOrNull(currentIndex) ?: return
+        if (!isConsecutiveAlbumTrack(current, nextTrack) ||
+            gaplessPreparedNextId == nextTrack.id || gaplessPreparingNextId == nextTrack.id
+        ) return
+        gaplessPreparingNextId = nextTrack.id
+        val currentId = current.id
+        gaplessPreparationJob?.cancel()
+        gaplessPreparationJob = activityScope.launch {
+            val ready = runCatching {
+                audioEngine.awaitDeckReady(targetDeck, minBufferMs = 180, maxWaitMs = 2_500L)
+            }.getOrDefault(false)
+            if (gaplessPreparingNextId == nextTrack.id) gaplessPreparingNextId = Long.MIN_VALUE
+            if (ready && currentIndex in tracks.indices && tracks[currentIndex].id == currentId &&
+                nextTrackIndex()?.let { tracks.getOrNull(it)?.id } == nextTrack.id &&
+                deck(targetDeck).currentUri == nextTrack.uri
+            ) {
+                gaplessPreparedNextId = nextTrack.id
+                AppLog.i("无缝专辑", "下一曲已预载完成 ${current.title} -> ${nextTrack.title}")
+            }
+        }
+    }
+
+    private fun finishGaplessAlbumHandoff(nextIndex: Int) {
+        val next = tracks.getOrNull(nextIndex) ?: return
+        val oldDeck = activeDeck
+        val nextDeck = 1 - oldDeck
+        if (deck(nextDeck).currentUri != next.uri) return
+        cancelTempoGlide(resetRatio = true)
+        deck(nextDeck).setTimeStretchRatio(1f)
+        activeDeck = nextDeck
+        mixTargetDeck = oldDeck
+        audioEngine.setActiveDeck(nextDeck)
+        audioEngine.setCrossfade(0f, false)
+        audioEngine.setDeckGain(oldDeck, 0f)
+        audioEngine.setDeckGain(nextDeck, 1f)
+        val outputFrames = audioEngine.outputFrames()
+        val latencyFrames = audioEngine.outputLatencyFrames()
+        positionAnchorFrames = (outputFrames - latencyFrames).coerceAtLeast(0L)
+        positionBaseMs = 0L
+        positionMs = 0L
+        deckBPositionMs = 0L
+        isMixing = false
+        mixPreparing = false
+        mixLabelIndex = -1
+        crossfadeValue = 0f
+        mixCompleted = false
+        manualOverrideForTrack = false
+        gaplessPreparedNextId = Long.MIN_VALUE
+        onTrackChanged(next, nextIndex, "album-gapless", progressOriginMs = 0L)
+        deck(oldDeck).stop()
+        deck(oldDeck).setTimeStretchRatio(1f)
+        audioEngine.setDeckGain(oldDeck, 0f)
+        audioEngine.setPaused(false)
+        isPlaying = true
+        lastClock = SystemClock.elapsedRealtime()
+        status = "专辑无缝衔接 · ${next.title}"
+        AppLog.i("无缝专辑", "无淡化切换 #$nextIndex ${next.title}")
+        loadUpcoming()
     }
 
     /** 切歌或歌词设置变化时，在后台读取当前曲目的歌词。 */
