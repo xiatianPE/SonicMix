@@ -124,7 +124,7 @@ assert '"beat4:' in controller and "estimatedPlaybackPositionMs()" in controller
 assert "audioEngine.setTransition(" in controller
 # Beat-locked AutoMix: bar-aligned start/end, downbeat bass swap, tempo held through the overlap
 # and glided back afterwards (never relaxed while the outgoing track is still audible).
-assert "bassSwapCenterFrames = plan.bassSwapCenterMs" in controller
+assert "bassSwapCenterFrames = swapCenterMs" in controller
 assert "prevBarTimeMs" in controller and "prevBarTimeMs" in bpm_analyzer
 assert "startTempoGlide(" in controller and "advanceTempoGlide(now)" in controller
 assert "MIX_TEMPO_RELAX_START" not in controller
