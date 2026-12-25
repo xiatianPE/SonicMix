@@ -301,12 +301,10 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                                     chunk.sampleCount,
                                     timeStretchRatio
                                 )
-                                seekAfterRelease = pushAll(stretched, stretched.size)
-                                if (seekAfterRelease == null) {
-                                    decodedEndPositionMs.set(
-                                        (info.presentationTimeUs + decodedFrames * 1_000_000L / rate) / 1_000L
-                                    )
-                                }
+                                val chunkEndMs =
+                                    (info.presentationTimeUs + decodedFrames * 1_000_000L / rate) / 1_000L
+                                seekAfterRelease = pushAll(stretched, stretched.size, chunkEndMs)
+                                if (seekAfterRelease == null) decodedEndPositionMs.set(chunkEndMs)
                             }
                             if (seekAfterRelease == null) {
                                 outputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
@@ -505,7 +503,9 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
 
     private fun clearOutputDeck() = pcmOutput.clearDeck(deck)
 
-    private suspend fun pushAll(pcm: FloatArray, sampleCount: Int): DeckCommand.Seek? {
+    /** [endMs] 是这块 PCM 末尾对应的媒体时间；边推边更新位置，环形缓冲塞满等待时估算也不会落后一整块。 */
+    private suspend fun pushAll(pcm: FloatArray, sampleCount: Int, endMs: Long = -1L): DeckCommand.Seek? {
+        val fromMs = decodedEndPositionMs.get()
         val pushStartedNs = android.os.SystemClock.elapsedRealtimeNanos()
         var offset = 0
         val total = sampleCount / 2
@@ -524,6 +524,7 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                 delay(2)
             }
             offset += frames
+            if (endMs >= fromMs) decodedEndPositionMs.set(fromMs + (endMs - fromMs) * offset / total)
         }
         if (pcmOutput.isPrototypeOutput) {
             if (decodePushWindowStartMs == 0L) decodePushWindowStartMs = android.os.SystemClock.elapsedRealtime()
