@@ -123,6 +123,11 @@ assert "lateBeatPeriodMs" in bpm_analyzer and "barOffsetBeats" in bpm_analyzer
 assert '"beat5:' in controller and "estimatedPlaybackPositionMs()" in controller
 assert "phraseBoundariesMs" in controller and "phraseConfidence" in controller
 assert "detectPhraseStructure" in bpm_analyzer
+# Adaptive AutoMix selects long beat-locked mixes, short beat cuts or smooth fades.
+for mode in ('"long_mix"', '"short_cut"', '"smooth_fade"'):
+    assert mode in controller, f"Missing AutoMix transition mode: {mode}"
+assert "transitionReason" in controller and "speedRatio=" in controller
+assert "vocalOverlap" in controller and "preferredCounts" in controller
 assert "audioEngine.setTransition(" in controller
 # Beat-locked AutoMix: bar-aligned start/end, downbeat bass swap, tempo held through the overlap
 # and glided back afterwards (never relaxed while the outgoing track is still audible).

@@ -86,6 +86,9 @@ private data class AutoMixPlan(
     val bassSwapCenterMs: Long = 0L,
     /** 低频交接窗口的半宽（约半拍）；0 表示用默认宽度。 */
     val bassSwapHalfWidthMs: Long = 0L,
+    val transitionMode: String = "smooth_fade",
+    val transitionReason: String = "fallback",
+    val speedRatio: Float = tempoSpeed,
 )
 
 class PlaybackController private constructor(context: Context) : PlaybackActions {
@@ -2076,6 +2079,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
         // 速度兼容性：同时比较原速、半速和倍速解读，选与旧歌最接近的那一个。
         var tempoSpeed = 1f
+        var measuredSpeedRatio = 1f
         var locked = false
         if (outgoing != null && incoming != null) {
             val equivalentIncomingBpm = listOf(incoming.bpm * 0.5, incoming.bpm, incoming.bpm * 2.0)
@@ -2085,6 +2089,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 // 重叠发生在旧歌结尾和新歌开头：用这两段各自的节拍周期算速度比，而不是全曲平均 BPM。
                 val octave = equivalentIncomingBpm / incoming.bpm
                 val rawSpeed = incoming.beatPeriodMs / (outgoing.lateBeatPeriodMs * octave)
+                measuredSpeedRatio = rawSpeed.toFloat()
                 if (allowTempoShift && rawSpeed in 0.94..1.06) {
                     tempoSpeed = rawSpeed.toFloat()
                     locked = true
@@ -2114,16 +2119,66 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         fun entryOffset(startMs: Long, durationMs: Long, swapMs: Long): Long =
             ((vocalEnd ?: 0L) - startMs).coerceIn(swapMs, maxOf(swapMs, durationMs * 3 / 4))
 
+        val phraseConfidence = max(
+            outgoingAnalysis?.phraseConfidence ?: 0f,
+            incomingAnalysis?.phraseConfidence ?: 0f
+        )
+        val hasSectionCue = outgoingAnalysis?.outroPhraseStartMs != null ||
+            incomingAnalysis?.introEndMs != null || incomingAnalysis?.chorusStartMs != null
+        fun chooseMode(startMs: Long, durationMs: Long, swapMs: Long): Pair<String, String> {
+            val incomingVocal = nextEdges?.vocalStartMs
+            val incomingVocalEntryMs = incomingVocal?.let { vocalStart ->
+                val target = incomingTarget(entryOffset(startMs, durationMs, swapMs))
+                (vocalStart - target).coerceAtLeast(0L)
+            }
+            val outgoingVocalRemainingMs = vocalEnd?.let { (it - startMs).coerceAtLeast(0L) }
+            val vocalOverlap = incomingVocalEntryMs != null && outgoingVocalRemainingMs != null &&
+                incomingVocalEntryMs + 250L < outgoingVocalRemainingMs
+            val tempoDifference = kotlin.math.abs(measuredSpeedRatio - 1f)
+            return when {
+                !locked -> "smooth_fade" to if (outgoing == null || incoming == null)
+                    "节拍分析置信度不足，采用平滑淡化" else "两首速度差超出可锁定范围"
+                vocalOverlap -> "short_cut" to "两首人声会重叠，缩短交接"
+                tempoDifference >= 0.035f -> "short_cut" to "速度差较大，缩短节拍重叠"
+                phraseConfidence >= 0.18f && hasSectionCue && tempoDifference <= 0.025f ->
+                    "long_mix" to "乐句边界明确且速度接近，延长乐句混合"
+                phraseConfidence >= 0.18f && tempoDifference <= 0.025f ->
+                    "long_mix" to "速度接近且节拍网格可靠，延长混合"
+                else -> "short_cut" to "乐句置信度偏低，使用短节拍交接"
+            }
+        }
+
         if (locked) {
             val out = outgoing!!
             val period = out.lateBeatPeriodMs
-            // 不知道人声在哪里结束时，重叠不超过用户设置的秒数。
-            val lockedLimitMs = if (vocalEnd == null) limitMs
-                else max(limitMs, MIX_LOCKED_MIN_OVERLAP_MS).coerceAtMost(MIX_MAX_OVERLAP_MS)
             val endLimit = minOf(soundEndMs, current.durationMs - MIX_TAIL_GUARD_MS).coerceAtLeast(0L).toDouble()
-            for (count in intArrayOf(32, 16, 8, 4)) {
+            val modeProbeDuration = max(limitMs, MIX_LOCKED_MIN_OVERLAP_MS)
+            val (selectedMode, selectedReason) = if (allowTempoShift) {
+                chooseMode(
+                    (endLimit - modeProbeDuration).toLong().coerceAtLeast(earliestStartMs),
+                    modeProbeDuration,
+                    modeProbeDuration / 2
+                )
+            } else {
+                "short_cut" to "普通模式沿用原有节拍锁定过渡"
+            }
+            val preferredCounts = if (!allowTempoShift) intArrayOf(32, 16, 8, 4) else when (selectedMode) {
+                "long_mix" -> when {
+                    transitionSeconds >= 12 -> intArrayOf(32, 16, 8, 4)
+                    transitionSeconds >= 6 -> intArrayOf(16, 8, 32, 4)
+                    else -> intArrayOf(16, 8, 32, 4)
+                }
+                else -> if (transitionSeconds >= 4) intArrayOf(8, 4, 16) else intArrayOf(4, 8, 16)
+            }
+            val maxLockedDurationMs = when {
+                !allowTempoShift && vocalEnd == null -> limitMs
+                !allowTempoShift -> maxOf(limitMs, MIX_LOCKED_MIN_OVERLAP_MS).coerceAtMost(MIX_MAX_OVERLAP_MS)
+                selectedMode == "long_mix" -> MIX_MAX_OVERLAP_MS
+                else -> maxOf(limitMs, 4_000L).coerceAtMost(8_000L)
+            }
+            for (count in preferredCounts) {
                 val duration = period * count
-                if (duration > lockedLimitMs) continue
+                if (duration > maxLockedDurationMs) continue
                 // 能量下降点可能只是安静的副歌或清唱，只有歌词能确认人声结束时才采用。
                 val rawStart = outgoingAnalysis?.takeIf { it.phraseConfidence >= 0.18f }
                     ?.outroPhraseStartMs?.toDouble()
@@ -2158,29 +2213,41 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     tempoSpeed = tempoSpeed,
                     beatCount = count,
                     bassSwapCenterMs = swapCenter,
-                    bassSwapHalfWidthMs = swapHalf
+                    bassSwapHalfWidthMs = swapHalf,
+                    transitionMode = selectedMode,
+                    transitionReason = selectedReason,
+                    speedRatio = measuredSpeedRatio
                 )
             }
             // 一个整小节的版本都放不下（曲目尾巴太短）：落入下面的平滑淡化。
         }
 
-        // 平滑淡化：不对拍、不变速。
+        // Smooth fade is deliberately shorter when tempo grids cannot be locked.
+        val fadeTargetMs = if (!allowTempoShift) limitMs else when {
+            outgoing == null || incoming == null -> 3_000L
+            kotlin.math.abs(measuredSpeedRatio - 1f) >= 0.08f -> 1_800L
+            phraseConfidence >= 0.18f -> 4_000L
+            else -> 2_500L
+        }.coerceIn(1_500L, 5_000L)
+        val fadePreferenceMs = transitionSeconds.coerceIn(2, 16) * 1_000L
+        val fadeDurationTargetMs = if (!allowTempoShift) fadeTargetMs else if (fadePreferenceMs <= 4_000L) fadeTargetMs
+            else minOf(fadeTargetMs + (fadePreferenceMs - 4_000L) / 4L, 5_000L)
+        val fadeDurationMs = minOf(fadeDurationTargetMs, (soundEndMs - earliestStartMs).coerceAtLeast(500L))
         val rawStart = vocalEnd?.let { outgoingAnalysis?.energyDropStartMs }
-            ?: (soundEndMs - limitMs)
-        // 能量下降点太靠后时往前收，避免重叠被压成几百毫秒的硬切。
-        val startMs = rawStart.coerceAtMost(soundEndMs - minOverlapMs).coerceAtLeast(earliestStartMs)
+            ?: (soundEndMs - fadeDurationMs)
+        val startMs = rawStart.coerceAtMost(soundEndMs - fadeDurationMs).coerceAtLeast(earliestStartMs)
             .coerceIn(0L, current.durationMs)
-        val durationMs = limitMs.coerceAtMost((soundEndMs - startMs).coerceAtLeast(1L)).coerceAtLeast(500L)
+        val durationMs = fadeDurationMs.coerceAtMost((soundEndMs - startMs).coerceAtLeast(500L)).coerceAtLeast(500L)
         return AutoMixPlan(
             startPositionMs = startMs,
             durationMs = durationMs,
-            targetStartMs = run {
-                locked = false
-                tempoSpeed = 1f
-                incomingTarget(entryOffset(startMs, durationMs, durationMs / 2))
-            },
+            targetStartMs = incomingTarget(entryOffset(startMs, durationMs, durationMs / 2)),
             tempoSpeed = 1f,
-            beatCount = 0
+            beatCount = 0,
+            transitionMode = "smooth_fade",
+            transitionReason = if (locked) "尾部空间不足，无法容纳完整小节" else
+                if (outgoing == null || incoming == null) "节拍分析置信度不足" else "速度差超出锁定范围",
+            speedRatio = measuredSpeedRatio
         )
     }
 
@@ -2253,6 +2320,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 mixStartPosition = max(plan.startPositionMs, outgoingTimelinePosition)
                 var beats = plan.beatCount
                 var durationMs = plan.durationMs
+                var transitionMode = plan.transitionMode
+                var transitionReason = plan.transitionReason
                 var swapCenterMs = plan.bassSwapCenterMs
                 var swapHalfMs = plan.bassSwapHalfWidthMs
                 val grid = reliableBeatAnalysis(current)
@@ -2277,6 +2346,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         beats = 0
                         swapCenterMs = 0L
                         swapHalfMs = 0L
+                        transitionMode = "smooth_fade"
+                        transitionReason = "预载延迟后已无完整小节，降级为平滑淡化"
                         AppLog.w("AutoMix", "late preload, no bar left; using smooth fade")
                     }
                 }
@@ -2289,7 +2360,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         "fadeStartMs=$mixStartPosition durationMs=$mixDurationMs energyDropMs=${beatAnalysisById[current.id]?.energyDropStartMs}"
                 )
                 mixTempoSpeed = plan.tempoSpeed
-                AppLog.i("AutoMix", "plan start=$mixStartPosition dur=$mixDurationMs in=${plan.targetStartMs} beats=$beats speed=${plan.tempoSpeed}")
+                AppLog.i(
+                    "AutoMix",
+                    "transition startMs=$mixStartPosition durationMs=$mixDurationMs mode=$transitionMode " +
+                        "beats=$beats speedRatio=${"%.4f".format(java.util.Locale.US, plan.speedRatio)} " +
+                        "reason=$transitionReason incomingStartMs=$actualTargetStartMs"
+                )
                 val outputRate = audioEngine.outputSampleRate().coerceAtLeast(1)
                 val framesUntilFade = ((mixStartPosition - outgoingTimelinePosition).coerceAtLeast(0L) * outputRate / 1_000L)
                 val scheduledStartFrame = audioEngine.outputFrames() + framesUntilFade
