@@ -106,6 +106,8 @@ class MainActivity : ComponentActivity() {
                 if (showSplash) Splash(ready = session != null, onFinished = { showSplash = false })
             }
         }
+        // 启动窗口用深色避免白闪；之后换回跟随明暗的底色
+        window.setBackgroundDrawableResource(R.color.sonic_window_background)
         startPlaybackService()
         bound = bindService(Intent(this, PlaybackService::class.java), connection, Context.BIND_AUTO_CREATE)
     }
@@ -139,7 +141,7 @@ class MainActivity : ComponentActivity() {
             val deckBPositionProvider = remember(deckBPositionState) { { deckBPositionState.value } }
             // 记下当前封面，供下次开屏使用
             androidx.compose.runtime.LaunchedEffect(state.currentTrack?.id) {
-                state.currentTrack?.let { com.sonicmix.ui.SplashPrefs.setCover(this@MainActivity, it.albumArtUri?.toString()) }
+                state.currentTrack?.let { com.sonicmix.ui.SplashPrefs.setCover(this@MainActivity, it.albumArtUri) }
             }
             CompositionLocalProvider(com.sonicmix.ui.LocalPlaybackActions provides c) {
             Box(Modifier.fillMaxSize()) {
