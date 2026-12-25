@@ -40,81 +40,58 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.layout.offset
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 
-/**
- * 开屏“对拍”：紫、蓝两路声波代表两个唱盘，起初错拍，逐渐合成一条；
- * 界面准备好后，从图标处扩散一圈声浪，把主界面揭开。首帧即有画面。
- */
+/** 简约开屏：图标与名称轻轻浮现，界面准备好后整体柔和淡出。首帧即可见图标。 */
 @Composable
 fun LaunchSplash(ready: Boolean, onFinished: () -> Unit) {
-    val sync = remember { Animatable(0f) }
+    val enter = remember { Animatable(0f) }
     val exit = remember { Animatable(0f) }
     val isReady = rememberUpdatedState(ready)
-    val phase by rememberInfiniteTransition(label = "wave").animateFloat(
-        0f, (2 * Math.PI).toFloat(),
-        infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "phase",
-    )
     LaunchedEffect(Unit) {
-        coroutineScope {
-            val mix = async { sync.animateTo(1f, tween(750, easing = FastOutSlowInEasing)) }
-            snapshotFlow { isReady.value }.first { it }
-            mix.await()
-        }
-        // 让主界面先完成首次排版，避免揭幕时掉帧
+        enter.animateTo(1f, tween(600, easing = FastOutSlowInEasing))
+        snapshotFlow { isReady.value }.first { it }
         repeat(2) { withFrameNanos { } }
-        exit.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
+        exit.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
         onFinished()
     }
-    val background = colorResource(R.color.sonic_window_background)
-    val purple = Color(0xFFA46BFF)
-    val blue = Color(0xFF357DFF)
     Box(
-        Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } },
+        Modifier.fillMaxSize()
+            .graphicsLayer { alpha = 1f - exit.value }
+            .background(colorResource(R.color.sonic_window_background))
+            .pointerInput(Unit) { detectTapGestures { } },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
-            drawRect(background)
-            val t = exit.value
-            val apart = 1f - sync.value
-            listOf(purple to -1f, blue to 1f).forEach { (color, side) ->
-                val path = Path()
-                for (i in 0..96) {
-                    val u = i / 96f
-                    val envelope = kotlin.math.sin(u * Math.PI).toFloat()
-                    val y = center.y + side * apart * 46.dp.toPx() +
-                        kotlin.math.sin(u * 18f - phase + side * apart * 1.6f) * 34.dp.toPx() * envelope
-                    if (i == 0) path.moveTo(0f, y) else path.lineTo(u * size.width, y)
-                }
-                drawPath(path, color.copy(alpha = .85f * (1f - t)), style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
-            }
-            if (t > 0f) {
-                val radius = t * size.maxDimension * .75f
-                drawCircle(Color.Black, radius, blendMode = BlendMode.Clear)
-                drawCircle(purple.copy(alpha = 1f - t), radius, style = Stroke(10.dp.toPx()))
-                drawCircle(blue.copy(alpha = 1f - t), radius + 14.dp.toPx(), style = Stroke(3.dp.toPx()))
-            }
-        }
         Box(
-            Modifier.size(112.dp)
+            Modifier.size(96.dp)
                 .graphicsLayer {
-                    alpha = (1f - exit.value * 2f).coerceAtLeast(0f)
-                    // 合拍瞬间轻轻一跳
-                    val beat = kotlin.math.sin(((sync.value - .7f) / .3f).coerceIn(0f, 1f) * Math.PI).toFloat()
-                    val scale = 1f + .1f * beat + .25f * exit.value
+                    val scale = .9f + .1f * enter.value + .08f * exit.value
                     scaleX = scale
                     scaleY = scale
                 }
-                .clip(RoundedCornerShape(28.dp))
-                .background(Brush.linearGradient(listOf(purple, blue))),
+                .clip(RoundedCornerShape(24.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFFA46BFF), Color(0xFF357DFF)))),
             contentAlignment = Alignment.Center,
         ) {
             Image(
                 painterResource(R.drawable.ic_local_foreground_v2), null,
-                Modifier.size(112.dp).graphicsLayer { scaleX = 1.4f; scaleY = 1.4f },
+                Modifier.size(96.dp).graphicsLayer { scaleX = 1.4f; scaleY = 1.4f },
             )
         }
+        androidx.compose.foundation.text.BasicText(
+            "SonicMix",
+            Modifier.offset(y = 84.dp).graphicsLayer {
+                alpha = enter.value
+                translationY = 10.dp.toPx() * (1f - enter.value)
+            },
+            style = androidx.compose.ui.text.TextStyle(
+                color = Color(0xFF8C82E8),
+                fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp),
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            ),
+        )
     }
 }
