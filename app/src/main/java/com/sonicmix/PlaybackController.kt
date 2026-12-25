@@ -81,6 +81,8 @@ private data class AutoMixPlan(
     val durationMs: Long,
     val targetStartMs: Long,
     val tempoSpeed: Float,
+    /** 旧歌在过渡前向共同中间速度靠拢的倍率。 */
+    val outgoingTempoSpeed: Float = 1f,
     val beatCount: Int,
     /** 低频交接点相对淡入起点的毫秒偏移，落在旧歌的下拍上；0 表示用默认的“中点”。 */
     val bassSwapCenterMs: Long = 0L,
@@ -2079,6 +2081,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
         // 速度兼容性：同时比较原速、半速和倍速解读，选与旧歌最接近的那一个。
         var tempoSpeed = 1f
+        var outgoingTempoSpeed = 1f
         var measuredSpeedRatio = 1f
         var locked = false
         if (outgoing != null && incoming != null) {
@@ -2091,7 +2094,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 val rawSpeed = incoming.beatPeriodMs / (outgoing.lateBeatPeriodMs * octave)
                 measuredSpeedRatio = rawSpeed.toFloat()
                 if (allowTempoShift && rawSpeed in 0.94..1.06) {
-                    tempoSpeed = rawSpeed.toFloat()
+                    // 把两首歌都推向共同的中间速度：新歌 sqrt(r)，旧歌 1/sqrt(r)。
+                    // 两者的最终 BPM 相同，但各自需要调整的幅度都更小。
+                    tempoSpeed = kotlin.math.sqrt(rawSpeed).toFloat()
+                    outgoingTempoSpeed = (1.0 / kotlin.math.sqrt(rawSpeed)).toFloat()
                     locked = true
                 } else if (!allowTempoShift && kotlin.math.abs(rawSpeed - 1.0) <= 0.012) {
                     locked = true
@@ -2211,6 +2217,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     durationMs = duration.toLong().coerceAtLeast(500L),
                     targetStartMs = incomingTarget(entryOffset(start.toLong(), duration.toLong(), swapCenter)),
                     tempoSpeed = tempoSpeed,
+                    outgoingTempoSpeed = outgoingTempoSpeed,
                     beatCount = count,
                     bassSwapCenterMs = swapCenter,
                     bassSwapHalfWidthMs = swapHalf,
@@ -2243,6 +2250,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             durationMs = durationMs,
             targetStartMs = incomingTarget(entryOffset(startMs, durationMs, durationMs / 2)),
             tempoSpeed = 1f,
+            outgoingTempoSpeed = 1f,
             beatCount = 0,
             transitionMode = "smooth_fade",
             transitionReason = if (locked) "尾部空间不足，无法容纳完整小节" else
@@ -2318,6 +2326,24 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 val outgoingTimelinePosition = deck(activeDeck).estimatedPlaybackPositionMs()
                     .coerceIn(0L, current.durationMs)
                 mixStartPosition = max(plan.startPositionMs, outgoingTimelinePosition)
+                val outgoingMediaDistanceMs = (mixStartPosition - outgoingTimelinePosition).coerceAtLeast(0L)
+                val outgoingGlideMediaMs = if (
+                    plan.outgoingTempoSpeed != 1f && outgoingMediaDistanceMs >= 500L
+                ) outgoingMediaDistanceMs.coerceAtMost(4_000L) else 0L
+                val outgoingGlideAverageRatio = (1f + plan.outgoingTempoSpeed) * 0.5f
+                val outgoingGlideDurationMs = if (outgoingGlideMediaMs > 0L) {
+                    (outgoingGlideMediaMs / outgoingGlideAverageRatio).toLong().coerceAtLeast(1L)
+                } else 0L
+                if (outgoingGlideDurationMs > 0L) {
+                    startTempoGlide(
+                        deckIndex = activeDeck,
+                        trackId = currentId,
+                        from = 1f,
+                        to = plan.outgoingTempoSpeed,
+                        durationMs = outgoingGlideDurationMs,
+                        preMix = true
+                    )
+                }
                 var beats = plan.beatCount
                 var durationMs = plan.durationMs
                 var transitionMode = plan.transitionMode
@@ -2367,7 +2393,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                         "reason=$transitionReason incomingStartMs=$actualTargetStartMs"
                 )
                 val outputRate = audioEngine.outputSampleRate().coerceAtLeast(1)
-                val framesUntilFade = ((mixStartPosition - outgoingTimelinePosition).coerceAtLeast(0L) * outputRate / 1_000L)
+                // 先按变速曲线积分出到达旧歌目标媒体位置所需的墙钟时间，再映射到输出帧。
+                // smoothstep 的平均倍率为首尾倍率的均值；渐变结束后的剩余距离按目标倍率折算。
+                val mediaAfterGlideMs = (outgoingMediaDistanceMs - outgoingGlideMediaMs).coerceAtLeast(0L)
+                val wallDelayMs = if (outgoingGlideDurationMs > 0L) {
+                    outgoingGlideDurationMs +
+                        (mediaAfterGlideMs / plan.outgoingTempoSpeed.coerceAtLeast(0.01f)).toLong()
+                } else {
+                    outgoingMediaDistanceMs
+                }
+                val framesUntilFade = wallDelayMs * outputRate / 1_000L
                 val scheduledStartFrame = audioEngine.outputFrames() + framesUntilFade
                 mixTargetAnchorFrames = scheduledStartFrame
                 deckBPositionMs = mixTargetBaseMs
@@ -2492,22 +2527,35 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var tempoGlideTrackId = Long.MIN_VALUE
     private var tempoGlideSeekId = 0
     private var tempoGlideFrom = 1f
+    private var tempoGlideTo = 1f
+    private var tempoGlidePreMix = false
     private var tempoGlideDurationMs = 1L
     private var tempoGlideElapsedMs = 0L
     private var tempoGlideLastTick = 0L
     private var tempoGlideDriftMs = 0.0
 
     /** 新歌在重叠期间贴着旧歌的速度，过渡结束后用几秒钟慢慢回到原速，听感上没有变速的痕迹。 */
-    private fun startTempoGlide(deckIndex: Int, trackId: Long, from: Float, durationMs: Long) {
+    private fun startTempoGlide(
+        deckIndex: Int,
+        trackId: Long,
+        from: Float,
+        durationMs: Long,
+        to: Float = 1f,
+        preMix: Boolean = false
+    ) {
         tempoGlideActive = false
-        if (kotlin.math.abs(from - 1f) < 0.002f) {
-            deck(deckIndex).setTimeStretchRatio(1f)
+        val safeFrom = from.coerceIn(0.94f, 1.06f)
+        val safeTo = to.coerceIn(0.94f, 1.06f)
+        if (kotlin.math.abs(safeFrom - safeTo) < 0.002f) {
+            deck(deckIndex).setTimeStretchRatio(safeTo)
             return
         }
         tempoGlideDeck = deckIndex
         tempoGlideTrackId = trackId
         tempoGlideSeekId = seekRequestId
-        tempoGlideFrom = from.coerceIn(0.94f, 1.06f)
+        tempoGlideFrom = safeFrom
+        tempoGlideTo = safeTo
+        tempoGlidePreMix = preMix
         tempoGlideDurationMs = durationMs.coerceAtLeast(1L)
         tempoGlideElapsedMs = 0L
         tempoGlideLastTick = SystemClock.elapsedRealtime()
@@ -2525,8 +2573,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun advanceTempoGlide(now: Long) {
         if (!tempoGlideActive) return
-        val stillValid = !isMixing && !mixPreparing && activeDeck == tempoGlideDeck &&
-            seekRequestId == tempoGlideSeekId && tracks.getOrNull(currentIndex)?.id == tempoGlideTrackId
+        val stillValid = (if (tempoGlidePreMix) {
+            activeDeck == tempoGlideDeck && (mixPreparing || isMixing)
+        } else {
+            !isMixing && !mixPreparing && activeDeck == tempoGlideDeck
+        }) && seekRequestId == tempoGlideSeekId &&
+            tracks.getOrNull(currentIndex)?.id == tempoGlideTrackId
         if (!stillValid) {
             tempoGlideActive = false
             return
@@ -2534,18 +2586,26 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val dt = (now - tempoGlideLastTick).coerceIn(0L, 500L)
         tempoGlideLastTick = now
         tempoGlideElapsedMs += dt
+        val previousT = ((tempoGlideElapsedMs - dt).toFloat() / tempoGlideDurationMs.toFloat()).coerceIn(0f, 1f)
         val t = (tempoGlideElapsedMs.toFloat() / tempoGlideDurationMs.toFloat()).coerceIn(0f, 1f)
-        val eased = t * t * (3f - 2f * t)
-        val ratio = if (t >= 1f) 1f else tempoGlideFrom + (1f - tempoGlideFrom) * eased
+        fun easedRatio(progress: Float): Float {
+            val eased = progress * progress * (3f - 2f * progress)
+            return tempoGlideFrom + (tempoGlideTo - tempoGlideFrom) * eased
+        }
+        val previousRatio = easedRatio(previousT)
+        val ratio = if (t >= 1f) tempoGlideTo else easedRatio(t)
         deck(tempoGlideDeck).setTimeStretchRatio(ratio)
-        // 变速期间媒体时间比墙钟走得快/慢：把差值补进进度基准，进度条和后续过渡点才不会漂。
-        tempoGlideDriftMs += (ratio - 1f).toDouble() * dt
+        // 用本 tick 前后倍率的均值积分媒体时间，避免渐变期间进度条累计漂移。
+        tempoGlideDriftMs += ((previousRatio + ratio) * 0.5f - 1f).toDouble() * dt
         val whole = tempoGlideDriftMs.toLong()
         if (whole != 0L) {
             positionBaseMs += whole
             tempoGlideDriftMs -= whole
         }
-        if (t >= 1f) tempoGlideActive = false
+        if (t >= 1f) {
+            tempoGlideActive = false
+            tempoGlidePreMix = false
+        }
     }
 
     private fun finishQueueAtEnd() {

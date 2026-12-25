@@ -134,6 +134,9 @@ assert "audioEngine.setTransition(" in controller
 assert "bassSwapCenterFrames = swapCenterMs" in controller
 assert "prevBarTimeMs" in controller and "prevBarTimeMs" in bpm_analyzer
 assert "startTempoGlide(" in controller and "advanceTempoGlide(now)" in controller
+assert "outgoingTempoSpeed" in controller and "kotlin.math.sqrt(rawSpeed)" in controller
+assert "preMix = true" in controller and "tempoGlideTo" in controller
+assert "previousRatio + ratio" in controller
 assert "MIX_TEMPO_RELAX_START" not in controller
 assert "audioEngine.setCrossfade(fraction, true)" not in controller
 
