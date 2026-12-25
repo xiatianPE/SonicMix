@@ -1067,7 +1067,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
-    private fun beatCacheKey(track: Track) = "beat4:${track.filePath}:${track.modifiedTimeSec}"
+    private fun beatCacheKey(track: Track) = "beat5:${track.filePath}:${track.modifiedTimeSec}"
 
     private fun encodeBeatAnalysis(value: TrackBeatAnalysis): String =
         listOf(
@@ -1081,13 +1081,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             value.lateAnchorMs,
             value.lateAnchorBeatIndex,
             value.barOffsetBeats,
-            value.introSilenceMs
+            value.introSilenceMs,
+            value.phraseBoundariesMs.joinToString(";"),
+            value.introEndMs ?: -1L,
+            value.chorusStartMs ?: -1L,
+            value.outroPhraseStartMs ?: -1L,
+            (value.phraseConfidence * 10_000f).toInt()
         ).joinToString(",")
 
     private fun decodeBeatAnalysis(value: String?): TrackBeatAnalysis? {
         return runCatching {
             val fields = value?.split(",") ?: return@runCatching null
-            if (fields.size != 11) return@runCatching null
+            if (fields.size != 16) return@runCatching null
             val bpm = fields[0].toDouble()
             val period = fields[1].toDouble()
             val firstBeat = fields[2].toDouble()
@@ -1099,12 +1104,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val lateIndex = fields[8].toInt()
             val barOffset = fields[9].toInt().coerceIn(0, 3)
             val introSilence = fields[10].toLong().coerceAtLeast(0L)
+            val phraseBoundaries = fields[11].takeIf { it.isNotBlank() }?.split(";")?.mapNotNull { it.toLongOrNull() } ?: emptyList()
+            val introEnd = fields[12].toLong().takeIf { it >= 0L }
+            val chorusStart = fields[13].toLong().takeIf { it >= 0L }
+            val outroPhraseStart = fields[14].toLong().takeIf { it >= 0L }
+            val phraseConfidence = (fields[15].toInt() / 10_000f).coerceIn(0f, 1f)
             val hasBeatGrid = bpm in 60.0..180.0 && period > 0.0 && latePeriod > 0.0
             val energyOnly = bpm == 0.0 && period == 0.0
             if ((!hasBeatGrid && !energyOnly) || firstBeat < 0.0 || !firstBeat.isFinite()) return@runCatching null
             TrackBeatAnalysis(
                 bpm, period, firstBeat, outro, energyDrop, confidence.coerceIn(0f, 1f),
-                latePeriod, lateAnchor, lateIndex, barOffset, introSilence
+                latePeriod, lateAnchor, lateIndex, barOffset, introSilence,
+                phraseBoundaries, introEnd, chorusStart, outroPhraseStart, phraseConfidence
             )
         }.getOrNull()
     }
@@ -2114,9 +2125,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 val duration = period * count
                 if (duration > lockedLimitMs) continue
                 // 能量下降点可能只是安静的副歌或清唱，只有歌词能确认人声结束时才采用。
-                val rawStart = vocalEnd?.let { outgoingAnalysis?.energyDropStartMs?.toDouble() }
-                    ?: (endLimit - duration)
-                val idealStart = out.nextBarTimeMs(rawStart.coerceAtLeast(earliestStartMs.toDouble()))
+                val rawStart = outgoingAnalysis?.takeIf { it.phraseConfidence >= 0.18f }
+                    ?.outroPhraseStartMs?.toDouble()
+                    ?: (vocalEnd?.let { outgoingAnalysis?.energyDropStartMs?.toDouble() } ?: (endLimit - duration))
+                val phraseStart = outgoingAnalysis?.takeIf { it.phraseConfidence >= 0.18f }
+                    ?.phraseBoundariesMs?.filter { it >= rawStart - period * 4.0 && it <= rawStart + period * 8.0 }
+                    ?.minByOrNull { kotlin.math.abs(it - rawStart) }
+                val idealStart = phraseStart?.toDouble() ?: out.nextBarTimeMs(rawStart.coerceAtLeast(earliestStartMs.toDouble()))
                 // 留不够尾巴就整小节地往前挪，保证终点也落在小节线上，而不是被硬截断。
                 val start = if (idealStart + duration > endLimit) out.prevBarTimeMs(endLimit - duration) else idealStart
                 // 对齐小节线时允许比参考起点早最多一个小节。
@@ -2129,9 +2144,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 val windowHi = start + duration * 0.75
                 val barBefore = out.prevBarTimeMs(mid)
                 val barAfter = out.nextBarTimeMs(mid)
-                val swapBar = listOf(barBefore, barAfter)
-                    .filter { it in windowLo..windowHi }
-                    .minByOrNull { kotlin.math.abs(it - mid) }
+                val phraseSwap = outgoingAnalysis?.takeIf { it.phraseConfidence >= 0.18f }
+                    ?.phraseBoundariesMs?.filter { it.toDouble() in windowLo..windowHi }
+                    ?.minByOrNull { kotlin.math.abs(it.toDouble() - mid) }
+                val swapBar = phraseSwap?.toDouble() ?: listOf(barBefore, barAfter)
+                    .filter { it in windowLo..windowHi }.minByOrNull { kotlin.math.abs(it - mid) }
                 val swapCenter = ((swapBar ?: mid) - start).toLong()
                 val swapHalf = (period * 0.5).coerceIn(100.0, duration * 0.2).toLong()
                 return AutoMixPlan(

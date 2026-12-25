@@ -38,6 +38,11 @@ data class TrackBeatAnalysis(
     val lateAnchorBeatIndex: Int = 0,
     val barOffsetBeats: Int = 0,
     val introSilenceMs: Long = firstBeatMs.toLong().coerceAtLeast(0L),
+    val phraseBoundariesMs: List<Long> = emptyList(),
+    val introEndMs: Long? = null,
+    val chorusStartMs: Long? = null,
+    val outroPhraseStartMs: Long? = null,
+    val phraseConfidence: Float = 0f,
 ) {
     fun beatTimeMs(index: Int): Double {
         if (lateAnchorBeatIndex <= 0 || index >= lateAnchorBeatIndex) {
@@ -96,10 +101,13 @@ object BpmAnalyzer {
             ?.bpm?.toInt()
 
     private data class WindowEnvelope(
-        val startMs: Long, val samples: DoubleArray, val sampleRate: Int,
-        val channels: Int, val pcmEncoding: Int, val elapsedMs: Long,
+        val startMs: Long, val samples: DoubleArray,
+        val lowBand: DoubleArray, val highBand: DoubleArray,
+        val sampleRate: Int, val channels: Int, val pcmEncoding: Int, val elapsedMs: Long,
     )
     private data class WindowFit(val period: PeriodEstimate, val grid: GridFit, val onset: DoubleArray)
+    private data class PhraseCandidate(val timeMs: Long, val score: Float, val energyRise: Boolean)
+    private data class PhraseStructure(val boundaries: List<Long>, val introEndMs: Long?, val chorusStartMs: Long?, val confidence: Float)
 
     suspend fun analyzeDetailed(context: Context, uri: Uri, durationMs: Long = 0L): TrackBeatAnalysis? {
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
@@ -265,6 +273,18 @@ object BpmAnalyzer {
             if (lateSamples.lastIndex - lastAudible >= 300) lateW.startMs + (lastAudible + 1) * ENVELOPE_MS else null
         } else null
 
+        val phraseStructures = listOfNotNull(
+            openingSection?.let { detectPhraseStructure(it.window, it.fit, barOffset) },
+            middleSection?.let { detectPhraseStructure(it.window, it.fit, barOffset) },
+            lateSection?.let { detectPhraseStructure(it.window, it.fit, barOffset) },
+        )
+        val phraseBoundaries = phraseStructures.flatMap { it.boundaries }.distinct().sorted()
+        val introEnd = phraseStructures.firstOrNull()?.introEndMs
+        val chorus = phraseStructures.mapNotNull { it.chorusStartMs }.firstOrNull()
+        val outroPhrase = energyDrop?.let { drop -> phraseBoundaries.minByOrNull { kotlin.math.abs(it - drop) }
+            ?.takeIf { kotlin.math.abs(it - drop) <= (latePeriodMs * 8.0).toLong() } }
+        val phraseConfidence = phraseStructures.maxOfOrNull { it.confidence } ?: 0f
+
         val result = TrackBeatAnalysis(
             bpm = bpm,
             beatPeriodMs = openingPeriodMs,
@@ -277,6 +297,11 @@ object BpmAnalyzer {
             lateAnchorBeatIndex = lateBeatIndex,
             barOffsetBeats = barOffset,
             introSilenceMs = introSilenceMs,
+            phraseBoundariesMs = phraseBoundaries,
+            introEndMs = introEnd,
+            chorusStartMs = chorus,
+            outroPhraseStartMs = outroPhrase,
+            phraseConfidence = phraseConfidence,
         )
         val elapsed = (System.nanoTime() - startedNs) / 1_000_000L
         AppLog.i(
@@ -455,11 +480,15 @@ object BpmAnalyzer {
             val used = bucketCounts.indexOfLast { it > 0 } + 1
             if (used <= 0) return null
             val envelope = DoubleArray(used)
+            val lowEnvelope = DoubleArray(used)
+            val highEnvelope = DoubleArray(used)
             for (i in 0 until used) if (bucketCounts[i] > 0) {
-                envelope[i] = sqrt((lowSquares[i] + highSquares[i]) / bucketCounts[i])
+                lowEnvelope[i] = sqrt(lowSquares[i] / bucketCounts[i])
+                highEnvelope[i] = sqrt(highSquares[i] / bucketCounts[i])
+                envelope[i] = sqrt(lowEnvelope[i] * lowEnvelope[i] + highEnvelope[i] * highEnvelope[i])
             }
             return WindowEnvelope(
-                startMs, envelope, rate, channelCount, encoding,
+                startMs, envelope, lowEnvelope, highEnvelope, rate, channelCount, encoding,
                 (System.nanoTime() - started) / 1_000_000L,
             )
         } catch (cancelled: CancellationException) {
@@ -472,6 +501,42 @@ object BpmAnalyzer {
             try { codec?.release() } catch (_: Throwable) {}
             try { extractor.release() } catch (_: Throwable) {}
         }
+    }
+
+    /** CPU-only phrase-boundary scoring over two bars before and after an 8/16-bar grid edge. */
+    private fun detectPhraseStructure(window: WindowEnvelope, fit: WindowFit, barOffsetBeats: Int): PhraseStructure {
+        val periodBuckets = fit.period.periodBuckets.coerceAtLeast(1.0)
+        val beatBuckets = periodBuckets.roundToInt().coerceAtLeast(1)
+        val barBuckets = (periodBuckets * 4.0).roundToInt().coerceAtLeast(1)
+        val anchorBucket = (fit.grid.anchorMs / ENVELOPE_MS).toInt()
+        val downbeatOffset = Math.floorMod(barOffsetBeats, 4) * beatBuckets
+        val candidates = ArrayList<PhraseCandidate>(2)
+        for (phraseBars in intArrayOf(8, 16)) {
+            val boundary = anchorBucket + downbeatOffset + phraseBars * barBuckets
+            val span = barBuckets * 2
+            val beforeStart = boundary - span
+            val afterEnd = boundary + span
+            if (beforeStart < 0 || afterEnd > window.samples.size) continue
+            var beforeLow = 0.0; var beforeHigh = 0.0
+            var afterLow = 0.0; var afterHigh = 0.0
+            for (i in beforeStart until boundary) { beforeLow += window.lowBand[i] * window.lowBand[i]; beforeHigh += window.highBand[i] * window.highBand[i] }
+            for (i in boundary until afterEnd) { afterLow += window.lowBand[i] * window.lowBand[i]; afterHigh += window.highBand[i] * window.highBand[i] }
+            val n = span.toDouble()
+            val beforeEnergy = sqrt((beforeLow + beforeHigh) / n).coerceAtLeast(1e-6)
+            val afterEnergy = sqrt((afterLow + afterHigh) / n).coerceAtLeast(1e-6)
+            val beforeSpectrum = sqrt(beforeHigh / n) / (sqrt(beforeLow / n) + 1e-6)
+            val afterSpectrum = sqrt(afterHigh / n) / (sqrt(afterLow / n) + 1e-6)
+            val energyChange = kotlin.math.abs(kotlin.math.ln(afterEnergy / beforeEnergy))
+            val spectralChange = kotlin.math.abs(kotlin.math.ln((afterSpectrum + 1e-4) / (beforeSpectrum + 1e-4)))
+            val score = (0.55 * energyChange + 0.45 * spectralChange).toFloat()
+            if (score >= 0.14f) candidates += PhraseCandidate(window.startMs + boundary * ENVELOPE_MS, score.coerceAtMost(1f), afterEnergy >= beforeEnergy * 1.16)
+        }
+        return PhraseStructure(
+            boundaries = candidates.map { it.timeMs },
+            introEndMs = candidates.firstOrNull { it.energyRise }?.timeMs,
+            chorusStartMs = candidates.filter { it.energyRise }.maxByOrNull { it.score }?.timeMs,
+            confidence = candidates.maxOfOrNull { it.score }?.coerceIn(0f, 1f) ?: 0f,
+        )
     }
 
     private fun fitWindow(envelope: DoubleArray): WindowFit? {

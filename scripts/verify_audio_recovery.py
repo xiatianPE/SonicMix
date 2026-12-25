@@ -120,7 +120,9 @@ assert "NewAudioEngineNative_setTransition" in bridge
 assert "ENVELOPE_MS = 10L" in bpm_analyzer
 assert "PCM_24BIT_PACKED" in bpm_analyzer and "ENCODING_PCM_FLOAT" in bpm_analyzer
 assert "lateBeatPeriodMs" in bpm_analyzer and "barOffsetBeats" in bpm_analyzer
-assert '"beat4:' in controller and "estimatedPlaybackPositionMs()" in controller
+assert '"beat5:' in controller and "estimatedPlaybackPositionMs()" in controller
+assert "phraseBoundariesMs" in controller and "phraseConfidence" in controller
+assert "detectPhraseStructure" in bpm_analyzer
 assert "audioEngine.setTransition(" in controller
 # Beat-locked AutoMix: bar-aligned start/end, downbeat bass swap, tempo held through the overlap
 # and glided back afterwards (never relaxed while the outgoing track is still audible).
