@@ -19,7 +19,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
-import coil.compose.AsyncImage
+import androidx.compose.ui.graphics.asImageBitmap
+import coil.imageLoader
 import com.sonicmix.R
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -34,8 +35,20 @@ object SplashPrefs {
     fun style(context: Context) =
         SplashStyle.entries.firstOrNull { it.name == prefs(context).getString("style", null) } ?: SplashStyle.COVER
     fun setStyle(context: Context, style: SplashStyle) = prefs(context).edit().putString("style", style.name).apply()
-    fun cover(context: Context) = prefs(context).getString("cover", null)
-    fun setCover(context: Context, uri: String?) = prefs(context).edit().putString("cover", uri).apply()
+    private fun file(context: Context) = java.io.File(context.filesDir, "splash_cover.jpg")
+
+    /** 本地小图，开屏首帧即可同步读出。 */
+    fun cover(context: Context): android.graphics.Bitmap? =
+        android.graphics.BitmapFactory.decodeFile(file(context).path)
+
+    suspend fun setCover(context: Context, uri: android.net.Uri?) {
+        val request = coil.request.ImageRequest.Builder(context).data(uri).size(720).allowHardware(false).build()
+        val bitmap = (context.imageLoader.execute(request).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (bitmap == null) file(context).delete()
+            else file(context).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        }
+    }
 
     /** 迷你播放器封面在屏幕上的位置，即飞入终点。 */
     var miniCover by mutableStateOf<Rect?>(null)
@@ -52,36 +65,35 @@ fun Splash(ready: Boolean, onFinished: () -> Unit) {
 }
 
 @Composable
-private fun CoverSplash(cover: String, ready: Boolean, onFinished: () -> Unit) {
+private fun CoverSplash(cover: android.graphics.Bitmap, ready: Boolean, onFinished: () -> Unit) {
     val fly = remember { Animatable(0f) }
     val isReady = rememberUpdatedState(ready)
     val intro = remember { Animatable(.92f) }
     LaunchedEffect(Unit) { intro.animateTo(1f, tween(700, easing = FastOutSlowInEasing)) }
     val context = LocalContext.current
-    // 只解码成极小的图再拉满全屏，就是柔和的虚化效果，各安卓版本都可用
-    val ambient = remember {
-        coil.request.ImageRequest.Builder(context).data(android.net.Uri.parse(cover)).size(24).build()
-    }
+    val image = remember { cover.asImageBitmap() }
+    // 缩成极小的图再拉满全屏，即虚化背景
+    val ambient = remember { android.graphics.Bitmap.createScaledBitmap(cover, 24, 24, true).asImageBitmap() }
     var start by remember { mutableStateOf<Rect?>(null) }
     var target by remember { mutableStateOf<Rect?>(null) }
     LaunchedEffect(Unit) {
         SplashPrefs.miniCover = null
         snapshotFlow { isReady.value }.first { it }
         // 等上次的歌曲恢复、底栏排好版；超时就原地淡出
-        withTimeoutOrNull(1500) { snapshotFlow { SplashPrefs.miniCover }.first { it != null } }
+        withTimeoutOrNull(800) { snapshotFlow { SplashPrefs.miniCover }.first { it != null } }
         repeat(3) { withFrameNanos { } }
         target = SplashPrefs.miniCover
-        fly.animateTo(1f, tween(620, easing = CubicBezierEasing(.3f, 0f, .1f, 1f)))
+        fly.animateTo(1f, tween(480, easing = CubicBezierEasing(.3f, 0f, .1f, 1f)))
         onFinished()
     }
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }, contentAlignment = Alignment.Center) {
         Box(Modifier.matchParentSize().graphicsLayer { alpha = 1f - fly.value }
-            .background(colorResource(R.color.sonic_window_background))) {
-            AsyncImage(ambient, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            .background(colorResource(R.color.sonic_splash_background))) {
+            androidx.compose.foundation.Image(ambient, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .4f)))
         }
-        AsyncImage(
-            model = android.net.Uri.parse(cover),
+        androidx.compose.foundation.Image(
+            bitmap = image,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxWidth(.76f).aspectRatio(1f)

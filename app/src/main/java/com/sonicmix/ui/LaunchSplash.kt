@@ -61,7 +61,7 @@ fun LaunchSplash(ready: Boolean, onFinished: () -> Unit) {
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer { alpha = 1f - exit.value }
-            .background(colorResource(R.color.sonic_window_background))
+            .background(colorResource(R.color.sonic_splash_background))
             .pointerInput(Unit) { detectTapGestures { } },
         contentAlignment = Alignment.Center,
     ) {
