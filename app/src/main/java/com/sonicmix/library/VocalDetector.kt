@@ -12,7 +12,13 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.tensorflow.lite.Interpreter
 
-/** 用 YAMNet（AudioSet 声音分类模型）在曲尾寻找歌声。结果只用于把过渡往后推。 */
+/** 曲头 / 曲尾探测结果：实际有声的位置，以及（需要时）歌声的位置。 */
+internal data class EdgeScan(val soundMs: Long?, val vocalMs: Long?)
+
+/**
+ * 扫描曲头或曲尾：按响度找到实际开始 / 结束有声的位置（跳过静音和很长的淡出），
+ * 没有歌词时再用 YAMNet（AudioSet 声音分类模型）找歌声。
+ */
 internal object VocalDetector {
     private const val TAIL_MS = 45_000L
     private const val RATE = 16_000
@@ -25,9 +31,9 @@ internal object VocalDetector {
     private const val WEAK = 0.15f   // 需要连续两个窗口
     private const val STRONG = 0.35f // 单个窗口即可
 
-    /** 返回最后一段类人声结束的时间（ms）；没检测到或解码失败返回 null。 */
-    suspend fun detectEndMs(context: Context, uri: Uri, durationMs: Long): Long? {
-        val startMs = (durationMs - TAIL_MS).coerceAtLeast(0L)
+    /** head=true 扫开头（返回起点），否则扫结尾（返回终点）；解码失败返回 null。 */
+    suspend fun scan(context: Context, uri: Uri, durationMs: Long, head: Boolean, needVocal: Boolean): EdgeScan? {
+        val startMs = if (head) 0L else (durationMs - TAIL_MS).coerceAtLeast(0L)
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -107,9 +113,13 @@ internal object VocalDetector {
                 }
                 val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 decoder.releaseOutputBuffer(index, false)
-                if (eos) break
+                if (eos || (head && size >= (TAIL_MS * RATE / 1000).toInt())) break
             }
-            return classify(context, audio, size)?.let { (startMs + it).coerceAtMost(durationMs) }
+            if (size == 0) return null
+            val sound = soundEdge(audio, size, head)?.let { (startMs + it).coerceAtMost(durationMs) }
+            val vocal = if (!needVocal) null
+                else classify(context, audio, size, head)?.let { (startMs + it).coerceAtMost(durationMs) }
+            return EdgeScan(sound, vocal)
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
@@ -120,9 +130,28 @@ internal object VocalDetector {
     private fun sample(pcm: ByteBuffer, offset: Int, bytes: Int): Float =
         if (bytes == 2) pcm.getShort(offset) / 32768f else pcm.getFloat(offset)
 
-    /** 返回相对于缓冲区开头的毫秒数。 */
-    private suspend fun classify(context: Context, audio: FloatArray, size: Int): Long? {
-        if (size == 0) return null
+    /**
+     * 以 100ms 为一块算 RMS，比本段的响亮部分（95 分位）低 26 dB 以上视为“听不见”。
+     * 返回相对缓冲区开头的毫秒数。
+     */
+    private fun soundEdge(audio: FloatArray, size: Int, head: Boolean): Long? {
+        val block = RATE / 10
+        val count = size / block
+        if (count == 0) return null
+        val rms = FloatArray(count) { b ->
+            var sum = 0f
+            for (i in b * block until (b + 1) * block) sum += audio[i] * audio[i]
+            kotlin.math.sqrt(sum / block)
+        }
+        val loud = rms.sortedArray()[(count - 1) * 95 / 100]
+        val threshold = maxOf(loud * 0.05f, 0.003f)
+        val index = if (head) rms.indexOfFirst { it >= threshold } else rms.indexOfLast { it >= threshold }
+        if (index < 0) return null
+        return (if (head) index else index + 1) * 100L
+    }
+
+    /** head=true 返回第一段歌声的起点，否则返回最后一段歌声的终点（相对缓冲区开头的毫秒数）。 */
+    private suspend fun classify(context: Context, audio: FloatArray, size: Int, head: Boolean): Long? {
         val bytes = context.assets.open("yamnet.tflite").use { it.readBytes() }
         val model = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes)
         model.rewind()
@@ -139,7 +168,10 @@ internal object VocalDetector {
                 interpreter.run(input, output)
                 val score = SINGING.maxOf { output[0][it] }
                 streak = if (score >= WEAK) streak + 1 else 0
-                if (score >= STRONG || streak >= 2) lastEnd = minOf(from + WINDOW, size)
+                if (score >= STRONG || streak >= 2) {
+                    if (head) return@use (if (streak >= 2) from - HOP else from).coerceAtLeast(0) * 1000L / RATE
+                    lastEnd = minOf(from + WINDOW, size)
+                }
                 if (from + WINDOW >= size) break
                 from += HOP
             }

@@ -15,6 +15,13 @@ internal object VocalEnd {
         return lyrics.lines.filter { it.originalText.isNotBlank() }.maxOfOrNull { endOf(it) }
     }
 
+    /** 第一句开唱的时间；没有时间轴歌词时返回 null。 */
+    fun estimateStart(lyrics: LyricsResult): Long? {
+        if (!lyrics.synced) return null
+        val first = lyrics.lines.filter { it.originalText.isNotBlank() }.minByOrNull { it.timeMs } ?: return null
+        return first.wordTimings.minOfOrNull { it.timeMs } ?: first.timeMs
+    }
+
     private fun endOf(line: LyricLine): Long {
         if (line.wordTimings.isNotEmpty()) {
             return line.wordTimings.maxOf { it.timeMs + it.durationMs } + WORD_PAD_MS
