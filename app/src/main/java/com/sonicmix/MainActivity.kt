@@ -25,7 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import com.sonicmix.ui.LaunchSplash
+import com.sonicmix.ui.Splash
 import com.sonicmix.ui.TrackMenuOverlay
 import com.sonicmix.ui.trackMenuBackdrop
 import dev.chrisbanes.haze.hazeSource
@@ -100,14 +100,26 @@ class MainActivity : ComponentActivity() {
         )
         // Activity 位于前台时启动服务；Service 会尽快调用 startForeground。
         // startForegroundService 本身若被系统拒绝，则进行有限次数重试。
+        setContent {
+            Box(Modifier.fillMaxSize()) {
+                PlayerContent()
+                if (showSplash) Splash(ready = session != null, onFinished = { showSplash = false })
+            }
+        }
         startPlaybackService()
         bound = bindService(Intent(this, PlaybackService::class.java), connection, Context.BIND_AUTO_CREATE)
     }
 
+    /** 服务连上后才有值；开屏层不等它，首帧就开始画。 */
+    private var session by mutableStateOf<Pair<PlaybackActions, StateFlow<PlayerState>>?>(null)
+
     private fun renderPlayer() {
-        val c = controller ?: return
-        val serviceState = playerState ?: return
-        setContent {
+        session = (controller ?: return) to (playerState ?: return)
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun PlayerContent() {
+        val (c, serviceState) = session ?: return
             // 播放进度每 200ms 刷新一次。若整份 PlayerState 带着进度一起订阅，整个界面会以 5Hz 重组（这是卡顿的主因）。
             // 所以把“进度类字段”拆成独立的 State，只让真正显示进度的小组件去读取它们。
             val state by remember(serviceState) {
@@ -125,6 +137,10 @@ class MainActivity : ComponentActivity() {
             }.collectAsState(initial = serviceState.value.isPlaying)
             val positionProvider = remember(positionState) { { positionState.value } }
             val deckBPositionProvider = remember(deckBPositionState) { { deckBPositionState.value } }
+            // 记下当前封面，供下次开屏使用
+            androidx.compose.runtime.LaunchedEffect(state.currentTrack?.id) {
+                state.currentTrack?.let { com.sonicmix.ui.SplashPrefs.setCover(this@MainActivity, it.albumArtUri?.toString()) }
+            }
             CompositionLocalProvider(com.sonicmix.ui.LocalPlaybackActions provides c) {
             Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().trackMenuBackdrop().hazeSource(com.sonicmix.ui.TrackMenuHaze)) {
@@ -175,10 +191,8 @@ class MainActivity : ComponentActivity() {
             )
             }
             TrackMenuOverlay()
-            if (showSplash) LaunchSplash(onFinished = { showSplash = false })
             }
             }
-        }
     }
 
     private fun requestPermissionsIfNeeded() {
