@@ -183,16 +183,16 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
             .coerceIn(120.dp, if (page == "info") 480.dp else 360.dp)
         val gapPx = with(density) { gap.toPx() }
         val rowPx = request.bounds.height
-        val liftedTop = request.bounds.top - with(density) { 20.dp.toPx() }
-        // 第一次量出菜单高度时决定方向，之后切页不再翻面
-        val above = remember(contentHeight > 0) {
-            contentHeight > 0 && liftedTop + rowPx + gapPx + contentHeight > maxBottom
-        }
-        val targetTop = if (above) {
-            liftedTop.coerceAtLeast(minTop + contentHeight + gapPx).coerceAtMost(maxBottom - rowPx)
-        } else {
-            liftedTop.coerceAtMost(maxBottom - rowPx - gapPx - contentHeight).coerceAtLeast(minTop)
-        }
+        // 靠上的条目向下飘、菜单开在下面；靠下的向上飘、菜单开在上面。整组一起向屏幕中间靠拢
+        val above = remember { request.bounds.center.y > (minTop + maxBottom) / 2f }
+        val menuSpan = gapPx + contentHeight
+        val groupHeight = rowPx + menuSpan
+        val naturalTop = if (above) request.bounds.top - menuSpan else request.bounds.top
+        val centeredTop = (minTop + maxBottom - groupHeight) / 2f
+        // .6 是靠拢程度：0 为原地弹出，1 为正中央
+        val groupTop = (naturalTop + (centeredTop - naturalTop) * .6f)
+            .coerceAtMost(maxBottom - groupHeight).coerceAtLeast(minTop)
+        val targetTop = if (above) groupTop + menuSpan else groupTop
         val top = remember { Animatable(request.bounds.top) }
         var placed by remember { mutableStateOf(false) }
         LaunchedEffect(targetTop, contentHeight > 0) {

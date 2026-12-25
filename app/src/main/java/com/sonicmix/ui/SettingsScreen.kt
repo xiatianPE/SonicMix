@@ -747,6 +747,22 @@ if (settingsPage == "about") {
                             )
                         }
                         Spacer(Modifier.height(24.dp))
+                        SettingsSectionLabel("开屏动画", DeckA, "下次启动应用时生效")
+                        SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 14.dp) {
+                            val splashContext = androidx.compose.ui.platform.LocalContext.current
+                            var splashStyle by androidx.compose.runtime.remember {
+                                androidx.compose.runtime.mutableStateOf(SplashPrefs.style(splashContext))
+                            }
+                            SettingsChoiceCards(
+                                options = listOf(
+                                    ChoiceOption(SplashStyle.COVER, SplashStyle.COVER.label, SplashStyle.COVER.caption, SettingsIcons.Cover),
+                                    ChoiceOption(SplashStyle.MIX, SplashStyle.MIX.label, SplashStyle.MIX.caption, SettingsIcons.Always),
+                                ),
+                                selected = splashStyle,
+                                onSelect = { splashStyle = it; SplashPrefs.setStyle(splashContext, it) },
+                            )
+                        }
+                        Spacer(Modifier.height(24.dp))
                         SettingsSectionLabel("播放页", DeckB)
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             SettingsSwitchRow(

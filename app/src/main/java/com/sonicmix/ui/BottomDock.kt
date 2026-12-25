@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.drawWithContent
@@ -341,7 +342,7 @@ internal fun SharedTransitionScope.BottomDock(
                                     ) {
                                         Cover(
                                             displayTrack, 40.dp,
-                                            Modifier.sharedElement(
+                                            Modifier.onGloballyPositioned { SplashPrefs.miniCover = it.boundsInRoot() }.sharedElement(
                                                 state = rememberSharedContentState(key = "album_art_${displayTrack.id}"),
                                                 animatedVisibilityScope = visibilityScope,
                                                 boundsTransform = { _, _ -> tween(480, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
