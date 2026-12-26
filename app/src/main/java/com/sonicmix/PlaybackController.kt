@@ -285,6 +285,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private set
     var crossfadeValue by mutableFloatStateOf(0f)
         private set
+    var manualCrossfadeSeconds by mutableIntStateOf(
+        ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE)
+            .getInt("manual_crossfade_seconds", 4).coerceIn(0, 12)
+    )
+        private set
+    private var manualTransitionJob: Job? = null
     private var manualOverrideForTrack = false
     private var engineStarted = false
     private var playRequestId = 0
@@ -1425,6 +1431,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         startPositionMs: Long = 0L
     ) {
         if (index !in tracks.indices) return
+        manualTransitionJob?.cancel()
+        manualTransitionJob = null
         if (routeRestartInFlight || outputDeckRebuildInFlight) {
             pendingPlayRequest = PendingPlayRequest(
                 index, source, startPaused, persistTrackChange, startPositionMs, ++playRequestId
@@ -2154,7 +2162,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         syncMedia(forceState = true)
     }
 
-    private fun finishMix() {
+    private fun finishMix(source: String = "auto-mix") {
         if (!isMixing) return
         val nextIndex = nextTrackIndex() ?: run {
             isMixing = false
@@ -2184,7 +2192,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         positionBaseMs = incomingPositionMs
         positionMs = incomingPositionMs
         deckBPositionMs = 0L
-        onTrackChanged(tracks[nextIndex], nextIndex, "auto-mix", progressOriginMs = 0L)
+        onTrackChanged(tracks[nextIndex], nextIndex, source, progressOriginMs = 0L)
         isMixing = false
         mixLabelIndex = -1
         manualOverrideForTrack = false
@@ -2194,7 +2202,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         deck(oldDeck).stop()
         audioEngine.setDeckGain(oldDeck, 0f)
         audioEngine.setDeckGain(activeDeck, 1f)
-        status = "无感过渡完成 · 已切换至下一首"
+        status = if (source == "manual-crossfade") "手动过渡完成 · 已切换至下一首" else "无感过渡完成 · 已切换至下一首"
         val tempoDeviation = kotlin.math.abs(mixTempoSpeed - 1f)
         startTempoGlide(
             deckIndex = activeDeck,
@@ -2376,12 +2384,20 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     override fun setManualCrossfade(value: Float) {
-        val hasSecondDeck = tracks.size > 1 && nextTrackIndex() != null
-        if (!hasSecondDeck) {
+        manualTransitionJob?.cancel()
+        manualTransitionJob = null
+        applyManualCrossfade(value)
+    }
+
+    /** 直接更新双 Deck 增益；使用恒功率曲线，避免交接中点音量塌陷。 */
+    private fun applyManualCrossfade(value: Float) {
+        val nextIndex = nextTrackIndex()
+        if (nextIndex == null) {
             audioEngine.setCrossfade(0f, false)
             crossfadeValue = 0f
             audioEngine.setDeckGain(activeDeck, 1f)
             audioEngine.setDeckGain(1 - activeDeck, 0f)
+            publishPlayerState()
             return
         }
         val x = value.coerceIn(0f, 1f)
@@ -2396,13 +2412,78 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             isMixing = false
             deck(mixTargetDeck).setTimeStretchRatio(1f)
             cancelMixLabel()
-            manualOverrideForTrack = true
             status = "自动过渡已取消 · 手动交叉淡化"
         }
+        manualOverrideForTrack = true
+        mixTargetDeck = 1 - activeDeck
+        mixTempoSpeed = 1f
         crossfadeValue = x
         audioEngine.setCrossfade(x, true)
         audioEngine.setDeckGain(activeDeck, cos(x * PI / 2.0).toFloat())
-        audioEngine.setDeckGain(1 - activeDeck, sin(x * PI / 2.0).toFloat())
+        audioEngine.setDeckGain(mixTargetDeck, sin(x * PI / 2.0).toFloat())
+
+        // 推子到 B 端时完成真正的 Deck 交接，而不是只把 A 音量降为零。
+        if (x >= 0.999f) {
+            manualTransitionJob = null
+            isMixing = true
+            mixDurationMs = 1L
+            mixTargetAnchorFrames = audioEngine.outputFrames()
+            finishMix("manual-crossfade")
+        } else {
+            publishPlayerState()
+        }
+    }
+
+    /** 按独立的 0–12 秒设置自动推动手动推子；暂停时冻结进度。 */
+    override fun triggerManualTransition() {
+        val nextIndex = nextTrackIndex()
+        if (nextIndex == null || currentIndex !in tracks.indices) {
+            status = "当前没有可交接的下一首歌曲"
+            publishPlayerState()
+            return
+        }
+        if (!isPlaying) togglePlayback()
+        manualTransitionJob?.cancel()
+        manualOverrideForTrack = true
+        val targetDeck = 1 - activeDeck
+        val nextTrack = tracks[nextIndex]
+        mixTargetDeck = targetDeck
+        manualTransitionJob = activityScope.launch {
+            try {
+                if (deckTrackIds[targetDeck] != nextTrack.id || deck(targetDeck).currentUri != nextTrack.uri) {
+                    deck(targetDeck).stop()
+                    assignDeckTrack(targetDeck, nextTrack)
+                    deck(targetDeck).start(nextTrack.uri)
+                }
+                audioEngine.awaitDeckReady(targetDeck)
+                val start = crossfadeValue.coerceIn(0f, 1f)
+                val durationMs = manualCrossfadeSeconds * 1_000L
+                if (durationMs <= 0L || start >= 0.999f) {
+                    applyManualCrossfade(1f)
+                    return@launch
+                }
+                var elapsed = 0L
+                var last = SystemClock.elapsedRealtime()
+                while (elapsed < durationMs && currentIndex in tracks.indices && nextTrackIndex() == nextIndex) {
+                    delay(16L)
+                    val now = SystemClock.elapsedRealtime()
+                    if (isPlaying) elapsed += (now - last).coerceAtLeast(0L)
+                    last = now
+                    val linear = (elapsed.toFloat() / durationMs).coerceIn(0f, 1f)
+                    val eased = linear * linear * (3f - 2f * linear)
+                    if (isPlaying) applyManualCrossfade(start + (1f - start) * eased)
+                    if (crossfadeValue >= 0.999f) return@launch
+                }
+            } finally {
+                manualTransitionJob = null
+            }
+        }
+    }
+
+    override fun setManualCrossfadeSeconds(seconds: Int) {
+        manualCrossfadeSeconds = seconds.coerceIn(0, 12)
+        audioPrefs.edit().putInt("manual_crossfade_seconds", manualCrossfadeSeconds).apply()
+        publishPlayerState()
     }
 
     override fun nextAction() {
@@ -2712,6 +2793,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             isMixing = isMixing,
             deckBPositionMs = deckBPositionMs,
             transitionSeconds = transitionSeconds,
+            manualCrossfadeSeconds = manualCrossfadeSeconds,
             crossfadeValue = crossfadeValue,
             hasDeckB = hasDeckB,
             status = status,
