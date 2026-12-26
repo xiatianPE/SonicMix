@@ -238,6 +238,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val liveEnergyByDeck = Array(2) { LiveEnergyState() }
     private val chorusCandidates = ConcurrentHashMap<Long, ChorusCandidate>()
     private val chorusAnalysisInFlight = HashSet<Long>()
+    private val chorusAnalysisAttempted = HashSet<Long>()
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
     private val audioEngine by lazy { PlaybackAudioRouter(ctx, audioPrefs) }
     // Automatic loudness normalization (no user-adjustable settings).
@@ -1284,13 +1285,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     /** Prepare lyrics while the current track is still playing; all decode/network work stays off Main. */
     private fun prepareChorusCandidate(track: Track) {
         if (!chorusToChorusEnabled || chorusCandidates.containsKey(track.id) ||
-            !chorusAnalysisInFlight.add(track.id)
+            track.id in chorusAnalysisAttempted || !chorusAnalysisInFlight.add(track.id)
         ) return
         val beat = beatAnalysisById[track.id]
         if (beat == null || beat.chorusStartMs == null) {
             chorusAnalysisInFlight.remove(track.id)
             return
         }
+        chorusAnalysisAttempted.add(track.id)
         activityScope.launch {
             try {
                 val candidate = withContext(Dispatchers.IO) {
