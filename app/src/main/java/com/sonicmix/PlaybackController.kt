@@ -340,6 +340,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private set
     private var manualTransitionJob: Job? = null
     private var manualTransitionGeneration = 0
+    private var manualCrossfadePreparedTrackId = Long.MIN_VALUE
     var crossfadeValue by mutableFloatStateOf(0f)
         private set
     private var manualOverrideForTrack = false
@@ -1768,6 +1769,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     ) {
         if (index !in tracks.indices) return
         cancelManualTransition()
+        manualCrossfadePreparedTrackId = Long.MIN_VALUE
         if (routeRestartInFlight || outputDeckRebuildInFlight) {
             pendingPlayRequest = PendingPlayRequest(
                 index, source, startPaused, persistTrackChange, startPositionMs, ++playRequestId
@@ -2932,6 +2934,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         isMixing = false
         mixLabelIndex = -1
         manualOverrideForTrack = false
+        manualCrossfadePreparedTrackId = Long.MIN_VALUE
         crossfadeValue = 0f
         mixCompleted = true
         deck(oldDeck).setTimeStretchRatio(1f)
@@ -3153,6 +3156,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         manualTransitionRunning = false
     }
 
+    private fun prepareManualDeckFromStart(nextTrack: Track, targetDeck: Int) {
+        if (manualCrossfadePreparedTrackId == nextTrack.id &&
+            deckTrackIds[targetDeck] == nextTrack.id && deck(targetDeck).currentUri == nextTrack.uri
+        ) return
+        deck(targetDeck).stop()
+        assignDeckTrack(targetDeck, nextTrack)
+        deck(targetDeck).start(nextTrack.uri)
+        manualCrossfadePreparedTrackId = nextTrack.id
+    }
+
     private fun applyManualCrossfadeValue(value: Float) {
         val x = value.coerceIn(0f, 1f)
         crossfadeValue = x
@@ -3177,9 +3190,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
         cancelManualTransition()
         val targetDeck = 1 - activeDeck
-        if (deckTrackIds[targetDeck] != nextTrack.id || deck(targetDeck).currentUri != nextTrack.uri) {
-            loadUpcoming()
-        }
         if (mixPreparing) {
             mixPreparationGeneration++
             mixPreparationJob?.cancel()
@@ -3195,6 +3205,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
         manualOverrideForTrack = true
         val x = value.coerceIn(0f, 1f)
+        if (x > 0.001f) prepareManualDeckFromStart(nextTrack, targetDeck)
+        else manualCrossfadePreparedTrackId = Long.MIN_VALUE
         applyManualCrossfadeValue(x)
         if (x >= 0.999f) {
             startManualPromotion(nextIndex, targetDeck)
@@ -3230,11 +3242,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             mixPreparing = false
             deck(mixTargetDeck).setTimeStretchRatio(1f)
         }
-        if (deckTrackIds[targetDeck] != nextTrack.id || deck(targetDeck).currentUri != nextTrack.uri) {
-            deck(targetDeck).stop()
-            assignDeckTrack(targetDeck, nextTrack)
-            deck(targetDeck).start(nextTrack.uri)
-        }
+        prepareManualDeckFromStart(nextTrack, targetDeck)
         mixTargetDeck = targetDeck
         val generation = ++manualTransitionGeneration
         manualTransitionRunning = true
@@ -3255,7 +3263,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     return@launch
                 }
                 val start = crossfadeValue.coerceIn(0f, 1f)
-                val durationMs = (manualCrossfadeSeconds * 1_000f * (1f - start)).toLong()
+                val durationMs = manualCrossfadeSeconds * 1_000L
                 if (durationMs <= 0L) {
                     applyManualCrossfadeValue(1f)
                 } else {
