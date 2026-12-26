@@ -64,6 +64,14 @@ class PlaybackAudioRouter(
 
     override fun clearDeck(deck: Int) = newEngine.clearDeck(deck)
 
+    override fun markEnd(deck: Int) = newEngine.markEnd(deck)
+
+    fun setVocalBlend(enabled: Boolean) = newEngine.setVocalBlend(enabled)
+
+    fun armChain(deck: Int) = newEngine.armChain(deck)
+
+    fun takeChainFrame(): Long = newEngine.takeChainFrame()
+
     fun setOutputRecoveryListener(listener: ((state: Int, consecutiveFailures: Int) -> Unit)?) {
         outputRecoveryListener = listener
     }
