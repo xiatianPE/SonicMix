@@ -1462,7 +1462,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun setPlaybackMode(mode: PlaybackMode) {
         if (playbackMode == mode) return
-        if (manualTransitionRunning || crossfadeValue > 0f) resetManualCrossfadeForCurrent()
+        if (!isMixing && (manualTransitionRunning || crossfadeValue > 0f)) resetManualCrossfadeForCurrent()
         // Do not let a mode change reorder the incoming track underneath an active crossfade.
         if (isMixing) finishMix()
         val preparationToCancel = mixPreparationJob
@@ -1535,17 +1535,17 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     override fun clearUpcomingQueue() {
         val current = queueOrder.indexOf(currentIndex)
         if (current < 0 || current >= queueOrder.lastIndex) return
+        if (isMixing) {
+            status = "正在过渡，结束后再清除队列"
+            publishPlayerState()
+            return
+        }
         if (manualTransitionRunning) {
             status = "正在手动过渡，完成后再清除队列"
             publishPlayerState()
             return
         }
         if (crossfadeValue > 0f) resetManualCrossfadeForCurrent()
-        if (isMixing) {
-            status = "正在过渡，结束后再清除队列"
-            publishPlayerState()
-            return
-        }
         val preparationToCancel = mixPreparationJob
         if (mixPreparing) {
             mixPreparationGeneration++
