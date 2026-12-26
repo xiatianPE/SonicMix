@@ -25,6 +25,11 @@ public:
  void setCrossfade(float p,bool active) noexcept {mixer_.setCrossfade(p,active);}
  void setTransition(uint64_t startFrame,uint64_t durationFrames,int outgoingDeck,bool bassSwap,uint64_t bassSwapCenterFrames=0,uint64_t bassSwapHalfWidthFrames=0) noexcept {mixer_.setTransition(startFrame,durationFrames,outgoingDeck,bassSwap,bassSwapCenterFrames,bassSwapHalfWidthFrames);}
  void setActiveDeck(int d) noexcept {mixer_.setActiveDeck(d);}
+ // 无缝衔接：解码端 markEnd 表示整首已推完；armChain 指定紧接着播放的 Deck（-1 取消）。
+ void setVocalBlend(bool enabled) noexcept {mixer_.setVocalBlend(enabled);}
+ void markEnd(int deck) noexcept {if(deck>=0&&deck<2)decks_[deck].ended.store(true,std::memory_order_release);}
+ void armChain(int deck) noexcept {chain_.store(deck==0||deck==1?deck:-1,std::memory_order_release);}
+ int64_t takeChainFrame() noexcept {return chainFrame_.exchange(-1,std::memory_order_acq_rel);}
  void setDeckGain(int d,float g) noexcept {mixer_.setDeckGain(d,g);}
  void setNormalizationGain(int d,float g) noexcept {mixer_.setNormalizationGain(d,g);}
  void setMasterGain(float g) noexcept {mixer_.setMasterGain(g);}
@@ -45,8 +50,8 @@ public:
 private:
  static constexpr uint32_t CAP=131072,MASK=CAP-1,MAX_CB=8192;
  struct Ring {
-  std::array<float,CAP*2> data;std::atomic<uint32_t>w{0},r{0},gen{0},ack{0};std::atomic<uint64_t>under{0};
-  bool write(const float*,uint32_t) noexcept;void clear() noexcept {gen.fetch_add(1,std::memory_order_release);}
+  std::array<float,CAP*2> data;std::atomic<uint32_t>w{0},r{0},gen{0},ack{0};std::atomic<uint64_t>under{0};std::atomic<bool>ended{false};
+  bool write(const float*,uint32_t) noexcept;void clear() noexcept {ended.store(false,std::memory_order_release);gen.fetch_add(1,std::memory_order_release);}
   void read(float*,uint32_t) noexcept;void serviceClear() noexcept;
   uint32_t available() const noexcept{return w.load(std::memory_order_acquire)-r.load(std::memory_order_acquire);}
  };
@@ -55,6 +60,7 @@ private:
  std::unique_ptr<sonicmix::audio::AudioOutput> output_;
  std::atomic<int32_t>sampleRate_{0};std::atomic<bool>paused_{true},bluetoothOutput_{false};
  std::atomic<uint64_t>outputFrames_{0},sumSqMicro_{0},samples_{0};std::atomic<float>peak_{0};
+ std::atomic<int>chain_{-1};std::atomic<int64_t>chainFrame_{-1};
  Ring decks_[2];Mixer mixer_;VirtualBass virtualBass_;GainLimiter limiter_;
  std::array<float,MAX_CB*2>a_,b_,mix_;
 };
