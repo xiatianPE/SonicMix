@@ -474,8 +474,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     val nextIndex = nextTrackIndex()
                     val nextTrack = nextIndex?.let { tracks.getOrNull(it) }
                     val plan = nextTrack?.let {
-                        if (playbackMode == PlaybackMode.SMART_DJ) buildAutoMixPlan(current, it)
+                        val basePlan = if (playbackMode == PlaybackMode.SMART_DJ) buildAutoMixPlan(current, it)
                         else buildStandardTransitionPlan(current, it)
+                        if (playbackMode == PlaybackMode.SMART_DJ) {
+                            buildChorusToChorusPlan(current, it, basePlan)
+                        } else basePlan
                     }
                     if (plan != null && now >= mixRetryAfterElapsedMs &&
                         deck(activeDeck).estimatedPlaybackPositionMs() >= (plan.startPositionMs - MIX_PREP_LEAD_MS).coerceAtLeast(0L)
@@ -1347,6 +1350,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             current.durationMs - MIX_TAIL_GUARD_MS
         ).coerceAtLeast(0L)
         val start = outgoing.prevBarTimeMs((endLimit - duration).toDouble())
+        if (deck(activeDeck).estimatedPlaybackPositionMs() > start.toLong() + 250L) {
+            return reject("实时复核时已错过预定切入点")
+        }
         if (start < current.durationMs / 2.0 || start + duration > endLimit + 1.0) {
             return reject("旧歌尾部空间不足")
         }
