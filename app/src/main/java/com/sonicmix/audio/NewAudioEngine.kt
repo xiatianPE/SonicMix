@@ -20,6 +20,10 @@ object NewAudioEngineNative {
         bassSwapCenterFrames: Long, bassSwapHalfWidthFrames: Long
     )
     external fun setActiveDeck(deck: Int)
+    external fun markEnd(deck: Int)
+    external fun setVocalBlend(enabled: Boolean)
+    external fun armChain(deck: Int)
+    external fun takeChainFrame(): Long
     external fun setDeckGain(deck: Int, gain: Float)
     external fun setNormalizationGain(deck: Int, gain: Float)
     external fun setMasterGain(gain: Float)
@@ -83,6 +87,10 @@ class NewAudioEngine : PcmDeckOutput {
     override fun push(deck: Int, pcm: ByteBuffer, frames: Int) =
         NewAudioEngineNative.push(deck, pcm, frames)
     override fun clearDeck(deck: Int) = NewAudioEngineNative.clearDeck(deck)
+    override fun markEnd(deck: Int) = NewAudioEngineNative.markEnd(deck)
+    fun setVocalBlend(enabled: Boolean) = NewAudioEngineNative.setVocalBlend(enabled)
+    fun armChain(deck: Int) = NewAudioEngineNative.armChain(deck)
+    fun takeChainFrame(): Long = NewAudioEngineNative.takeChainFrame()
     fun setCrossfade(progress: Float, active: Boolean) =
         NewAudioEngineNative.setCrossfade(progress.coerceIn(0f, 1f), active)
     fun setTransition(
