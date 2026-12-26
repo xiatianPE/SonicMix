@@ -18,7 +18,10 @@ internal object VocalEnd {
     /** 第一句开唱的时间；没有时间轴歌词时返回 null。 */
     fun estimateStart(lyrics: LyricsResult): Long? {
         if (!lyrics.synced) return null
-        val first = lyrics.lines.filter { it.originalText.isNotBlank() }.minByOrNull { it.timeMs } ?: return null
+        val first = lyrics.lines.filter {
+            // 开头的“歌名 - 歌手”标题行不算开唱。
+            it.originalText.isNotBlank() && !(it.timeMs < 1_000L && " - " in it.originalText)
+        }.minByOrNull { it.timeMs } ?: return null
         return first.wordTimings.minOfOrNull { it.timeMs } ?: first.timeMs
     }
 
