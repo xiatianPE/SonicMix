@@ -27,8 +27,11 @@ object ChorusToChorusAnalyzer {
             beat.beatPeriodMs <= 0.0 || beat.bpm !in 60.0..180.0
         ) return null
 
+        val lyricPreferences = context.getSharedPreferences("sonicmix_visual_preferences", Context.MODE_PRIVATE)
+        val allowOnline = lyricPreferences.getBoolean("lyrics_online_enabled", true)
+        val sourceMode = LyricsSourceMode.fromKey(lyricPreferences.getString("lyrics_source_mode", null))
         val lyrics = withTimeoutOrNull(8_000L) {
-            LyricsRepository.load(context, track, allowOnline = true)
+            LyricsRepository.load(context, track, allowOnline = allowOnline, mode = sourceMode)
         } ?: return null
         if (!lyrics.synced || lyrics.lines.size < 8) return null
 
