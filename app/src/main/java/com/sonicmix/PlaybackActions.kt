@@ -28,7 +28,7 @@ interface PlaybackActions {
     fun previousAction()
     fun seekToPosition(targetMs: Long)
     fun setManualCrossfade(value: Float)
-    fun setManualCrossfadeSeconds(seconds: Int)
+    fun updateManualCrossfadeSeconds(seconds: Int)
     fun triggerManualTransition()
     fun setTransitionSeconds(seconds: Int)
     fun nextAction()
