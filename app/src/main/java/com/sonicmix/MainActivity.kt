@@ -159,6 +159,8 @@ class MainActivity : ComponentActivity() {
                 positionMs = positionProvider,
                 deckBPositionMs = deckBPositionProvider,
                 transitionSeconds = state.transitionSeconds,
+                manualCrossfadeSeconds = state.manualCrossfadeSeconds,
+                manualTransitionRunning = state.manualTransitionRunning,
                 crossfadeValue = state.crossfadeValue,
                 hasDeckB = state.hasDeckB,
                 status = state.status,
@@ -182,6 +184,8 @@ class MainActivity : ComponentActivity() {
                 // 界面上的进度本身就是歌曲内的绝对位置，跳转目标不能再叠加 progressOriginMs
                 onSeek = { targetMs -> c.seekToPosition(targetMs) },
                 onCrossfadeChange = c::setManualCrossfade,
+                onTriggerManualTransition = c::triggerManualTransition,
+                onManualCrossfadeSecondsChange = c::setManualCrossfadeSeconds,
                 onTransitionSecondsChange = c::setTransitionSeconds,
                 onNext = c::nextAction,
                 onTogglePlayback = c::togglePlayback,
