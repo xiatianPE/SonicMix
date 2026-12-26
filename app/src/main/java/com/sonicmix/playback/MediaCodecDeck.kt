@@ -343,6 +343,8 @@ class MediaCodecDeck(
                                             System.arraycopy(tail, 0, it, stretched.size, tail.size)
                                         }
                                     seekAfterRelease = pushAll(finalPcm, finalPcm.size)
+                                    // 整首已推完：原生层据此在最后一个采样后直接接下一首。
+                                    if (seekAfterRelease == null) pcmOutput.markEnd(deck)
                                 }
                             }
                         } finally {
