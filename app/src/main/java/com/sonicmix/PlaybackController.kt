@@ -29,6 +29,9 @@ import com.sonicmix.library.MusicArchiver
 import com.sonicmix.library.MusicLibraryStore
 import com.sonicmix.library.Track
 import com.sonicmix.library.TrackBeatAnalysis
+import com.sonicmix.library.ChorusCandidate
+import com.sonicmix.library.ChorusToChorusAnalyzer
+import java.util.concurrent.ConcurrentHashMap
 import com.sonicmix.library.LyricsRepository
 import com.sonicmix.library.LyricsSourceMode
 import com.sonicmix.library.VocalEnd
@@ -220,6 +223,21 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private var archiveJob: Job? = null
     private val libraryStore by lazy { MusicLibraryStore(ctx) }
     private val deckTrackIds = arrayOfNulls<Long>(2)
+    private class LiveEnergyState {
+        @Volatile var timeMs: Long = 0L
+        @Volatile var currentRms: Float = 0f
+        @Volatile var peakRms: Float = 0f
+        fun reset() { timeMs = 0L; currentRms = 0f; peakRms = 0f }
+        fun update(atMs: Long, rms: Float) {
+            if (!rms.isFinite() || rms < 0f) return
+            timeMs = atMs
+            currentRms = rms
+            if (rms > peakRms) peakRms = rms
+        }
+    }
+    private val liveEnergyByDeck = Array(2) { LiveEnergyState() }
+    private val chorusCandidates = ConcurrentHashMap<Long, ChorusCandidate>()
+    private val chorusAnalysisInFlight = HashSet<Long>()
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
     private val audioEngine by lazy { PlaybackAudioRouter(ctx, audioPrefs) }
     // Automatic loudness normalization (no user-adjustable settings).
@@ -409,7 +427,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 val remaining = current.durationMs - positionMs
                 if (autoMixEnabled) {
                     ensureEdges(current)
-                    nextTrackIndex()?.let { tracks.getOrNull(it) }?.let { ensureEdges(it) }
+                    nextTrackIndex()?.let { tracks.getOrNull(it) }?.let {
+                        ensureEdges(it)
+                        prepareChorusCandidate(it)
+                    }
                 }
                 if (isMixing) {
                     val outputRate = audioEngine.outputSampleRate().coerceAtLeast(1)
@@ -490,10 +511,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         AudioTuning.onChanged = { onAudioTuningChanged() }
         audioEngine.applyTuning(AudioTuning.values)
         val routedPcmOutput = audioEngine
-        deckA = MediaCodecDeck(ctx, 0, pcmOutput = routedPcmOutput) { error ->
+        deckA = MediaCodecDeck(
+            ctx, 0, pcmOutput = routedPcmOutput,
+            onDecodedEnergy = { deckIndex, timeMs, rms, _ -> liveEnergyByDeck[deckIndex].update(timeMs, rms) }
+        ) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
-        deckB = MediaCodecDeck(ctx, 1, pcmOutput = routedPcmOutput) { error ->
+        deckB = MediaCodecDeck(
+            ctx, 1, pcmOutput = routedPcmOutput,
+            onDecodedEnergy = { deckIndex, timeMs, rms, _ -> liveEnergyByDeck[deckIndex].update(timeMs, rms) }
+        ) { error ->
             if (error != null) handler.post { status = "解码错误：$error" }
         }
         audioEngine.setOutputRecoveryListener { state, failures ->
@@ -1247,7 +1274,116 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun assignDeckTrack(deckIndex: Int, track: Track) {
         deckTrackIds[deckIndex] = track.id
+        liveEnergyByDeck[deckIndex].reset()
         applyDeckNormalization(deckIndex, track)
+    }
+
+    private val chorusToChorusEnabled: Boolean
+        get() = audioPrefs.getBoolean("chorus_to_chorus_enabled", false)
+
+    /** Prepare lyrics while the current track is still playing; all decode/network work stays off Main. */
+    private fun prepareChorusCandidate(track: Track) {
+        if (!chorusToChorusEnabled || chorusCandidates.containsKey(track.id) ||
+            !chorusAnalysisInFlight.add(track.id)
+        ) return
+        val beat = beatAnalysisById[track.id]
+        if (beat == null || beat.chorusStartMs == null) {
+            chorusAnalysisInFlight.remove(track.id)
+            return
+        }
+        activityScope.launch {
+            try {
+                val candidate = withContext(Dispatchers.IO) {
+                    ChorusToChorusAnalyzer.analyze(ctx, track, beat)
+                }
+                if (candidate != null && candidate.confidence >= 0.70f) {
+                    chorusCandidates[track.id] = candidate
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                AppLog.w("高潮接高潮", "track=${track.title} lyric analysis failed: ${error.message}")
+            } finally {
+                chorusAnalysisInFlight.remove(track.id)
+            }
+        }
+    }
+
+    private fun buildChorusToChorusPlan(
+        current: Track,
+        next: Track,
+        fallback: AutoMixPlan
+    ): AutoMixPlan {
+        fun reject(reason: String): AutoMixPlan {
+            AppLog.i("高潮接高潮", "out=${current.title} in=${next.title} result=fallback reason=$reason")
+            return fallback
+        }
+        if (!chorusToChorusEnabled) return fallback
+        val outgoing = reliableBeatAnalysis(current) ?: return reject("旧歌节拍置信度不足")
+        val incoming = reliableBeatAnalysis(next) ?: return reject("新歌节拍置信度不足")
+        val candidate = chorusCandidates[next.id] ?: return reject("副歌歌词候选尚未就绪")
+        if (outgoing.confidence < 0.30f || incoming.confidence < 0.30f ||
+            outgoing.phraseConfidence < 0.18f || candidate.confidence < 0.70f
+        ) return reject("副歌或节拍置信度不足")
+        val speedDifference = kotlin.math.abs(fallback.speedRatio - 1f)
+        if (speedDifference > 0.06f) return reject("速度差${"%.1f".format(speedDifference * 100f)}% 超过 6%")
+        val energy = liveEnergyByDeck[activeDeck]
+        val energyRatio = if (energy.peakRms > 1e-5f) energy.currentRms / energy.peakRms else 0f
+        if (energy.timeMs < current.durationMs * 7L / 10L || energyRatio < 0.72f) {
+            return reject("旧歌结尾能量未接近全曲峰值 ratio=${"%.3f".format(energyRatio)} timeMs=${energy.timeMs}")
+        }
+
+        // Four bars before the chorus are played before the bass hand-off; the overlap is eight bars.
+        val barsBeforeHandoff = 4
+        val beats = barsBeforeHandoff * 8
+        val duration = (outgoing.lateBeatPeriodMs * beats).toLong()
+        if (duration < 4_000L || duration > MIX_MAX_OVERLAP_MS) {
+            return reject("四小节预热所需过渡时长超出安全范围 durationMs=$duration")
+        }
+        val endLimit = minOf(
+            edgesOf(current)?.soundEndMs ?: current.durationMs,
+            current.durationMs - MIX_TAIL_GUARD_MS
+        ).coerceAtLeast(0L)
+        val start = outgoing.prevBarTimeMs((endLimit - duration).toDouble())
+        if (start < current.durationMs / 2.0 || start + duration > endLimit + 1.0) {
+            return reject("旧歌尾部空间不足")
+        }
+
+        val energyChorus = incoming.chorusStartMs ?: return reject("新歌缺少能量副歌候选")
+        if (kotlin.math.abs(candidate.startMs - energyChorus) >
+            (incoming.beatPeriodMs * 32.0).toLong().coerceAtLeast(8_000L)
+        ) return reject("歌词重复段与能量副歌不一致")
+        val chorusBeat = incoming.nearestBeatIndex(energyChorus.toDouble())
+        val chorusDownbeatIndex = chorusBeat - Math.floorMod(chorusBeat - incoming.barOffsetBeats, 4)
+        val chorusDownbeat = incoming.beatTimeMs(chorusDownbeatIndex)
+        val swapCenter = duration / 2L
+        val wantedTarget = chorusDownbeat - swapCenter * fallback.tempoSpeed
+        val target = incoming.prevBarTimeMs(wantedTarget)
+        if (target < 0.0 || target > next.durationMs / 2.0 ||
+            kotlin.math.abs((chorusDownbeat - target) - swapCenter * fallback.tempoSpeed) >
+                incoming.beatPeriodMs * 1.5
+        ) return reject("新歌副歌前没有足够的四小节定位空间")
+
+        AppLog.i(
+            "高潮接高潮",
+            "out=${current.title} in=${next.title} outroRmsRatio=${"%.3f".format(energyRatio)} " +
+                "outroEnergyMs=${energy.timeMs} chorusMs=${chorusDownbeat.toLong()} lyricMs=${candidate.startMs} " +
+                "lyricConfidence=${"%.3f".format(candidate.confidence)} speedDiff=${"%.2f".format(speedDifference * 100f)}% " +
+                "barsBefore=4 transitionMs=$duration bassHandoffMs=$swapCenter result=accepted evidence=${candidate.evidence}"
+        )
+        return AutoMixPlan(
+            startPositionMs = start.toLong().coerceIn(0L, current.durationMs),
+            durationMs = duration,
+            targetStartMs = target.toLong().coerceIn(0L, next.durationMs / 2L),
+            tempoSpeed = fallback.tempoSpeed,
+            outgoingTempoSpeed = fallback.outgoingTempoSpeed,
+            beatCount = beats,
+            bassSwapCenterMs = swapCenter,
+            bassSwapHalfWidthMs = (outgoing.lateBeatPeriodMs * 0.5).toLong(),
+            transitionMode = "chorus_to_chorus",
+            transitionReason = "旧歌尾部能量接近峰值；同步歌词重复验证副歌；副歌首拍对齐低频交接",
+            speedRatio = fallback.speedRatio
+        )
     }
 
     /**
@@ -2009,6 +2145,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (tracks.size < 2) return
         val next = nextTrackIndex() ?: return
         val nextTrack = tracks[next]
+        prepareChorusCandidate(nextTrack)
         val targetDeck = 1 - activeDeck
         val target = deck(targetDeck)
         mixTargetDeck = targetDeck
@@ -2382,11 +2519,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         mixTargetDeck = 1 - activeDeck
         val targetDeck = mixTargetDeck
         val currentId = current.id
-        val plan = if (playbackMode == PlaybackMode.SMART_DJ) {
+        val basePlan = if (playbackMode == PlaybackMode.SMART_DJ) {
             buildAutoMixPlan(current, next)
         } else {
             buildStandardTransitionPlan(current, next)
         }
+        // A user-triggered/manual transition must never jump into a chorus.
+        val plan = if (!manual && playbackMode == PlaybackMode.SMART_DJ) {
+            buildChorusToChorusPlan(current, next, basePlan)
+        } else basePlan
         mixPreparing = true
         mixPreparationJob?.cancel()
         val preparationGeneration = ++mixPreparationGeneration

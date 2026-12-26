@@ -136,6 +136,17 @@ for mode in ('"long_mix"', '"short_cut"', '"smooth_fade"'):
 assert "transitionReason" in controller and "speedRatio=" in controller
 assert "vocalOverlap" in controller and "preferredCounts" in controller
 assert "audioEngine.setTransition(" in controller
+# Chorus-to-chorus is opt-in, uses decoder-side rolling energy, synced repeated lyrics,
+# and only overrides automatic SMART_DJ transitions after confidence/tempo gates pass.
+chorus_analyzer = read("app/src/main/java/com/sonicmix/library/ChorusToChorusAnalyzer.kt")
+deck = read("app/src/main/java/com/sonicmix/playback/MediaCodecDeck.kt")
+assert "chorus_to_chorus_enabled" in controller and "高潮接高潮" in read("app/src/main/java/com/sonicmix/ui/SettingsScreen.kt")
+assert "LyricsRepository.load" in chorus_analyzer and "lyrics.synced" in chorus_analyzer
+assert "firstByKey" in chorus_analyzer and "energyStart" in chorus_analyzer
+assert "onDecodedEnergy" in deck and "energySquares" in deck
+assert "buildChorusToChorusPlan" in controller and "if (!manual && playbackMode == PlaybackMode.SMART_DJ)" in controller
+assert "speedDifference > 0.06f" in controller and "energyRatio < 0.72f" in controller
+assert "target > next.durationMs / 2.0" in controller
 # Beat-locked AutoMix: bar-aligned start/end, downbeat bass swap, tempo held through the overlap
 # and glided back afterwards (never relaxed while the outgoing track is still audible).
 assert "bassSwapCenterFrames = swapCenterMs" in controller

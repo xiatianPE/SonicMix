@@ -801,6 +801,23 @@ if (settingsPage == "about") {
                         if (settingsPage == "audio") {
                             SleepTimerPanel()
                             Spacer(Modifier.height(12.dp))
+                            var chorusToChorus by remember(context) {
+                                mutableStateOf(audioPreferences.getBoolean("chorus_to_chorus_enabled", false))
+                            }
+                            SettingsSectionLabel("AutoMix 智能过渡", DeckA)
+                            SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                                SettingsSwitchRow(
+                                    icon = SettingsIcons.Volume,
+                                    title = "高潮接高潮",
+                                    description = "下一首预加载时分析能量段落与同步歌词重复；旧歌结尾能量接近峰值时，让新歌副歌首拍对齐低频交接点。置信度不足或速度差超过 6% 时沿用原过渡。默认关闭。",
+                                    checked = chorusToChorus,
+                                    onCheckedChange = { enabled ->
+                                        chorusToChorus = enabled
+                                        audioPreferences.edit().putBoolean("chorus_to_chorus_enabled", enabled).apply()
+                                    }
+                                )
+                            }
+                            Spacer(Modifier.height(16.dp))
                         SettingsSectionLabel("音频输出", DeckB)
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -22,7 +22,13 @@ import kotlin.math.*
  * PCM conversion, FIR resampling and direct-buffer writes run on Dispatchers.IO.
  * Oboe's callback is the sole ring consumer and never enters JNI.
  */
-class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOutput: PcmDeckOutput, private val onFinished: (String?) -> Unit) {
+class MediaCodecDeck(
+    context: Context,
+    private val deck: Int,
+    private val pcmOutput: PcmDeckOutput,
+    private val onDecodedEnergy: (deck: Int, timeMs: Long, rms: Float, peak: Float) -> Unit = { _, _, _, _ -> },
+    private val onFinished: (String?) -> Unit
+) {
     private val app = context.applicationContext
     // Dedicated audio-priority thread: decoding + sinc resampling must not be starved by
     // other IO work, otherwise the ring buffer underruns (audible as stutter, esp. on Bluetooth).
@@ -295,6 +301,21 @@ class MediaCodecDeck(context: Context, private val deck: Int, private val pcmOut
                                         .coerceAtLeast(0)
                                 } else 0
                                 val inputOffset = min(skipFrames, decodedFrames) * 2
+                                // Meter decoded PCM on the producer thread; never run analysis in the output callback.
+                                var energySquares = 0.0
+                                var energyPeak = 0f
+                                var energySamples = 0
+                                for (sampleIndex in inputOffset until decodedSamples) {
+                                    val sample = stereoScratch[sampleIndex]
+                                    val magnitude = abs(sample)
+                                    energySquares += sample.toDouble() * sample
+                                    if (magnitude > energyPeak) energyPeak = magnitude
+                                    energySamples++
+                                }
+                                if (energySamples > 0) {
+                                    val rms = sqrt(energySquares / energySamples).toFloat()
+                                    onDecodedEnergy(deck, info.presentationTimeUs / 1_000L, rms, energyPeak)
+                                }
                                 val chunk = resampler.process(stereoScratch, decodedSamples, false, inputOffset)
                                 val stretched = timeStretcher.process(
                                     chunk.samples,
