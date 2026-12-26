@@ -40,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sonicmix.PlaybackController
+import com.sonicmix.library.PlaylistTransitions
 import com.sonicmix.library.Track
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
@@ -236,11 +238,11 @@ internal fun LibraryBrowser(
                         Text(if (sortByCount) "按数量" else "按名称")
                     }
                 } else {
-                    TextButton(onClick = { onPlay(songs) }, enabled = songs.isNotEmpty()) {
+                    TextButton(onClick = { PlaylistTransitions.setActive(context, group?.takeIf { tab == LibraryTab.PLAYLIST }); onPlay(songs) }, enabled = songs.isNotEmpty()) {
                         Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
                         Text("播放全部")
                     }
-                    TextButton(onClick = { onPlay(songs.shuffled()) }, enabled = songs.isNotEmpty()) {
+                    TextButton(onClick = { PlaylistTransitions.setActive(context, group?.takeIf { tab == LibraryTab.PLAYLIST }); onPlay(songs.shuffled()) }, enabled = songs.isNotEmpty()) {
                         Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
                         Text("随机播放")
                     }
@@ -272,13 +274,26 @@ internal fun LibraryBrowser(
                 if (songs != null) {
                     itemsIndexed(songs) { position, index ->
                         val track = tracks[index]
+                        val playlist = group?.takeIf { tab == LibraryTab.PLAYLIST }
+                        val play: (List<Int>) -> Unit = {
+                            PlaylistTransitions.setActive(context, playlist)
+                            onPlay(it)
+                        }
                         LibraryTrackRow(
                             track = track, isCurrent = track.id == currentId, bpm = bpmById[track.id],
                             // 从点中的这首开始，播完本组后面的再回到开头
-                            onClick = { onPlay(songs.drop(position) + songs.take(position)) },
+                            onClick = { play(songs.drop(position) + songs.take(position)) },
                             onRemoveFromPlaylist = group?.takeIf { tab == LibraryTab.PLAYLIST }
                                 ?.let { name -> { Playlists.remove(context, name, track) } },
                         )
+                        // 搜索过滤时相邻关系不是歌单顺序，不显示入口。
+                        val nextIndex = songs.getOrNull(position + 1)
+                        if (playlist != null && nextIndex != null && filterText.isEmpty()) {
+                            TransitionEntry(playlist, track, tracks[nextIndex]) {
+                                PlaylistTransitions.setActive(context, playlist)
+                                PlaybackController.peek()?.previewTransition(songs.drop(position))
+                            }
+                        }
                     }
                 } else {
                     items(shownGroups) { (name, list) ->
