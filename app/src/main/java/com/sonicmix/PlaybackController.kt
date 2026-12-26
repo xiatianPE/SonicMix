@@ -1462,6 +1462,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     override fun setPlaybackMode(mode: PlaybackMode) {
         if (playbackMode == mode) return
+        if (manualTransitionRunning || crossfadeValue > 0f) resetManualCrossfadeForCurrent()
         // Do not let a mode change reorder the incoming track underneath an active crossfade.
         if (isMixing) finishMix()
         val preparationToCancel = mixPreparationJob
@@ -1519,7 +1520,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (fromPosition <= current || toPosition <= current) return
         if (fromPosition !in queueOrder.indices || toPosition !in queueOrder.indices) return
         // 正在过渡 / 准备过渡时，下一首已经装载，不能再换掉它
-        if ((isMixing || mixPreparing) && (fromPosition == current + 1 || toPosition == current + 1)) return
+        if ((isMixing || mixPreparing || manualTransitionRunning || crossfadeValue > 0f) &&
+            (fromPosition == current + 1 || toPosition == current + 1)
+        ) return
         val item = queueOrder.removeAt(fromPosition)
         queueOrder.add(toPosition, item)
         refreshQueueSnapshots()
@@ -1532,6 +1535,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     override fun clearUpcomingQueue() {
         val current = queueOrder.indexOf(currentIndex)
         if (current < 0 || current >= queueOrder.lastIndex) return
+        if (manualTransitionRunning) {
+            status = "正在手动过渡，完成后再清除队列"
+            publishPlayerState()
+            return
+        }
+        if (crossfadeValue > 0f) resetManualCrossfadeForCurrent()
         if (isMixing) {
             status = "正在过渡，结束后再清除队列"
             publishPlayerState()
@@ -1641,6 +1650,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (isMixing) finishMix()
         val removed = tracks.indexOfFirst { it.id == trackId }
         if (removed < 0) return
+        if (removed == nextTrackIndex() && (manualTransitionRunning || crossfadeValue > 0f)) {
+            resetManualCrossfadeForCurrent()
+        }
         ctx.getSharedPreferences("sonicmix_library_settings", Context.MODE_PRIVATE).edit()
             .putStringSet("removed_ids", hiddenIds() + trackId.toString()).apply()
         val removingCurrent = removed == currentIndex
@@ -3154,6 +3166,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         manualTransitionJob?.cancel()
         manualTransitionJob = null
         manualTransitionRunning = false
+    }
+
+    private fun resetManualCrossfadeForCurrent() {
+        cancelManualTransition()
+        if (crossfadeValue > 0f) {
+            audioEngine.setCrossfade(0f, false)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(1 - activeDeck, 0f)
+            crossfadeValue = 0f
+        }
+        manualCrossfadePreparedTrackId = Long.MIN_VALUE
+        manualOverrideForTrack = false
     }
 
     private fun prepareManualDeckFromStart(nextTrack: Track, targetDeck: Int) {
