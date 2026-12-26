@@ -3232,9 +3232,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val x = value.coerceIn(0f, 1f)
         if (x > 0.001f) prepareManualDeckFromStart(nextTrack, targetDeck)
         else manualCrossfadePreparedTrackId = Long.MIN_VALUE
-        applyManualCrossfadeValue(x)
         if (x >= 0.999f) {
+            // Keep a little of Deck A audible while the final Deck B prebuffer completes.
+            applyManualCrossfadeValue(0.98f)
             startManualPromotion(nextIndex, targetDeck)
+        } else {
+            applyManualCrossfadeValue(x)
         }
         publishPlayerState()
     }
@@ -3331,9 +3334,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 if (primed && generation == manualTransitionGeneration &&
                     nextTrackIndex() == nextIndex && tracks.getOrNull(nextIndex)?.id == nextTrack.id
                 ) {
+                    applyManualCrossfadeValue(1f)
                     promoteManualDeck(nextIndex, targetDeck, nextTrack)
                 } else if (generation == manualTransitionGeneration) {
                     applyManualCrossfadeValue(0f)
+                    manualCrossfadePreparedTrackId = Long.MIN_VALUE
                     status = "下一首尚未准备好 · 已恢复当前歌曲"
                 }
             } finally {
