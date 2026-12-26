@@ -1367,7 +1367,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (kotlin.math.abs(candidate.startMs - energyChorus) >
             (incoming.beatPeriodMs * 32.0).toLong().coerceAtLeast(8_000L)
         ) return reject("歌词重复段与能量副歌不一致")
-        val chorusBeat = incoming.nearestBeatIndex(energyChorus.toDouble())
+        val chorusBeat = incoming.nearestBeatIndex(candidate.startMs.toDouble())
         val chorusDownbeatIndex = chorusBeat - Math.floorMod(chorusBeat - incoming.barOffsetBeats, 4)
         val chorusDownbeat = incoming.beatTimeMs(chorusDownbeatIndex)
         val swapCenter = duration / 2L

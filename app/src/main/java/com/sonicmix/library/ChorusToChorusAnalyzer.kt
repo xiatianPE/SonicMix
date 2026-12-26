@@ -69,7 +69,10 @@ object ChorusToChorusAnalyzer {
         }
 
         val best = repeats.minByOrNull { abs(it.secondMs - energyStart) } ?: return null
-        val distance = abs(best.secondMs - energyStart)
+        val matchedStart = if (abs(best.firstMs - energyStart) <= abs(best.secondMs - energyStart)) {
+            best.firstMs
+        } else best.secondMs
+        val distance = abs(matchedStart - energyStart)
         if (distance > toleranceMs) {
             AppLog.i(
                 "高潮接高潮",
@@ -83,7 +86,7 @@ object ChorusToChorusAnalyzer {
         val confidence = (repetition * 0.75f + alignment * 0.25f)
             .coerceIn(0f, 1f)
         val result = ChorusCandidate(
-            startMs = best.firstMs,
+            startMs = matchedStart,
             confidence = confidence,
             repeatedLines = best.count,
             evidence = "重复${best.count}行，间隔${best.gapMs}ms；能量候选偏差${distance}ms"
