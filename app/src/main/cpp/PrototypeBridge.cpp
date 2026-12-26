@@ -45,6 +45,14 @@ Java_com_sonicmix_audio_NewAudioEngineNative_setTransition(JNIEnv*,jobject,jlong
   static_cast<uint64_t>(std::max<jlong>(0,bassSwapCenterFrames)),static_cast<uint64_t>(std::max<jlong>(0,bassSwapHalfWidthFrames)));
 }
 extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NewAudioEngineNative_setVocalBlend(JNIEnv*,jobject,jboolean enabled){engine.setVocalBlend(enabled==JNI_TRUE);}
+extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NewAudioEngineNative_markEnd(JNIEnv*,jobject,jint deck){engine.markEnd(deck);}
+extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NewAudioEngineNative_armChain(JNIEnv*,jobject,jint deck){engine.armChain(deck);}
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_sonicmix_audio_NewAudioEngineNative_takeChainFrame(JNIEnv*,jobject){return engine.takeChainFrame();}
+extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setActiveDeck(JNIEnv*,jobject,jint deck){engine.setActiveDeck(deck);}
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setDeckGain(JNIEnv*,jobject,jint deck,jfloat gain){engine.setDeckGain(deck,gain);}
