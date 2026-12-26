@@ -71,7 +71,7 @@ object ChorusToChorusAnalyzer {
             return null
         }
 
-        val best = repeats.minByOrNull { abs(it.secondMs - energyStart) } ?: return null
+        val best = repeats.minByOrNull { minOf(abs(it.firstMs - energyStart), abs(it.secondMs - energyStart)) } ?: return null
         val matchedStart = if (abs(best.firstMs - energyStart) <= abs(best.secondMs - energyStart)) {
             best.firstMs
         } else best.secondMs
