@@ -3251,7 +3251,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         publishPlayerState()
     }
 
-    override fun setManualCrossfadeSeconds(seconds: Int) {
+    override fun updateManualCrossfadeSeconds(seconds: Int) {
         manualCrossfadeSeconds = seconds.coerceIn(0, 12)
         ctx.getSharedPreferences("sonicmix_playback_preferences", Context.MODE_PRIVATE)
             .edit().putInt("manual_crossfade_seconds", manualCrossfadeSeconds).apply()
