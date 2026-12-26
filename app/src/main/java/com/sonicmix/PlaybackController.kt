@@ -3183,7 +3183,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun prepareManualDeckFromStart(nextTrack: Track, targetDeck: Int) {
         if (manualCrossfadePreparedTrackId == nextTrack.id &&
-            deckTrackIds[targetDeck] == nextTrack.id && deck(targetDeck).currentUri == nextTrack.uri
+            deckTrackIds[targetDeck] == nextTrack.id &&
+            deck(targetDeck).currentUri == nextTrack.uri &&
+            deck(targetDeck).isWorkerRunning
         ) return
         deck(targetDeck).stop()
         assignDeckTrack(targetDeck, nextTrack)
