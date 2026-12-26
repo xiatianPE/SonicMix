@@ -120,7 +120,7 @@ assert "NewAudioEngineNative_setTransition" in bridge
 assert "ENVELOPE_MS = 10L" in bpm_analyzer
 assert "PCM_24BIT_PACKED" in bpm_analyzer and "ENCODING_PCM_FLOAT" in bpm_analyzer
 assert "lateBeatPeriodMs" in bpm_analyzer and "barOffsetBeats" in bpm_analyzer
-assert '"beat5:' in controller and "estimatedPlaybackPositionMs()" in controller
+assert '"beat6:' in controller and "estimatedPlaybackPositionMs()" in controller
 assert "phraseBoundariesMs" in controller and "phraseConfidence" in controller
 assert "detectPhraseStructure" in bpm_analyzer
 # Key estimation is background-only, confidence-gated, and versioned with beat metadata.

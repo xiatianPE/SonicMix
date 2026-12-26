@@ -52,7 +52,7 @@ object KeyAnalyzer {
             var encoding = AudioFormat.ENCODING_PCM_16BIT
             val samples = DoubleArray(MAX_SECONDS * RATE)
             var count = 0
-            var resamplePhase = 0L
+            var sourceFrame = 0
             var inputEos = false
             var outputEos = false
             var idle = 0
@@ -100,11 +100,9 @@ object KeyAnalyzer {
                             }
                             if (bytes > 0) {
                                 val frameBytes = channels * bytes
+                                val stride = (sampleRate / RATE).coerceAtLeast(1)
                                 for (frame in 0 until info.size / frameBytes) {
                                     if (count >= samples.size) break
-                                    val frameTimeUs = info.presentationTimeUs + frame * 1_000_000L / sampleRate
-                                    if (frameTimeUs < startUs) continue
-                                    if (frameTimeUs >= startUs + spanMs * 1_000L) break
                                     var mono = 0.0
                                     for (ch in 0 until channels) {
                                         val o = frame * frameBytes + ch * bytes
@@ -121,11 +119,8 @@ object KeyAnalyzer {
                                             else -> 0.0
                                         }
                                     }
-                                    resamplePhase += RATE.toLong()
-                                    if (resamplePhase >= sampleRate) {
-                                        samples[count++] = mono / channels
-                                        resamplePhase -= sampleRate.toLong()
-                                    }
+                                    if (sourceFrame % stride == 0) samples[count++] = mono / channels
+                                    sourceFrame++
                                 }
                             }
                         }
@@ -145,7 +140,6 @@ object KeyAnalyzer {
     private fun estimate(samples: DoubleArray, size: Int): Result? {
         if (size < FFT_WINDOW * 2) return null
         val chroma = DoubleArray(12)
-        val hann = DoubleArray(FFT_WINDOW) { i -> 0.5 - 0.5 * cos(2.0 * PI * i / (FFT_WINDOW - 1)) }
         var used = 0
         var start = 0
         while (start + FFT_WINDOW <= size) {
@@ -160,7 +154,8 @@ object KeyAnalyzer {
                         val coefficient=2.0*cos(2.0*PI*frequency/RATE)
                         var q1=0.0; var q2=0.0
                         for (i in 0 until FFT_WINDOW) {
-                            val q0=samples[start+i]*hann[i]+coefficient*q1-q2
+                            val window=0.5-0.5*cos(2.0*PI*i/(FFT_WINDOW-1))
+                            val q0=samples[start+i]*window+coefficient*q1-q2
                             q2=q1; q1=q0
                         }
                         pitchEnergy += (q1*q1+q2*q2-coefficient*q1*q2).coerceAtLeast(0.0)
