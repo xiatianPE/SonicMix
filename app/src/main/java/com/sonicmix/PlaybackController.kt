@@ -3335,6 +3335,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private fun startManualPromotion(nextIndex: Int, targetDeck: Int) {
         if (manualTransitionRunning) return
         val nextTrack = tracks.getOrNull(nextIndex) ?: return
+        prepareManualDeckFromStart(nextTrack, targetDeck)
         val generation = ++manualTransitionGeneration
         manualTransitionRunning = true
         manualTransitionJob = activityScope.launch {
@@ -3362,7 +3363,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
 
     private fun promoteManualDeck(nextIndex: Int, targetDeck: Int, nextTrack: Track) {
         if (currentIndex !in tracks.indices || nextTrackIndex() != nextIndex ||
-            tracks.getOrNull(nextIndex)?.id != nextTrack.id || targetDeck == activeDeck
+            tracks.getOrNull(nextIndex)?.id != nextTrack.id || targetDeck == activeDeck ||
+            deckTrackIds[targetDeck] != nextTrack.id || deck(targetDeck).currentUri != nextTrack.uri
         ) return
         val oldDeck = activeDeck
         val outputFrames = audioEngine.outputFrames()
