@@ -43,6 +43,9 @@ data class TrackBeatAnalysis(
     val chorusStartMs: Long? = null,
     val outroPhraseStartMs: Long? = null,
     val phraseConfidence: Float = 0f,
+    /** C=0..B=11; minor keys add 12. */
+    val keyIndex: Int = -1,
+    val keyConfidence: Float = 0f,
 ) {
     fun beatTimeMs(index: Int): Double {
         if (lateAnchorBeatIndex <= 0 || index >= lateAnchorBeatIndex) {

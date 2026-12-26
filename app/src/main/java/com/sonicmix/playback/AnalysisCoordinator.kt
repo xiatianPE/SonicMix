@@ -7,6 +7,7 @@ import com.sonicmix.library.BpmAnalyzer
 import com.sonicmix.library.LoudnessAnalyzer
 import com.sonicmix.library.LoudnessResult
 import com.sonicmix.library.LoudnessStore
+import com.sonicmix.library.KeyAnalyzer
 import com.sonicmix.library.Track
 import com.sonicmix.library.TrackBeatAnalysis
 import kotlinx.coroutines.CancellationException
@@ -320,6 +321,20 @@ class AnalysisCoordinator(
                     } catch (error: Exception) {
                         Log.w("SonicMixBpm", "Beat analysis failed path=${track.filePath}", error)
                         null
+                    }
+
+                    if (generation == bpmGeneration && analysis != null) {
+                        val key = try {
+                            withContext(Dispatchers.IO) {
+                                withTimeoutOrNull(10_000L) { KeyAnalyzer.analyze(context, track.uri, track.durationMs) }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Log.w("SonicMixKey", "Key analysis failed path=${track.filePath}", error)
+                            null
+                        }
+                        if (key != null) analysis = analysis!!.copy(keyIndex = key.keyIndex, keyConfidence = key.confidence)
                     }
 
                     if (generation == bpmGeneration) {

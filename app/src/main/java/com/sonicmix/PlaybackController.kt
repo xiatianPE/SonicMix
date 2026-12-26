@@ -1090,7 +1090,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
-    private fun beatCacheKey(track: Track) = "beat5:${track.filePath}:${track.modifiedTimeSec}"
+    private fun beatCacheKey(track: Track) = "beat6:${track.filePath}:${track.modifiedTimeSec}"
 
     private fun encodeBeatAnalysis(value: TrackBeatAnalysis): String =
         listOf(
@@ -1109,13 +1109,15 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             value.introEndMs ?: -1L,
             value.chorusStartMs ?: -1L,
             value.outroPhraseStartMs ?: -1L,
-            (value.phraseConfidence * 10_000f).toInt()
+            (value.phraseConfidence * 10_000f).toInt(),
+            value.keyIndex,
+            (value.keyConfidence * 10_000f).toInt()
         ).joinToString(",")
 
     private fun decodeBeatAnalysis(value: String?): TrackBeatAnalysis? {
         return runCatching {
             val fields = value?.split(",") ?: return@runCatching null
-            if (fields.size != 16) return@runCatching null
+            if (fields.size != 16 && fields.size != 18) return@runCatching null
             val bpm = fields[0].toDouble()
             val period = fields[1].toDouble()
             val firstBeat = fields[2].toDouble()
@@ -1132,13 +1134,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val chorusStart = fields[13].toLong().takeIf { it >= 0L }
             val outroPhraseStart = fields[14].toLong().takeIf { it >= 0L }
             val phraseConfidence = (fields[15].toInt() / 10_000f).coerceIn(0f, 1f)
+            val keyIndex = fields.getOrNull(16)?.toIntOrNull()?.takeIf { it in 0..23 } ?: -1
+            val keyConfidence = (fields.getOrNull(17)?.toIntOrNull()?.div(10_000f) ?: 0f).coerceIn(0f, 1f)
             val hasBeatGrid = bpm in 60.0..180.0 && period > 0.0 && latePeriod > 0.0
             val energyOnly = bpm == 0.0 && period == 0.0
             if ((!hasBeatGrid && !energyOnly) || firstBeat < 0.0 || !firstBeat.isFinite()) return@runCatching null
             TrackBeatAnalysis(
                 bpm, period, firstBeat, outro, energyDrop, confidence.coerceIn(0f, 1f),
                 latePeriod, lateAnchor, lateIndex, barOffset, introSilence,
-                phraseBoundaries, introEnd, chorusStart, outroPhraseStart, phraseConfidence
+                phraseBoundaries, introEnd, chorusStart, outroPhraseStart, phraseConfidence,
+                keyIndex, keyConfidence
             )
         }.getOrNull()
     }
@@ -2129,6 +2134,19 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         }
     }
 
+    /** Camelot-wheel compatibility: same slot, adjacent slot, or same slot A/B. */
+    private fun areKeysHarmonicallyCompatible(first: Int, second: Int): Boolean {
+        if (first !in 0..23 || second !in 0..23) return false
+        val major = intArrayOf(8, 3, 10, 5, 0, 7, 2, 9, 4, 11, 6, 1)
+        val minor = intArrayOf(5, 0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10)
+        fun slot(key: Int): Pair<Int, Char> =
+            (if (key >= 12) minor else major).indexOf(key % 12).plus(1) to if (key >= 12) 'A' else 'B'
+        val (a, am) = slot(first)
+        val (b, bm) = slot(second)
+        val distance = kotlin.math.abs(a - b)
+        return (a == b) || distance == 1 || distance == 11
+    }
+
     /** 普通模式：不变速，只有两首歌速度几乎一致时才做节拍锁定的重叠。 */
     private fun buildStandardTransitionPlan(current: Track, next: Track): AutoMixPlan =
         buildTransitionPlan(current, next, allowTempoShift = false)
@@ -2225,10 +2243,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val outgoingVocalRemainingMs = vocalEnd?.let { (it - startMs).coerceAtLeast(0L) }
             val vocalOverlap = incomingVocalEntryMs != null && outgoingVocalRemainingMs != null &&
                 incomingVocalEntryMs + 250L < outgoingVocalRemainingMs
+            val keyConflict = outgoingAnalysis?.keyIndex in 0..23 &&
+                incomingAnalysis?.keyIndex in 0..23 &&
+                outgoingAnalysis.keyConfidence >= 0.55f && incomingAnalysis.keyConfidence >= 0.55f &&
+                !areKeysHarmonicallyCompatible(outgoingAnalysis.keyIndex, incomingAnalysis.keyIndex)
             val tempoDifference = kotlin.math.abs(measuredSpeedRatio - 1f)
             return when {
-                !locked -> "smooth_fade" to if (outgoing == null || incoming == null)
+                !locked -> "smooth_fade" to if (keyConflict)
+                    "调性冲突，缩短平滑交接" else if (outgoing == null || incoming == null)
                     "节拍分析置信度不足，采用平滑淡化" else "两首速度差超出可锁定范围"
+                keyConflict -> "short_cut" to "调性冲突，缩短节拍重叠"
                 vocalOverlap -> "short_cut" to "两首人声会重叠，缩短交接"
                 tempoDifference >= 0.035f -> "short_cut" to "速度差较大，缩短节拍重叠"
                 phraseConfidence >= 0.18f && hasSectionCue && tempoDifference <= 0.025f ->
@@ -2253,7 +2277,11 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             } else {
                 "short_cut" to "普通模式沿用原有节拍锁定过渡"
             }
-            val preferredCounts = if (!allowTempoShift) intArrayOf(32, 16, 8, 4) else when (selectedMode) {
+            val keyConflict = allowTempoShift && outgoingAnalysis?.keyIndex in 0..23 &&
+                incomingAnalysis?.keyIndex in 0..23 && outgoingAnalysis.keyConfidence >= 0.55f &&
+                incomingAnalysis.keyConfidence >= 0.55f &&
+                !areKeysHarmonicallyCompatible(outgoingAnalysis.keyIndex, incomingAnalysis.keyIndex)
+            val preferredCounts = if (!allowTempoShift) intArrayOf(32, 16, 8, 4) else if (keyConflict) intArrayOf(4, 8) else when (selectedMode) {
                 "long_mix" -> when {
                     transitionSeconds >= 12 -> intArrayOf(32, 16, 8, 4)
                     transitionSeconds >= 6 -> intArrayOf(16, 8, 32, 4)
@@ -2265,6 +2293,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 !allowTempoShift && vocalEnd == null -> limitMs
                 !allowTempoShift -> maxOf(limitMs, MIX_LOCKED_MIN_OVERLAP_MS).coerceAtMost(MIX_MAX_OVERLAP_MS)
                 selectedMode == "long_mix" -> MIX_MAX_OVERLAP_MS
+                keyConflict -> 4_000L
                 else -> maxOf(limitMs, 4_000L).coerceAtMost(8_000L)
             }
             for (count in preferredCounts) {
@@ -2318,6 +2347,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val fadeTargetMs = if (!allowTempoShift) limitMs else when {
             outgoing == null || incoming == null -> 3_000L
             kotlin.math.abs(measuredSpeedRatio - 1f) >= 0.08f -> 1_800L
+            keyConflict -> 1_800L
             phraseConfidence >= 0.18f -> 4_000L
             else -> 2_500L
         }.coerceIn(1_500L, 5_000L)

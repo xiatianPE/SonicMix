@@ -123,6 +123,13 @@ assert "lateBeatPeriodMs" in bpm_analyzer and "barOffsetBeats" in bpm_analyzer
 assert '"beat5:' in controller and "estimatedPlaybackPositionMs()" in controller
 assert "phraseBoundariesMs" in controller and "phraseConfidence" in controller
 assert "detectPhraseStructure" in bpm_analyzer
+# Key estimation is background-only, confidence-gated, and versioned with beat metadata.
+key_analyzer = read("app/src/main/java/com/sonicmix/library/KeyAnalyzer.kt")
+assert "keyIndex" in bpm_analyzer and "keyConfidence" in bpm_analyzer
+assert "KeyAnalyzer.analyze" in read("app/src/main/java/com/sonicmix/playback/AnalysisCoordinator.kt")
+assert "beat6:" in controller and "areKeysHarmonicallyCompatible" in controller
+assert "keyConflict" in controller and "intArrayOf(4, 8)" in controller
+assert "Krumhansl" in key_analyzer and "MediaCodec" in key_analyzer
 # Adaptive AutoMix selects long beat-locked mixes, short beat cuts or smooth fades.
 for mode in ('"long_mix"', '"short_cut"', '"smooth_fade"'):
     assert mode in controller, f"Missing AutoMix transition mode: {mode}"
