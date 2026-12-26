@@ -3255,7 +3255,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     return@launch
                 }
                 val start = crossfadeValue.coerceIn(0f, 1f)
-                val durationMs = (manualCrossfadeSeconds * 1_000L * (1f - start)).toLong()
+                val durationMs = (manualCrossfadeSeconds * 1_000f * (1f - start)).toLong()
                 if (durationMs <= 0L) {
                     applyManualCrossfadeValue(1f)
                 } else {
