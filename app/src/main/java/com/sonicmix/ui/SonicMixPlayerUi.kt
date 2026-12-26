@@ -167,6 +167,7 @@ fun SonicMixPlayerUi(
     positionMs: () -> Long,
     deckBPositionMs: () -> Long,
     transitionSeconds: Int,
+    manualCrossfadeSeconds: Int,
     crossfadeValue: Float,
     hasDeckB: Boolean,
     status: String,
@@ -191,6 +192,8 @@ fun SonicMixPlayerUi(
     onSeek: (Long) -> Unit,
     onTransitionSecondsChange: (Int) -> Unit,
     onCrossfadeChange: (Float) -> Unit,
+    onTriggerManualTransition: () -> Unit,
+    onManualCrossfadeSecondsChange: (Int) -> Unit,
     onTogglePlayback: () -> Unit,
     onAutoMixChange: (Boolean) -> Unit,
     onRetryAudioOutput: () -> Unit,
@@ -429,6 +432,7 @@ fun SonicMixPlayerUi(
     val activeDeckState = rememberUpdatedState(activeDeck)
     val hasDeckBState = rememberUpdatedState(hasDeckB)
     val crossfadeState = rememberUpdatedState(crossfadeValue)
+    val manualCrossfadeSecondsState = rememberUpdatedState(manualCrossfadeSeconds)
     val autoMixState = rememberUpdatedState(autoMixEnabled)
     val durationState = rememberUpdatedState(currentDurationMs)
     val bpmState = rememberUpdatedState(bpmById)
@@ -1197,6 +1201,81 @@ fun SonicMixPlayerUi(
                             },
                         )
                         Spacer(Modifier.height(4.dp))
+                        // 手动过渡直接控制现有双 Deck 恒功率混音，不改变播放/切歌按钮的原有行为。
+                        DockGlassPanel(glassHaze) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("手动过渡", color = TextMain, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            next?.let { "下一首 · ${it.title}" } ?: "当前队列没有下一首",
+                                            color = Muted, fontSize = 11.sp, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text("A  ⇄  B", color = DeckB, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Slider(
+                                    value = crossfadeValue.coerceIn(0f, 1f),
+                                    onValueChange = onCrossfadeChange,
+                                    enabled = hasDeckB,
+                                    valueRange = 0f..1f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = DeckB,
+                                        activeTrackColor = DeckB,
+                                        inactiveTrackColor = Hairline
+                                    )
+                                )
+                                val shownCrossfade = crossfadeValue.coerceIn(0f, 1f)
+                                val outputA = (kotlin.math.cos(shownCrossfade * Math.PI / 2.0) * 100.0).toInt()
+                                val outputB = (kotlin.math.sin(shownCrossfade * Math.PI / 2.0) * 100.0).toInt()
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("A  $outputA%", color = Muted, fontSize = 10.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("B  $outputB%", color = Muted, fontSize = 10.sp)
+                                }
+                                Spacer(Modifier.height(7.dp))
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("自动过渡时长 · ${manualCrossfadeSecondsState.value} 秒", color = TextMain, fontSize = 12.sp)
+                                        Slider(
+                                            value = manualCrossfadeSecondsState.value.toFloat(),
+                                            onValueChange = { onManualCrossfadeSecondsChange((it + .5f).toInt().coerceIn(0, 12)) },
+                                            enabled = hasDeckB,
+                                            valueRange = 0f..12f,
+                                            steps = 11,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = DeckB,
+                                                activeTrackColor = DeckB,
+                                                inactiveTrackColor = Hairline
+                                            )
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Button(
+                                        onClick = onTriggerManualTransition,
+                                        enabled = hasDeckB,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = DeckB,
+                                            contentColor = Color(0xFF07121C),
+                                            disabledContainerColor = Hairline,
+                                            disabledContentColor = Muted
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 15.dp, vertical = 11.dp)
+                                    ) {
+                                        Text("自动交接", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
                         NetEaseTransportRow(
                             isPlaying = isPlaying,
                             playbackMode = playbackMode,
