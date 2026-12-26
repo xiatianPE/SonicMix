@@ -3115,6 +3115,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     override fun seekToPosition(targetMs: Long) {
         if (currentIndex !in tracks.indices) return
         cancelManualTransition()
+        manualCrossfadePreparedTrackId = Long.MIN_VALUE
         mixPreparationGeneration++
         mixPreparationJob?.cancel()
         mixPreparationJob = null
