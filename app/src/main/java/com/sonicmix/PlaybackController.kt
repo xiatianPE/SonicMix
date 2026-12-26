@@ -474,6 +474,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 } else if (mixPreparing) {
                     // Keep the outgoing Deck running while the incoming Deck seeks to its
                     // detected first beat and fills its PCM buffer.
+                } else if (manualTransitionRunning) {
+                    // The manual transition coroutine owns the handoff, even if Deck A reaches EOS.
+                } else if (manualOverrideForTrack && crossfadeValue > 0.001f && remaining <= 0L) {
+                    // A manually positioned fader must not restart Deck B from zero at Deck A's EOS.
+                    nextTrackIndex()?.let { nextIndex ->
+                        tracks.getOrNull(nextIndex)?.let { startManualPromotion(nextIndex, 1 - activeDeck) }
+                    } ?: finishQueueAtEnd()
                 } else if (playbackMode == PlaybackMode.REPEAT_ONE) {
                     // Single-repeat never crossfades to the queue's next item.
                     // Restart this same track from zero when its decoder reaches EOS.
