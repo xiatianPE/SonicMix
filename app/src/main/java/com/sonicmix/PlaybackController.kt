@@ -2139,11 +2139,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (first !in 0..23 || second !in 0..23) return false
         val major = intArrayOf(8, 3, 10, 5, 0, 7, 2, 9, 4, 11, 6, 1)
         val minor = intArrayOf(5, 0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10)
-        fun slot(key: Int): Int = (if (key >= 12) minor else major).indexOf(key % 12) + 1
-        val a = slot(first)
-        val b = slot(second)
+        fun slot(key: Int): Pair<Int, Char> =
+            (if (key >= 12) minor else major).indexOf(key % 12).plus(1) to if (key >= 12) 'A' else 'B'
+        val (a, am) = slot(first)
+        val (b, bm) = slot(second)
         val distance = kotlin.math.abs(a - b)
-        return distance == 0 || distance == 1 || distance == 11
+        return (a == b) || distance == 1 || distance == 11
     }
 
     /** 普通模式：不变速，只有两首歌速度几乎一致时才做节拍锁定的重叠。 */
@@ -2242,8 +2243,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val outgoingVocalRemainingMs = vocalEnd?.let { (it - startMs).coerceAtLeast(0L) }
             val vocalOverlap = incomingVocalEntryMs != null && outgoingVocalRemainingMs != null &&
                 incomingVocalEntryMs + 250L < outgoingVocalRemainingMs
-            val keyConflict = outgoingAnalysis != null && incomingAnalysis != null &&
-                outgoingAnalysis.keyIndex in 0..23 && incomingAnalysis.keyIndex in 0..23 &&
+            val keyConflict = outgoingAnalysis?.keyIndex in 0..23 &&
+                incomingAnalysis?.keyIndex in 0..23 &&
                 outgoingAnalysis.keyConfidence >= 0.55f && incomingAnalysis.keyConfidence >= 0.55f &&
                 !areKeysHarmonicallyCompatible(outgoingAnalysis.keyIndex, incomingAnalysis.keyIndex)
             val tempoDifference = kotlin.math.abs(measuredSpeedRatio - 1f)
@@ -2276,9 +2277,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             } else {
                 "short_cut" to "普通模式沿用原有节拍锁定过渡"
             }
-            val keyConflict = allowTempoShift && outgoingAnalysis != null && incomingAnalysis != null &&
-                outgoingAnalysis.keyIndex in 0..23 && incomingAnalysis.keyIndex in 0..23 &&
-                outgoingAnalysis.keyConfidence >= 0.55f && incomingAnalysis.keyConfidence >= 0.55f &&
+            val keyConflict = allowTempoShift && outgoingAnalysis?.keyIndex in 0..23 &&
+                incomingAnalysis?.keyIndex in 0..23 && outgoingAnalysis.keyConfidence >= 0.55f &&
+                incomingAnalysis.keyConfidence >= 0.55f &&
                 !areKeysHarmonicallyCompatible(outgoingAnalysis.keyIndex, incomingAnalysis.keyIndex)
             val preferredCounts = if (!allowTempoShift) intArrayOf(32, 16, 8, 4) else if (keyConflict) intArrayOf(4, 8) else when (selectedMode) {
                 "long_mix" -> when {
