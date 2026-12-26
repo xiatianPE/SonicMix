@@ -167,6 +167,8 @@ fun SonicMixPlayerUi(
     positionMs: () -> Long,
     deckBPositionMs: () -> Long,
     transitionSeconds: Int,
+    manualCrossfadeSeconds: Int,
+    manualTransitionRunning: Boolean,
     crossfadeValue: Float,
     hasDeckB: Boolean,
     status: String,
@@ -191,6 +193,8 @@ fun SonicMixPlayerUi(
     onSeek: (Long) -> Unit,
     onTransitionSecondsChange: (Int) -> Unit,
     onCrossfadeChange: (Float) -> Unit,
+    onTriggerManualTransition: () -> Unit,
+    onManualCrossfadeSecondsChange: (Int) -> Unit,
     onTogglePlayback: () -> Unit,
     onAutoMixChange: (Boolean) -> Unit,
     onRetryAudioOutput: () -> Unit,
@@ -429,6 +433,8 @@ fun SonicMixPlayerUi(
     val activeDeckState = rememberUpdatedState(activeDeck)
     val hasDeckBState = rememberUpdatedState(hasDeckB)
     val crossfadeState = rememberUpdatedState(crossfadeValue)
+    val manualCrossfadeSecondsState = rememberUpdatedState(manualCrossfadeSeconds)
+    val manualTransitionRunningState = rememberUpdatedState(manualTransitionRunning)
     val autoMixState = rememberUpdatedState(autoMixEnabled)
     val durationState = rememberUpdatedState(currentDurationMs)
     val bpmState = rememberUpdatedState(bpmById)
@@ -1236,6 +1242,97 @@ fun SonicMixPlayerUi(
                             onPlaybackModeChange = onPlaybackModeChange,
                             onOpenQueue = { openQueue() },
                         )
+                        Spacer(Modifier.height(10.dp))
+                        DockGlassPanel(glassHaze) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("手动过渡", color = TextMain, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            next?.let { "下一首 · ${it.title}" } ?: "暂无下一首",
+                                            color = Muted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text("A  ⇄  B", color = DeckB, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Slider(
+                                    value = crossfadeValue.coerceIn(0f, 1f),
+                                    onValueChange = onCrossfadeChange,
+                                    enabled = hasDeckB,
+                                    valueRange = 0f..1f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = DeckB,
+                                        activeTrackColor = DeckB,
+                                        inactiveTrackColor = Hairline
+                                    )
+                                )
+                                val progress = crossfadeValue.coerceIn(0f, 1f)
+                                val gainA = (kotlin.math.cos(progress * Math.PI / 2.0) * 100.0).roundToInt()
+                                val gainB = (kotlin.math.sin(progress * Math.PI / 2.0) * 100.0).roundToInt()
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("A  $gainA%", color = Muted, fontSize = 10.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("B  $gainB%", color = Muted, fontSize = 10.sp)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "自动过渡时长 · ${manualCrossfadeSecondsState.value} 秒",
+                                            color = TextMain,
+                                            fontSize = 12.sp
+                                        )
+                                        Slider(
+                                            value = manualCrossfadeSecondsState.value.toFloat(),
+                                            onValueChange = {
+                                                onManualCrossfadeSecondsChange(it.roundToInt().coerceIn(0, 12))
+                                            },
+                                            enabled = hasDeckB && !manualTransitionRunningState.value,
+                                            valueRange = 0f..12f,
+                                            steps = 11,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = DeckB,
+                                                activeTrackColor = DeckB,
+                                                inactiveTrackColor = Hairline
+                                            )
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Button(
+                                        onClick = onTriggerManualTransition,
+                                        enabled = hasDeckB && isPlaying && !manualTransitionRunningState.value,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = DeckB,
+                                            contentColor = Color(0xFF07121C),
+                                            disabledContainerColor = Hairline,
+                                            disabledContentColor = Muted
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)
+                                    ) {
+                                        Text(
+                                            if (manualTransitionRunningState.value) "过渡中…" else "自动交接",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "拖动推子可实时混合两首歌；自动交接会按设定时长完成并切换当前曲目。",
+                                    color = Muted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(10.dp))
                         DockGlassPanel(glassHaze) {
                             Row(
