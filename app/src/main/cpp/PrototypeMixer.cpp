@@ -7,7 +7,7 @@ namespace {
 constexpr float kHalfPi = 1.57079632679489661923f;
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kBassSwapHalfWidth = 0.05f;
-constexpr float kFadeShape = 0.6f;
+constexpr float kFadeShape = 0.25f;
 constexpr float kGainSmoothSeconds = 0.004f;
 constexpr bool kDjSweepEnabled = false;
 constexpr float kSweepOutMinHz = 25.0f;
@@ -21,8 +21,8 @@ constexpr double kBassCrossoverHz = 200.0;
 constexpr double kTrebleCrossoverHz = 3500.0;
 constexpr float kTrebleFadeStart = 0.0f;
 constexpr float kTrebleFadeEnd = 0.85f;
-constexpr float kMidHalfWindow = 0.28f;
-constexpr float kMidMaxHalfSeconds = 3.0f;
+constexpr float kMidHalfWindow = 0.38f;
+constexpr float kMidMaxHalfSeconds = 4.5f;
 inline void fadePair(float p, float from, float to, float& outGain, float& inGain) noexcept {
  const float x = std::clamp((p - from) / (to - from), 0.0f, 1.0f);
  const float s = x * x * (3.0f - 2.0f * x);
