@@ -147,6 +147,8 @@ assert "onDecodedEnergy" in deck and "energySquares" in deck
 assert "buildChorusToChorusPlan" in controller and "if (!manual && playbackMode == PlaybackMode.SMART_DJ)" in controller
 assert "speedDifference > 0.06f" in controller and "energyRatio < 0.72f" in controller
 assert "target > next.durationMs / 2.0" in controller
+assert "lastChorusDecisionLogKey" in controller and "chorusAnalysisAttempted" in controller
+assert "buildChorusToChorusPlan(current, it, basePlan)" in controller
 # Beat-locked AutoMix: bar-aligned start/end, downbeat bass swap, tempo held through the overlap
 # and glided back afterwards (never relaxed while the outgoing track is still audible).
 assert "bassSwapCenterFrames = swapCenterMs" in controller
