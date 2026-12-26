@@ -28,6 +28,7 @@ data class PlayerState(
     val isMixing: Boolean = false,
     val deckBPositionMs: Long = 0L,
     val transitionSeconds: Int = 4,
+    val manualCrossfadeSeconds: Int = 4,
     val crossfadeValue: Float = 0f,
     val hasDeckB: Boolean = false,
     val status: String = "",
