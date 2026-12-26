@@ -2234,6 +2234,13 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         )
         val hasSectionCue = outgoingAnalysis?.outroPhraseStartMs != null ||
             incomingAnalysis?.introEndMs != null || incomingAnalysis?.chorusStartMs != null
+        val keyConflict = outgoingAnalysis?.let { out ->
+            incomingAnalysis?.let { inc ->
+                out.keyIndex in 0..23 && inc.keyIndex in 0..23 &&
+                    out.keyConfidence >= 0.55f && inc.keyConfidence >= 0.55f &&
+                    !areKeysHarmonicallyCompatible(out.keyIndex, inc.keyIndex)
+            }
+        } ?: false
         fun chooseMode(startMs: Long, durationMs: Long, swapMs: Long): Pair<String, String> {
             val incomingVocal = nextEdges?.vocalStartMs
             val incomingVocalEntryMs = incomingVocal?.let { vocalStart ->
@@ -2243,10 +2250,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             val outgoingVocalRemainingMs = vocalEnd?.let { (it - startMs).coerceAtLeast(0L) }
             val vocalOverlap = incomingVocalEntryMs != null && outgoingVocalRemainingMs != null &&
                 incomingVocalEntryMs + 250L < outgoingVocalRemainingMs
-            val keyConflict = outgoingAnalysis?.keyIndex in 0..23 &&
-                incomingAnalysis?.keyIndex in 0..23 &&
-                outgoingAnalysis.keyConfidence >= 0.55f && incomingAnalysis.keyConfidence >= 0.55f &&
-                !areKeysHarmonicallyCompatible(outgoingAnalysis.keyIndex, incomingAnalysis.keyIndex)
             val tempoDifference = kotlin.math.abs(measuredSpeedRatio - 1f)
             return when {
                 !locked -> "smooth_fade" to if (keyConflict)
@@ -2277,10 +2280,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             } else {
                 "short_cut" to "普通模式沿用原有节拍锁定过渡"
             }
-            val keyConflict = allowTempoShift && outgoingAnalysis?.keyIndex in 0..23 &&
-                incomingAnalysis?.keyIndex in 0..23 && outgoingAnalysis.keyConfidence >= 0.55f &&
-                incomingAnalysis.keyConfidence >= 0.55f &&
-                !areKeysHarmonicallyCompatible(outgoingAnalysis.keyIndex, incomingAnalysis.keyIndex)
             val preferredCounts = if (!allowTempoShift) intArrayOf(32, 16, 8, 4) else if (keyConflict) intArrayOf(4, 8) else when (selectedMode) {
                 "long_mix" -> when {
                     transitionSeconds >= 12 -> intArrayOf(32, 16, 8, 4)
