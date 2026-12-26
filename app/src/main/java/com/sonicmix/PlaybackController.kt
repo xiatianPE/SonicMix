@@ -239,6 +239,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private val chorusCandidates = ConcurrentHashMap<Long, ChorusCandidate>()
     private val chorusAnalysisInFlight = HashSet<Long>()
     private val chorusAnalysisAttempted = HashSet<Long>()
+    private var lastChorusDecisionLogKey = ""
     private val audioPrefs by lazy { ctx.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE) }
     private val audioEngine by lazy { PlaybackAudioRouter(ctx, audioPrefs) }
     // Automatic loudness normalization (no user-adjustable settings).
@@ -1320,7 +1321,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         fallback: AutoMixPlan
     ): AutoMixPlan {
         fun reject(reason: String): AutoMixPlan {
-            AppLog.i("高潮接高潮", "out=${current.title} in=${next.title} result=fallback reason=$reason")
+            val stableReason = reason.substringBefore(" ratio=").substringBefore(" timeMs=")
+            val key = "${current.id}:${next.id}:$stableReason"
+            if (lastChorusDecisionLogKey != key) {
+                lastChorusDecisionLogKey = key
+                AppLog.i("高潮接高潮", "out=${current.title} in=${next.title} result=fallback reason=$reason")
+            }
             return fallback
         }
         if (!chorusToChorusEnabled) return fallback
@@ -1372,6 +1378,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 incoming.beatPeriodMs * 1.5
         ) return reject("新歌副歌前没有足够的四小节定位空间")
 
+        lastChorusDecisionLogKey = "${current.id}:${next.id}:accepted"
         AppLog.i(
             "高潮接高潮",
             "out=${current.title} in=${next.title} outroRmsRatio=${"%.3f".format(energyRatio)} " +
