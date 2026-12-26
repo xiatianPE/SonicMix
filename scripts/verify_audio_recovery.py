@@ -145,7 +145,7 @@ assert "LyricsRepository.load" in chorus_analyzer and "lyrics.synced" in chorus_
 assert "firstByKey" in chorus_analyzer and "energyStart" in chorus_analyzer
 assert "onDecodedEnergy" in deck and "energySquares" in deck
 assert "buildChorusToChorusPlan" in controller and "if (!manual && playbackMode == PlaybackMode.SMART_DJ)" in controller
-assert "speedDifference > 0.06f" in controller and "energyRatio < 0.72f" in controller
+assert "speedDifference > 0.06f" in controller and "energyRatio < CHORUS_MIN_ENERGY_RATIO" in controller
 assert "target > next.durationMs / 2.0" in controller
 assert "lastChorusDecisionLogKey" in controller and "chorusAnalysisAttempted" in controller
 assert "buildChorusToChorusPlan(current, it, basePlan)" in controller
@@ -163,9 +163,10 @@ track_model = read("app/src/main/java/com/sonicmix/library/Track.kt")
 scanner = read("app/src/main/java/com/sonicmix/library/MusicScanner.kt")
 assert "val albumId: Long = 0L" in track_model and "val trackNumber: Int = 0" in track_model
 assert "MediaStore.Audio.Media.TRACK" in scanner and "albumId = albumId" in scanner
-assert "isConsecutiveAlbumTrack" in controller and "finishGaplessAlbumHandoff" in controller
+assert "isConsecutiveAlbumTrack" in controller and "finishChainHandoff" in controller
 assert "gaplessPreparedNextId" in controller and "awaitDeckReady(targetDeck" in controller
-assert '"album-gapless"' in controller and "audioEngine.setDeckGain(nextDeck, 1f)" in controller
+assert '"gapless"' in controller and "audioEngine.setDeckGain(nextDeck, 1f)" in controller
+assert "audioEngine.armChain(" in controller and "pcmOutput.markEnd(deck)" in read("app/src/main/java/com/sonicmix/playback/MediaCodecDeck.kt")
 assert "audioEngine.setCrossfade(fraction, true)" not in controller
 
 # Equal-power gains remain constant-power for uncorrelated input.
