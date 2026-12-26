@@ -111,6 +111,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private const val LYRIC_LOOKAHEAD_MS = 120L
 private val LibraryIndexSections = listOf("0") + ('A'..'Z').map(Char::toString) + "#"
@@ -1309,7 +1310,7 @@ fun SonicMixPlayerUi(
                                     Spacer(Modifier.width(12.dp))
                                     Button(
                                         onClick = onTriggerManualTransition,
-                                        enabled = hasDeckB && isPlaying && !manualTransitionRunningState.value,
+                                        enabled = hasDeckB && isPlaying && !isMixing && !manualTransitionRunningState.value,
                                         shape = RoundedCornerShape(14.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = DeckB,
