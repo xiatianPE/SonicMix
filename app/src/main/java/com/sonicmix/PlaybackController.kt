@@ -2653,8 +2653,19 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         playNext(tracks[indices[1]].id)
     }
 
-    fun currentPositionOf(trackId: Long): Long? =
-        positionMs.takeIf { tracks.getOrNull(currentIndex)?.id == trackId }
+    /** 过渡编辑器用：一小节多长；没有可靠节拍分析时返回 null。 */
+    fun barMsOf(trackId: Long, late: Boolean): Double? {
+        val grid = tracks.firstOrNull { it.id == trackId }?.let { reliableBeatAnalysis(it) } ?: return null
+        return (if (late) grid.lateBeatPeriodMs else grid.beatPeriodMs) * 4
+    }
+
+    /** 吸附到最近的小节线，算法与 customPlan 一致。 */
+    fun snapToBar(trackId: Long, ms: Long, late: Boolean): Long {
+        val track = tracks.firstOrNull { it.id == trackId } ?: return ms
+        val grid = reliableBeatAnalysis(track) ?: return ms
+        val period = if (late) grid.lateBeatPeriodMs else grid.beatPeriodMs
+        return grid.prevBarTimeMs(ms + period * 2).toLong().coerceIn(0L, track.durationMs)
+    }
 
     private fun beginMix(manual: Boolean) {
         if (!isPlaying || currentIndex !in tracks.indices || isMixing || mixPreparing) return
