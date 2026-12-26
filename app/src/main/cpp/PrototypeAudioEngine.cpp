@@ -144,6 +144,7 @@ void AudioEngine::render(float* output,int32_t frames) noexcept {
   std::fill_n(output,static_cast<size_t>(frames)*2,0.0f);return;
  }
  const uint64_t callbackFrameStart=outputFrames_.load(std::memory_order_relaxed);
+ int handoffFrom=-1,handoffTo=-1;
  if(mixer_.isCrossfading()){
   const int outgoing=mixer_.outgoingDeck();
   const int incoming=1-outgoing;
@@ -159,12 +160,26 @@ void AudioEngine::render(float* output,int32_t frames) noexcept {
    else std::fill_n(b_.data(),incomingOffset*2,0.0f);
   }
   if(outgoing==0)std::fill_n(b_.data(),incomingOffset*2,0.0f);else std::fill_n(a_.data(),incomingOffset*2,0.0f);
- } else if(mixer_.activeDeck()==0){
-  decks_[0].read(a_.data(),count);decks_[1].serviceClear();std::fill_n(b_.data(),count*2,0.0f);
  } else {
-  decks_[1].read(b_.data(),count);decks_[0].serviceClear();std::fill_n(a_.data(),count*2,0.0f);
+  const int active=mixer_.activeDeck(),next=1-active;
+  float* current=active==0?a_.data():b_.data();
+  float* other=active==0?b_.data():a_.data();
+  decks_[next].serviceClear();
+  int armed=next;
+  const bool ended=decks_[active].ended.load(std::memory_order_acquire);
+  decks_[active].serviceClear();
+  const uint32_t left=decks_[active].available();
+  if(ended&&left<count&&decks_[next].available()>0&&chain_.compare_exchange_strong(armed,-1,std::memory_order_acq_rel)){
+   // 上一首的最后一个采样之后，同一个回调块里直接接下一首。
+   decks_[active].read(current,left);
+   decks_[next].read(current+left*2,count-left);
+   chainFrame_.store(static_cast<int64_t>(callbackFrameStart+left),std::memory_order_release);
+   handoffFrom=active;handoffTo=next;
+  } else decks_[active].read(current,count);
+  std::fill_n(other,count*2,0.0f);
  }
  mixer_.process(a_.data(),b_.data(),mix_.data(),count,callbackFrameStart);
+ if(handoffTo>=0)mixer_.handoff(handoffFrom,handoffTo);
  virtualBass_.process(mix_.data(),count);
  limiter_.process(mix_.data(),count*2);
  // Copy and collect lightweight peak/RMS telemetry in one pass. This avoids a second
