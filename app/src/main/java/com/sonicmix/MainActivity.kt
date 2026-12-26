@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity() {
                 onSeek = { targetMs -> c.seekToPosition(targetMs) },
                 onCrossfadeChange = c::setManualCrossfade,
                 onTriggerManualTransition = c::triggerManualTransition,
-                onManualCrossfadeSecondsChange = c::setManualCrossfadeSeconds,
+                onManualCrossfadeSecondsChange = c::updateManualCrossfadeSeconds,
                 onTransitionSecondsChange = c::setTransitionSeconds,
                 onNext = c::nextAction,
                 onTogglePlayback = c::togglePlayback,
