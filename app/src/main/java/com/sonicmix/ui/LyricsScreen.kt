@@ -93,6 +93,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -168,6 +169,7 @@ internal fun LyricsScreen(
     onSeek: (Long) -> Unit,
     onTogglePlayback: () -> Unit,
 ) {
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // 列表状态必须跟着“曲目 + 歌词”走：否则切歌后滚动位置 / 上一次的布局信息会留在上一首，
     // 自动对齐拿到过期的行位置，表现为歌词页还停在上一首的状态。
     val listState = remember(trackId, result) { LazyListState() }
@@ -277,7 +279,11 @@ internal fun LyricsScreen(
             )
         }
         Column(
-            Modifier.fillMaxSize().topBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)
+            (if (isLandscape) {
+                Modifier.fillMaxHeight().widthIn(max = 1040.dp).fillMaxWidth().align(Alignment.TopCenter)
+            } else {
+                Modifier.fillMaxSize()
+            }).topBarsPadding().navigationBarsPadding().padding(horizontal = if (isLandscape) 28.dp else 20.dp)
         ) {
             Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
                 LiquidGlassIconButton(
