@@ -169,6 +169,11 @@ fun SonicMixPlayerUi(
     deckBPositionMs: () -> Long,
     transitionSeconds: Int,
     manualCrossfadeSeconds: Int,
+    eqLowA: Float, eqMidA: Float, eqHighA: Float,
+    eqLowB: Float, eqMidB: Float, eqHighB: Float,
+    fadeOutStart: Float, fadeInStart: Float,
+    onManualEqChange: (Int, Int, Float) -> Unit,
+    onManualFadeTimingChange: (Float, Float) -> Unit,
     manualTransitionRunning: Boolean,
     crossfadeValue: Float,
     hasDeckB: Boolean,
@@ -1288,6 +1293,25 @@ fun SonicMixPlayerUi(
                                     Spacer(Modifier.weight(1f))
                                     Text("B  $gainB%", color = Muted, fontSize = 10.sp)
                                 }
+                                Spacer(Modifier.height(12.dp))
+                                Text("三段 EQ · dB", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                @Composable fun EqRow(label: String, deck: Int, value: Float) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(label, color = if (deck == 0) DeckA else DeckB, fontSize = 10.sp, modifier = Modifier.width(18.dp))
+                                        Slider(value = value, onValueChange = { onManualEqChange(deck, if (label == "Low") 0 else if (label == "Mid") 1 else 2, it) }, valueRange = -12f..6f, enabled = hasDeckB, modifier = Modifier.weight(1f))
+                                        Text("${value.toInt()} dB", color = Muted, fontSize = 9.sp, modifier = Modifier.width(42.dp))
+                                    }
+                                }
+                                Text("Deck A", color = DeckA, fontSize = 11.sp)
+                                EqRow("Low", 0, eqLowA); EqRow("Mid", 0, eqMidA); EqRow("High", 0, eqHighA)
+                                Text("Deck B", color = DeckB, fontSize = 11.sp)
+                                EqRow("Low", 1, eqLowB); EqRow("Mid", 1, eqMidB); EqRow("High", 1, eqHighB)
+                                Spacer(Modifier.height(10.dp))
+                                Text("淡入 / 淡出时间轴 · 拖动控制点", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text("A 淡出开始 · ${(fadeOutStart * 100).toInt()}%", color = DeckA, fontSize = 10.sp)
+                                Slider(value = fadeOutStart, onValueChange = { onManualFadeTimingChange(it, fadeInStart) }, valueRange = 0f..0.95f, enabled = hasDeckB)
+                                Text("B 淡入开始 · ${(fadeInStart * 100).toInt()}%", color = DeckB, fontSize = 10.sp)
+                                Slider(value = fadeInStart, onValueChange = { onManualFadeTimingChange(fadeOutStart, it) }, valueRange = 0f..0.95f, enabled = hasDeckB)
                                 Spacer(Modifier.height(8.dp))
                                 Row(
                                     Modifier.fillMaxWidth(),
