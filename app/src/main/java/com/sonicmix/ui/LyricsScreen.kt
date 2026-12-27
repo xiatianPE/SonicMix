@@ -91,6 +91,8 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.sonicmix.library.Track
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.TransformOrigin
@@ -154,7 +156,6 @@ internal fun LyricsScreen(
     title: String,
     artist: String,
     coverTrack: Track? = null,
-    dynamicCoverEnabled: Boolean = true,
     result: LyricsResult,
     loading: Boolean,
     activeIndex: State<Int>,
@@ -360,15 +361,12 @@ internal fun LyricsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         val coverSize = minOf(maxHeight * .78f, maxWidth * .86f)
-                        if (coverTrack != null) {
-                            Cover(
-                                coverTrack,
-                                coverSize,
-                                Modifier,
-                                corner = 26.dp,
-                                dynamicEnabled = dynamicCoverEnabled,
-                            )
-                        }
+                        AsyncImage(
+                            model = coverTrack?.albumArtUri,
+                            contentDescription = "专辑封面",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(coverSize).clip(RoundedCornerShape(26.dp)),
+                        )
                     }
                     BoxWithConstraints(Modifier.weight(1.18f).fillMaxHeight()) {
                         val density = LocalDensity.current
