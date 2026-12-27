@@ -60,6 +60,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.roundToInt
+import kotlin.math.pow
 
 /**
  * 播放引擎 + MediaSession + 通知 的唯一持有者。
