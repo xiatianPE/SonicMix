@@ -676,6 +676,14 @@ if (settingsPage == "about") {
                             )
                             HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
                             SettingsSwitchRow(
+                                icon = SettingsIcons.Translate,
+                                title = "繁体转简体歌词",
+                                description = "统一转换歌词原文、译文和逐字歌词；不修改歌词文件与缓存",
+                                checked = settingsUiState.traditionalToSimplified,
+                                onCheckedChange = settingsUiState::updateTraditionalToSimplified,
+                            )
+                            HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                            SettingsSwitchRow(
                                 icon = SettingsIcons.Cloud,
                                 title = "网络歌词源",
                                 description = "开启后在内嵌歌词、本地 LRC 和缓存均未命中时，从 AMLL TTML DB / 网易云 / LRCLIB 获取；关闭后不发起网络请求",
