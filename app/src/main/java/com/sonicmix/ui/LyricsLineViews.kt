@@ -374,24 +374,25 @@ private class WordBlock(
             val localRaw = (p - pStart) / (pEnd - pStart).coerceAtLeast(0.0001f)
             val local = localRaw.coerceIn(0f, 1f)
             val passed = smooth01(local)
-            val sweepPulse = sin(PI.toFloat() * local).coerceAtLeast(0f)
+            // 字符动画有严格的时间边界：[当前字开始, 下一个字开始)。
+            // 一旦播放时间越过本字区间，立即清零辉光/抬升/放大，不允许呼吸尾波延续到下一个字。
+            val inCharacterWindow = localRaw >= 0f && localRaw < 1f
+            val sweepPulse = if (inCharacterWindow) {
+                sin(PI.toFloat() * local).coerceAtLeast(0f)
+            } else 0f
             val elapsed = (now - run.startMs).toFloat()
-            // 1.0–1.8 秒：单次柔和绽放；1.8–2.8 秒：字符接力带轻微回响；
-            // 2.8 秒以上：接力持续，并叠加慢呼吸，长音不会只有一种固定波浪。
-            val pulse = when {
-                duration < 1_800L -> sweepPulse
-                duration < 2_800L -> maxOf(
-                    sweepPulse,
-                    0.42f * (0.5f + 0.5f * sin(elapsed / duration.toFloat() * PI.toFloat() * 2f))
-                )
-                else -> {
-                    val breath = 0.72f + 0.28f * (0.5f + 0.5f * sin(
-                        elapsed / duration.toFloat() * (PI.toFloat() * 3f) - PI.toFloat() / 2f
-                    ))
-                    sweepPulse * breath
-                }
+            // 长音时长只改变当前字符动画的节奏，不额外叠加独立呼吸波，
+            // 避免字符时间窗结束后仍有残留动画。
+            val styleGain = when {
+                duration < 1_800L -> 1f
+                duration < 2_800L -> 0.90f + 0.10f * (0.5f + 0.5f * sin(
+                    elapsed / duration.toFloat() * PI.toFloat() * 2f
+                ))
+                else -> 0.82f + 0.18f * (0.5f + 0.5f * sin(
+                    elapsed / duration.toFloat() * (PI.toFloat() * 3f) - PI.toFloat() / 2f
+                ))
             }
-            val glow = pulse * activeness
+            val glow = sweepPulse * styleGain * activeness
             val extraLift = -LYRIC_EMPHASIS_LIFT_DP.dp.toPx() * glow
             val grow = 1f + (if (duration >= 1_800L) 0.065f else 0.045f) * glow
             val color = lerp(dim, sung, passed)
