@@ -25,6 +25,7 @@ object NewAudioEngineNative {
     external fun armChain(deck: Int)
     external fun takeChainFrame(): Long
     external fun setDeckGain(deck: Int, gain: Float)
+    external fun setDeckEq(deck: Int, lowDb: Float, midDb: Float, highDb: Float)
     external fun setNormalizationGain(deck: Int, gain: Float)
     external fun setMasterGain(gain: Float)
     external fun setRouteGain(gain: Float)
@@ -102,6 +103,8 @@ class NewAudioEngine : PcmDeckOutput {
     )
     fun setActiveDeck(deck: Int) = NewAudioEngineNative.setActiveDeck(deck)
     fun setDeckGain(deck: Int, gain: Float) = NewAudioEngineNative.setDeckGain(deck, gain)
+    fun setDeckEq(deck: Int, lowDb: Float, midDb: Float, highDb: Float) =
+        NewAudioEngineNative.setDeckEq(deck, lowDb, midDb, highDb)
     fun setNormalizationGain(deck: Int, gain: Float) =
         NewAudioEngineNative.setNormalizationGain(deck, gain)
     fun setMasterGain(gain: Float) = NewAudioEngineNative.setMasterGain(gain)
