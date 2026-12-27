@@ -20,6 +20,7 @@ public:
  int outgoingDeck() const noexcept { return outgoingDeck_.load(std::memory_order_acquire); }
  int activeDeck() const noexcept { return deck_.load(std::memory_order_acquire); }
  void setDeckGain(int deck, float gain) noexcept;
+ void setDeckEq(int deck, float lowDb, float midDb, float highDb) noexcept;
  void setNormalizationGain(int deck, float gain) noexcept;
  void setMasterGain(float gain) noexcept;
  void setRouteGain(float gain) noexcept;
@@ -31,6 +32,7 @@ private:
  std::atomic<float> manualGainA_{1}, manualGainB_{0};
  std::atomic<bool> manualGainsEnabled_{false};
  std::atomic<float> normalizationA_{1}, normalizationB_{1}, masterGain_{1}, routeGain_{1}, globalGain_{1};
+ std::atomic<float> eqLowA_{1}, eqMidA_{1}, eqHighA_{1}, eqLowB_{1}, eqMidB_{1}, eqHighB_{1};
  std::atomic<bool> active_{false}, scheduled_{false}, bassSwap_{false};
  std::atomic<int> deck_{0}, outgoingDeck_{0};
  std::atomic<uint64_t> transitionStartFrame_{0}, transitionDurationFrames_{1};
