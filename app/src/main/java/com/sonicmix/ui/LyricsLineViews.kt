@@ -295,14 +295,16 @@ private class WordBlock(
         liftMax: Float,
         glowRadius: Float,
     ) {
-        runs.forEachIndexed { runIndex, run ->
+        runs.forEach { run ->
             val duration = (run.endMs - run.startMs).coerceAtLeast(1L)
             val p = ((now - run.startMs).toFloat() / duration).coerceIn(0f, 1f)
             // 悬浮采用“抬起—短暂停留—柔和落回”的包络，而不是每个字一路升高后突然换下一个字。
             // 这样相邻字的动作有重叠，整行仍保持稳定基线，不会出现阶梯式跳动。
-            val liftIn = smooth01(p / 0.24f)
-            val liftOut = 1f - smooth01((p - 0.70f) / 0.30f)
-            val liftEnvelope = minOf(liftIn, liftOut)
+            // 提前轻轻抬起、跨越相邻字的交接区、唱完后再缓慢落下。
+            // 用绝对播放时间计算，下一字会在开唱前接上动作，避免每个字之间出现“顿一下”。
+            val liftIn = smooth01((now - (run.startMs - 90L)).toFloat() / 220f)
+            val liftOut = 1f - smooth01((now - (run.endMs + 120L)).toFloat() / 240f)
+            val liftEnvelope = liftIn * liftOut
             val lift = -liftMax * liftEnvelope * activeness
             // 扫光边缘宽度跟字宽成比例，并使用更柔和的过渡区，避免灰白交界像逐字切换一样生硬。
             val edgeMax = maxOf(run.layout.size.height * 0.34f, 7.dp.toPx())
@@ -313,7 +315,7 @@ private class WordBlock(
                 duration >= LYRIC_EMPHASIS_MIN_MS && chars.size in 1..LYRIC_EMPHASIS_MAX_CHARS
             ) {
                 // 每个真正的长音都能触发强调，不再只给整行最后一个词特殊动画。
-                drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, duration, edge, lift, liftMax, glowRadius)
+                drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, duration, edge, lift, glowRadius)
             } else if (chars != null) {
                 // 连续扫光：每帧直接用原始单词进度定位扫光头，字符颜色按横向距离连续插值。
                 // 扫光头从 -soft/2 走到 width+soft/2：p=0 时一个字都不亮，p=1 时整词刚好全亮。
@@ -360,7 +362,6 @@ private class WordBlock(
         duration: Long,
         edge: Float,
         wordLift: Float,
-        liftMax: Float,
         glowRadius: Float,
     ) {
         val total = run.width + edge
