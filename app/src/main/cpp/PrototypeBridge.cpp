@@ -57,6 +57,8 @@ Java_com_sonicmix_audio_NewAudioEngineNative_setActiveDeck(JNIEnv*,jobject,jint 
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setDeckGain(JNIEnv*,jobject,jint deck,jfloat gain){engine.setDeckGain(deck,gain);}
 extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NewAudioEngineNative_setDeckEq(JNIEnv*,jobject,jint deck,jfloat lowDb,jfloat midDb,jfloat highDb){engine.setDeckEq(deck,lowDb,midDb,highDb);}
+extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setNormalizationGain(JNIEnv*,jobject,jint deck,jfloat gain){engine.setNormalizationGain(deck,gain);}
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setMasterGain(JNIEnv*,jobject,jfloat gain){engine.setMasterGain(gain);}
