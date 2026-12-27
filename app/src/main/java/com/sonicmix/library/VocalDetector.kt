@@ -131,13 +131,14 @@ internal object VocalDetector {
         if (bytes == 2) pcm.getShort(offset) / 32768f else pcm.getFloat(offset)
 
     /**
-     * 以 100ms 为一块算 RMS，比本段的响亮部分（95 分位）低 26 dB 以上视为“听不见”。
+     * 以 10ms 为一块算 RMS，比本段的响亮部分（95 分位）低 26 dB 以上视为“听不见”。
+     * 连续两块过线才算有声，避免单个爆点把静音当成音乐。
      * 返回相对缓冲区开头的毫秒数。
      */
     private fun soundEdge(audio: FloatArray, size: Int, head: Boolean): Long? {
-        val block = RATE / 10
+        val block = RATE / 100
         val count = size / block
-        if (count == 0) return null
+        if (count < 2) return null
         val rms = FloatArray(count) { b ->
             var sum = 0f
             for (i in b * block until (b + 1) * block) sum += audio[i] * audio[i]
@@ -145,9 +146,11 @@ internal object VocalDetector {
         }
         val loud = rms.sortedArray()[(count - 1) * 95 / 100]
         val threshold = maxOf(loud * 0.05f, 0.003f)
-        val index = if (head) rms.indexOfFirst { it >= threshold } else rms.indexOfLast { it >= threshold }
-        if (index < 0) return null
-        return (if (head) index else index + 1) * 100L
+        fun audible(i: Int) = rms[i] >= threshold && rms[i + 1] >= threshold
+        val pairs = 0 until count - 1
+        val index = if (head) pairs.firstOrNull { audible(it) } else pairs.lastOrNull { audible(it) }
+        if (index == null) return null
+        return (if (head) index else index + 2) * 10L
     }
 
     /** head=true 返回第一段歌声的起点，否则返回最后一段歌声的终点（相对缓冲区开头的毫秒数）。 */
