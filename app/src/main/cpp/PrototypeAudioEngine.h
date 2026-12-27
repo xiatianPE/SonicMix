@@ -23,7 +23,6 @@ public:
  bool start(int32_t requestedSampleRate, int32_t deviceId = -1); bool startAAudio(int32_t requestedRate, int32_t deviceId = -1); bool startAudioTrack(int32_t sampleRate); void stop();
  bool push(int deck,const float* pcm,uint32_t frames) noexcept; void clearDeck(int deck) noexcept;
  void setCrossfade(float p,bool active) noexcept {mixer_.setCrossfade(p,active);}
- void setCrossfadeGains(float p,float gainA,float gainB,bool active) noexcept {mixer_.setCrossfadeGains(p,gainA,gainB,active);}
  void setTransition(uint64_t startFrame,uint64_t durationFrames,int outgoingDeck,bool bassSwap,uint64_t bassSwapCenterFrames=0,uint64_t bassSwapHalfWidthFrames=0) noexcept {mixer_.setTransition(startFrame,durationFrames,outgoingDeck,bassSwap,bassSwapCenterFrames,bassSwapHalfWidthFrames);}
  void setActiveDeck(int d) noexcept {mixer_.setActiveDeck(d);}
  // 无缝衔接：解码端 markEnd 表示整首已推完；armChain 指定紧接着播放的 Deck（-1 取消）。

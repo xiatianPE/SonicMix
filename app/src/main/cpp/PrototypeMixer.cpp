@@ -64,17 +64,8 @@ inline float smoothstep(float value) noexcept {
 }
 
 void Mixer::setCrossfade(float p, bool active) noexcept {
- manualGainsEnabled_.store(false, std::memory_order_release);
  scheduled_.store(false, std::memory_order_release);
  progress_.store(clamp01(p), std::memory_order_relaxed);
- active_.store(active, std::memory_order_release);
-}
-void Mixer::setCrossfadeGains(float p, float gainA, float gainB, bool active) noexcept {
- scheduled_.store(false, std::memory_order_release);
- progress_.store(clamp01(p), std::memory_order_relaxed);
- manualGainA_.store(std::clamp(gainA, 0.0f, 1.5f), std::memory_order_relaxed);
- manualGainB_.store(std::clamp(gainB, 0.0f, 1.5f), std::memory_order_relaxed);
- manualGainsEnabled_.store(true, std::memory_order_release);
  active_.store(active, std::memory_order_release);
 }
 void Mixer::setTransition(uint64_t startFrame, uint64_t durationFrames, int outgoingDeck, bool bassSwap,
@@ -209,13 +200,8 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
   const float shaped = p + (smoothstep(p) - p) * kFadeShape;
   const float fadeOut = mix ? std::cos(shaped * kHalfPi) : 1.0f;
   const float fadeIn = mix ? std::sin(shaped * kHalfPi) : 0.0f;
-  const bool customManual = mix && !scheduled && manualGainsEnabled_.load(std::memory_order_acquire);
-  float fadeGainA = outgoing == 0 ? fadeOut : fadeIn;
-  float fadeGainB = outgoing == 1 ? fadeOut : fadeIn;
-  if (customManual) {
-   fadeGainA = manualGainA_.load(std::memory_order_relaxed);
-   fadeGainB = manualGainB_.load(std::memory_order_relaxed);
-  }
+  const float fadeGainA = outgoing == 0 ? fadeOut : fadeIn;
+  const float fadeGainB = outgoing == 1 ? fadeOut : fadeIn;
   const float inA = fadeGainA * smoothGainA_;
   const float inB = fadeGainB * smoothGainB_;
   float bass[2] = {0.0f, 0.0f}, mid[2] = {0.0f, 0.0f}, treble[2] = {0.0f, 0.0f};
