@@ -711,12 +711,12 @@ private fun LyricsLineItem(
                 enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
                     expandVertically(
                         expandFrom = Alignment.Top,
-                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
                     ),
                 exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
                     shrinkVertically(
                         shrinkTowards = Alignment.Top,
-                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
                     ),
             ) {
                 Text(
