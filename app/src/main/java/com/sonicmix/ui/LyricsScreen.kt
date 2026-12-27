@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -285,7 +286,8 @@ internal fun LyricsScreen(
                 Modifier.fillMaxHeight().widthIn(max = 1040.dp).fillMaxWidth().align(Alignment.TopCenter)
             } else {
                 Modifier.fillMaxSize()
-            }).topBarsPadding().navigationBarsPadding().padding(horizontal = if (isLandscape) 28.dp else 20.dp)
+            }).then(if (isLandscape) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .topBarsPadding().navigationBarsPadding().padding(horizontal = if (isLandscape) 28.dp else 20.dp)
         ) {
             Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
                 LiquidGlassIconButton(
@@ -342,99 +344,209 @@ internal fun LyricsScreen(
                 }
             }
 
-            // 歌词列表铺满，操作台悬浮在底部：歌词滚到操作台下面时会被液态玻璃折射/模糊
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val density = LocalDensity.current
-                val anchorDp = maxHeight * LYRIC_ANCHOR
-                anchorHolder[0] = with(density) { anchorDp.toPx() }
-                when {
-                    loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = DeckA)
-                    }
-                    lines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Rounded.MusicOff, null, tint = Muted, modifier = Modifier.size(42.dp))
-                            Spacer(Modifier.height(12.dp))
-                            Text("暂时没有匹配到歌词", color = LyricTextColor, fontWeight = FontWeight.SemiBold)
-                            Text("检查网络，或在歌曲同目录放置同名 .lrc 文件", color = Muted, fontSize = 11.sp)
-                            TextButton(onClick = onReload) { Text("重新获取", color = DeckA) }
+            if (isLandscape) {
+                Row(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                    val density = LocalDensity.current
+                    val anchorDp = maxHeight * LYRIC_ANCHOR
+                    anchorHolder[0] = with(density) { anchorDp.toPx() }
+                    when {
+                        loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = DeckA)
                         }
-                    }
-                    else -> LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize()
-                            .hazeSource(state = hazeState)
-                            // 顶部渐隐，歌词滑入更柔和（底部由操作台承接）
-                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                            .drawWithContent {
-                                drawContent()
-                                drawRect(
-                                    Brush.verticalGradient(
-                                        0f to Color.Transparent, .07f to Color.Black,
-                                        1f to Color.Black
-                                    ),
-                                    blendMode = BlendMode.DstIn
-                                )
-                            },
-                        // 顶部留出锚点高度：第一行刚好停在锚点；底部留足，最后一行也能滚到锚点
-                        contentPadding = PaddingValues(
-                            top = anchorDp,
-                            bottom = (maxHeight - anchorDp).coerceAtLeast(220.dp),
-                            start = 10.dp, end = 10.dp,
-                        ),
-                    ) {
-                        itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
-                            LyricsLineItem(
-                                index = index,
-                                line = line,
-                                nextLineStartMs = lines.getOrNull(index + 1)?.timeMs,
-                                nextAlignEnd = lines.getOrNull(index + 1)?.alignEnd == true,
-                                synced = synced,
-                                duet = duet,
-                                showTranslation = showTranslation,
-                                activeIndex = activeIndex,
-                                focus = focus,
-                                shift = shifts.getOrNull(index),
-                                reveal = reveal,
-                                browse = browse,
-                                blurEffects = blurEffects,
-                                smoothPos = smoothPos,
-                                onClick = {
-                                    onSeek(line.timeMs)
-                                    userBrowsing = false
-                                    userScrolling = false
+                        lines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.MusicOff, null, tint = Muted, modifier = Modifier.size(42.dp))
+                                Spacer(Modifier.height(12.dp))
+                                Text("暂时没有匹配到歌词", color = LyricTextColor, fontWeight = FontWeight.SemiBold)
+                                Text("检查网络，或在歌曲同目录放置同名 .lrc 文件", color = Muted, fontSize = 11.sp)
+                                TextButton(onClick = onReload) { Text("重新获取", color = DeckA) }
+                            }
+                        }
+                        else -> LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize()
+                                .hazeSource(state = hazeState)
+                                // 顶部渐隐，歌词滑入更柔和（底部由操作台承接）
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        Brush.verticalGradient(
+                                            0f to Color.Transparent, .07f to Color.Black,
+                                            1f to Color.Black
+                                        ),
+                                        blendMode = BlendMode.DstIn
+                                    )
                                 },
-                            )
+                            // 顶部留出锚点高度：第一行刚好停在锚点；底部留足，最后一行也能滚到锚点
+                            contentPadding = PaddingValues(
+                                top = anchorDp,
+                                bottom = (maxHeight - anchorDp).coerceAtLeast(0.dp),
+                                start = 10.dp, end = 10.dp,
+                            ),
+                        ) {
+                            itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
+                                LyricsLineItem(
+                                    index = index,
+                                    line = line,
+                                    nextLineStartMs = lines.getOrNull(index + 1)?.timeMs,
+                                    nextAlignEnd = lines.getOrNull(index + 1)?.alignEnd == true,
+                                    synced = synced,
+                                    duet = duet,
+                                    showTranslation = showTranslation,
+                                    activeIndex = activeIndex,
+                                    focus = focus,
+                                    shift = shifts.getOrNull(index),
+                                    reveal = reveal,
+                                    browse = browse,
+                                    blurEffects = blurEffects,
+                                    smoothPos = smoothPos,
+                                    onClick = {
+                                        onSeek(line.timeMs)
+                                        userBrowsing = false
+                                        userScrolling = false
+                                    },
+                                )
+                            }
                         }
                     }
+    
+    
+                    }
+                    Column(
+                        Modifier.width(280.dp).fillMaxHeight()
+                            .padding(vertical = 8.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        if (!loading && lines.isNotEmpty() && result.source.isNotBlank()) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                LyricsSourceBadge(source = result.source, hazeState = hazeState)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        LyricsTransportControls(
+                            modifier = Modifier.fillMaxWidth(),
+                            hazeState = hazeState,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            trackId = trackId,
+                            isPlaying = playing,
+                            onSeek = onSeek,
+                            onTogglePlayback = onTogglePlayback
+                        )
+                    // 播放/恢复输出的状态在歌词页也要看得到，否则点了播放没有任何反馈
+                    if (status.isNotBlank() && status != "已暂停") {
+                        Text(
+                            status, color = Muted, fontSize = 11.sp, maxLines = 1,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    }
                 }
-
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                    // 右下角：歌词来源（图标 + 名称），贴在操作台上方
-                    if (!loading && lines.isNotEmpty() && result.source.isNotBlank()) {
-                        Row(Modifier.fillMaxWidth().padding(end = 6.dp), horizontalArrangement = Arrangement.End) {
-                            LyricsSourceBadge(source = result.source, hazeState = hazeState)
+            } else {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val density = LocalDensity.current
+                    val anchorDp = maxHeight * LYRIC_ANCHOR
+                    anchorHolder[0] = with(density) { anchorDp.toPx() }
+                    when {
+                        loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = DeckA)
+                        }
+                        lines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.MusicOff, null, tint = Muted, modifier = Modifier.size(42.dp))
+                                Spacer(Modifier.height(12.dp))
+                                Text("暂时没有匹配到歌词", color = LyricTextColor, fontWeight = FontWeight.SemiBold)
+                                Text("检查网络，或在歌曲同目录放置同名 .lrc 文件", color = Muted, fontSize = 11.sp)
+                                TextButton(onClick = onReload) { Text("重新获取", color = DeckA) }
+                            }
+                        }
+                        else -> LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize()
+                                .hazeSource(state = hazeState)
+                                // 顶部渐隐，歌词滑入更柔和（底部由操作台承接）
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        Brush.verticalGradient(
+                                            0f to Color.Transparent, .07f to Color.Black,
+                                            1f to Color.Black
+                                        ),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                },
+                            // 顶部留出锚点高度：第一行刚好停在锚点；底部留足，最后一行也能滚到锚点
+                            contentPadding = PaddingValues(
+                                top = anchorDp,
+                                bottom = (maxHeight - anchorDp).coerceAtLeast(220.dp),
+                                start = 10.dp, end = 10.dp,
+                            ),
+                        ) {
+                            itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
+                                LyricsLineItem(
+                                    index = index,
+                                    line = line,
+                                    nextLineStartMs = lines.getOrNull(index + 1)?.timeMs,
+                                    nextAlignEnd = lines.getOrNull(index + 1)?.alignEnd == true,
+                                    synced = synced,
+                                    duet = duet,
+                                    showTranslation = showTranslation,
+                                    activeIndex = activeIndex,
+                                    focus = focus,
+                                    shift = shifts.getOrNull(index),
+                                    reveal = reveal,
+                                    browse = browse,
+                                    blurEffects = blurEffects,
+                                    smoothPos = smoothPos,
+                                    onClick = {
+                                        onSeek(line.timeMs)
+                                        userBrowsing = false
+                                        userScrolling = false
+                                    },
+                                )
+                            }
                         }
                     }
-                    LyricsTransportControls(
-                        modifier = Modifier,
-                        hazeState = hazeState,
-                        positionMs = positionMs,
-                        durationMs = durationMs,
-                        trackId = trackId,
-                        isPlaying = playing,
-                        onSeek = onSeek,
-                        onTogglePlayback = onTogglePlayback
-                    )
+    
+    
+                    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                        // 右下角：歌词来源（图标 + 名称），贴在操作台上方
+                        if (!loading && lines.isNotEmpty() && result.source.isNotBlank()) {
+                            Row(Modifier.fillMaxWidth().padding(end = 6.dp), horizontalArrangement = Arrangement.End) {
+                                LyricsSourceBadge(source = result.source, hazeState = hazeState)
+                            }
+                        }
+                        LyricsTransportControls(
+                            modifier = Modifier,
+                            hazeState = hazeState,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            trackId = trackId,
+                            isPlaying = playing,
+                            onSeek = onSeek,
+                            onTogglePlayback = onTogglePlayback
+                        )
+                    }
+    
+                    // 播放/恢复输出的状态在歌词页也要看得到，否则点了播放没有任何反馈
+                    if (status.isNotBlank() && status != "已暂停") {
+                        Text(
+                            status, color = Muted, fontSize = 11.sp, maxLines = 1,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
-                // 播放/恢复输出的状态在歌词页也要看得到，否则点了播放没有任何反馈
-                if (status.isNotBlank() && status != "已暂停") {
-                    Text(
-                        status, color = Muted, fontSize = 11.sp, maxLines = 1,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                        textAlign = TextAlign.Center,
-                    )
-                }
+            }
             }
         }
     }
