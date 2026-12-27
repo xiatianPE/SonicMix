@@ -1654,7 +1654,6 @@ fun SonicMixPlayerUi(
                     title = lyricsTrack?.title.orEmpty(),
                     artist = lyricsTrack?.artist.orEmpty(),
                     coverTrack = lyricsTrack,
-                    dynamicCoverEnabled = dynamicCoverEnabled,
                     result = lyricsResult,
                     loading = lyricsLoading,
                     activeIndex = lyricIndexState,
