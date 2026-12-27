@@ -95,6 +95,13 @@ void Mixer::setDeckGain(int deck, float gain) noexcept {
  if (deck == 0) deckGainA_.store(value, std::memory_order_relaxed);
  else if (deck == 1) deckGainB_.store(value, std::memory_order_relaxed);
 }
+void Mixer::setDeckEq(int deck, float lowDb, float midDb, float highDb) noexcept {
+  const float low = std::pow(10.0f, std::clamp(lowDb, -12.0f, 6.0f) / 20.0f);
+  const float mid = std::pow(10.0f, std::clamp(midDb, -12.0f, 6.0f) / 20.0f);
+  const float high = std::pow(10.0f, std::clamp(highDb, -12.0f, 6.0f) / 20.0f);
+  if (deck == 0) { eqLowA_.store(low, std::memory_order_relaxed); eqMidA_.store(mid, std::memory_order_relaxed); eqHighA_.store(high, std::memory_order_relaxed); }
+  else if (deck == 1) { eqLowB_.store(low, std::memory_order_relaxed); eqMidB_.store(mid, std::memory_order_relaxed); eqHighB_.store(high, std::memory_order_relaxed); }
+}
 void Mixer::setNormalizationGain(int deck, float gain) noexcept {
  const float value = std::clamp(gain, 0.0f, 64.0f);
  if (deck == 0) normalizationA_.store(value, std::memory_order_relaxed);
