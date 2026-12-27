@@ -280,6 +280,10 @@ class PlaybackAudioRouter(
         if (usingNewEngine && !mixerCrossfadeActive) newEngine.setDeckGain(deck, gain)
     }
 
+    fun setDeckEq(deck: Int, lowDb: Float, midDb: Float, highDb: Float) {
+        if (usingNewEngine) newEngine.setDeckEq(deck, lowDb, midDb, highDb)
+    }
+
     fun setNormalizationGain(deck: Int, gain: Float) {
         if (usingNewEngine) newEngine.setNormalizationGain(deck, gain)
     }
