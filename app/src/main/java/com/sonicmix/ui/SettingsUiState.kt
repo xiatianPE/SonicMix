@@ -26,6 +26,9 @@ class SettingsUiState internal constructor(
     var showTranslation by mutableStateOf(preferences.getBoolean("lyrics_translation", true))
         private set
 
+    var traditionalToSimplified by mutableStateOf(preferences.getBoolean("lyrics_traditional_to_simplified", false))
+        private set
+
     var onlineLyricsEnabled by mutableStateOf(preferences.getBoolean("lyrics_online_enabled", true))
         private set
 
@@ -63,6 +66,11 @@ class SettingsUiState internal constructor(
     fun updateShowTranslation(value: Boolean) {
         showTranslation = value
         preferences.edit().putBoolean("lyrics_translation", value).apply()
+    }
+
+    fun updateTraditionalToSimplified(value: Boolean) {
+        traditionalToSimplified = value
+        preferences.edit().putBoolean("lyrics_traditional_to_simplified", value).apply()
     }
 
     fun updateOnlineLyricsEnabled(value: Boolean) {
