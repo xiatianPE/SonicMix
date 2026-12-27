@@ -3220,6 +3220,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             audioEngine.setDeckGain(1 - activeDeck, 0f)
             crossfadeValue = 0f
         }
+        deck(activeDeck).setTimeStretchRatio(1f)
         deck(1 - activeDeck).setTimeStretchRatio(1f)
         manualSpeedTargetRatios[0] = 1f
         manualSpeedTargetRatios[1] = 1f
