@@ -121,6 +121,13 @@ private val LibraryIndexSections = listOf("0") + ('A'..'Z').map(Char::toString) 
 private val LibraryPinyinTransliterator by lazy {
     Transliterator.getInstance("Han-Latin; Latin-ASCII")
 }
+private val LyricsSimplifiedTransliterator by lazy {
+    Transliterator.getInstance("Traditional-Simplified")
+}
+private fun simplifyLyricsText(value: String): String =
+    if (value.isBlank()) value else runCatching {
+        LyricsSimplifiedTransliterator.transliterate(value)
+    }.getOrDefault(value)
 // 拼音转写很贵（ICU Transliterator），而排序比较器每次比较都会调用它。
 // 按字符串缓存结果：同一首歌的标题/歌手只转写一次，排序、搜索、索引条拖动全部命中缓存。
 private val LibrarySortTextCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -504,6 +511,18 @@ fun SonicMixPlayerUi(
     }
     val lyricsResult by lyricsResultState
     val lyricsLoading by lyricsLoadingState
+    // 只转换界面展示副本，原始歌词缓存和文件内容始终保持不变。
+    val lyricsDisplayResult = remember(lyricsResult, settingsUiState.traditionalToSimplified) {
+        if (!settingsUiState.traditionalToSimplified) lyricsResult else lyricsResult.copy(
+            lines = lyricsResult.lines.map { line ->
+                line.copy(
+                    originalText = simplifyLyricsText(line.originalText),
+                    translatedText = simplifyLyricsText(line.translatedText),
+                    wordTimings = line.wordTimings.map { word -> word.copy(text = simplifyLyricsText(word.text)) },
+                )
+            }
+        )
+    }
     LaunchedEffect(current?.id, lyricsReload, onlineLyricsEnabled, lyricsSourceMode, allFilesAccess) {
         // 请求代次用于隔离被取消但仍在执行阻塞网络读取的旧请求，防止旧请求提前关闭新请求的 loading / 覆盖新结果。
         val requestGeneration = ++lyricsRequestGeneration
@@ -543,25 +562,25 @@ fun SonicMixPlayerUi(
     val positionProvider by rememberUpdatedState(positionMs)
     // 歌词页 / 播放页预览共用一个平滑时钟：当前行的切换和逐字扫光读同一个时间，
     // 否则行切换（原始进度 200ms 一跳）会比扫光晚，新一行的第一个字会在“还没点亮”的状态下被唱掉
-    val lyricClockEnabled = lyricsResult.synced && lyricsResult.lines.isNotEmpty() && (showLyrics || showNowPlaying)
+    val lyricClockEnabled = lyricsDisplayResult.synced && lyricsDisplayResult.lines.isNotEmpty() && (showLyrics || showNowPlaying)
     val lyricSmoothPos = rememberSmoothPositionMs(
         positionMs = { positionProvider() },
         isPlaying = lyricPlaybackState.value,
         enabled = lyricClockEnabled,
     )
     // derivedStateOf：时钟每帧变化，但只有“当前行”真的换了，读取它的地方才会更新
-    val lyricIndexState = remember(lyricsResult, lyricClockEnabled) {
+    val lyricIndexState = remember(lyricsDisplayResult, lyricClockEnabled) {
         derivedStateOf {
-            if (lyricsResult.synced) {
+            if (lyricsDisplayResult.synced) {
                 val pos = if (lyricClockEnabled) lyricSmoothPos() + LYRIC_WORD_LEAD_MS
                 else positionProvider() + LYRIC_LOOKAHEAD_MS
-                lyricsResult.lines.activeIndexAt(pos).coerceAtLeast(0)
+                lyricsDisplayResult.lines.activeIndexAt(pos).coerceAtLeast(0)
             } else -1
         }
     }
-    val currentLyricLine = lyricsResult.lines.getOrNull(lyricIndexState.value)
+    val currentLyricLine = lyricsDisplayResult.lines.getOrNull(lyricIndexState.value)
     // 播放页预览的逐字高亮：只有预览可见、且这一行带逐字时间时才逐帧外推进度
-    val previewWordSynced = lyricsResult.synced && currentLyricLine?.wordTimings?.any { it.text.isNotBlank() } == true
+    val previewWordSynced = lyricsDisplayResult.synced && currentLyricLine?.wordTimings?.any { it.text.isNotBlank() } == true
     val previewSmoothPos = lyricSmoothPos
     val miniSubtitleText = when (miniSubtitleMode) {
         "lyrics" -> currentLyricLine?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词"
@@ -1214,13 +1233,13 @@ fun SonicMixPlayerUi(
                                     },
                                     label = "mini-lyric-line",
                                 ) { index ->
-                                    val line = lyricsResult.lines.getOrNull(index)
+                                    val line = lyricsDisplayResult.lines.getOrNull(index)
                                     Column(Modifier.fillMaxWidth()) {
-                                        val wordSynced = lyricsResult.synced && line?.wordTimings?.any { it.text.isNotBlank() } == true
+                                        val wordSynced = lyricsDisplayResult.synced && line?.wordTimings?.any { it.text.isNotBlank() } == true
                                         if (line != null && wordSynced) {
                                             WordSyncedPreview(
                                                 line = line,
-                                                nextLineStartMs = lyricsResult.lines.getOrNull(index + 1)?.timeMs?.takeIf { it >= 0L },
+                                                nextLineStartMs = lyricsDisplayResult.lines.getOrNull(index + 1)?.timeMs?.takeIf { it >= 0L },
                                                 style = MiniLyricTextStyle,
                                                 bright = TextMain,
                                                 smoothPos = previewSmoothPos,
@@ -1490,13 +1509,13 @@ fun SonicMixPlayerUi(
                                     },
                                     label = "mini-lyric-line",
                                 ) { index ->
-                                    val line = lyricsResult.lines.getOrNull(index)
+                                    val line = lyricsDisplayResult.lines.getOrNull(index)
                                     Column(Modifier.fillMaxWidth()) {
-                                        val wordSynced = lyricsResult.synced && line?.wordTimings?.any { it.text.isNotBlank() } == true
+                                        val wordSynced = lyricsDisplayResult.synced && line?.wordTimings?.any { it.text.isNotBlank() } == true
                                         if (line != null && wordSynced) {
                                             WordSyncedPreview(
                                                 line = line,
-                                                nextLineStartMs = lyricsResult.lines.getOrNull(index + 1)?.timeMs?.takeIf { it >= 0L },
+                                                nextLineStartMs = lyricsDisplayResult.lines.getOrNull(index + 1)?.timeMs?.takeIf { it >= 0L },
                                                 style = MiniLyricTextStyle,
                                                 bright = TextMain,
                                                 smoothPos = previewSmoothPos,
@@ -1654,7 +1673,7 @@ fun SonicMixPlayerUi(
                     title = lyricsTrack?.title.orEmpty(),
                     artist = lyricsTrack?.artist.orEmpty(),
                     coverTrack = lyricsTrack,
-                    result = lyricsResult,
+                    result = lyricsDisplayResult,
                     loading = lyricsLoading,
                     activeIndex = lyricIndexState,
                     positionMs = positionMs,
