@@ -38,7 +38,12 @@ router = read(audio + "PlaybackAudioRouter.kt")
 new_engine = read(audio + "NewAudioEngine.kt")
 audio_track = read(audio + "AudioTrackOutput.kt")
 cmake = read(cpp + "CMakeLists.txt")
-controller = read("app/src/main/java/com/sonicmix/PlaybackController.kt")
+package_dir = ROOT / "app/src/main/java/com/sonicmix"
+# The controller is split across PlaybackController.kt and Controller*.kt.
+controller = "\n".join(
+    path.read_text(encoding="utf-8")
+    for path in [package_dir / "PlaybackController.kt", *sorted(package_dir.glob("Controller*.kt"))]
+)
 bpm_analyzer = read("app/src/main/java/com/sonicmix/library/BpmAnalyzer.kt")
 view_model = read("app/src/main/java/com/sonicmix/PlaybackViewModel.kt")
 main_activity = read("app/src/main/java/com/sonicmix/MainActivity.kt")
@@ -215,20 +220,20 @@ deck_source = read("app/src/main/java/com/sonicmix/playback/MediaCodecDeck.kt")
 assert "bits == 8 -> AudioFormat.ENCODING_PCM_8BIT" in deck_source
 assert "AudioFormat.ENCODING_PCM_8BIT -> 1" in deck_source
 assert "and 0xFF) - 128) / 128f" in deck_source
-release_body = function_body(controller, "    fun release() {")
+release_body = function_body(controller, "fun PlaybackController.releaseImpl(")
 assert release_body.index("deckA.stopAndJoin()") < release_body.index("deckA.release()")
 assert release_body.index("deckB.stopAndJoin()") < release_body.index("deckB.release()")
 assert release_body.index("deckA.release()") < release_body.index("audioEngine.stop()")
 assert release_body.index("deckB.release()") < release_body.index("audioEngine.stop()")
-manual_device_switch = function_body(controller, "suspend fun setOutputDeviceId")
+manual_device_switch = function_body(controller, "suspend fun PlaybackController.setOutputDeviceIdImpl(")
 assert "audioEngine.setOutputDeviceId(deviceId)" in manual_device_switch
 assert "deckA.stopAndJoin()" in manual_device_switch and "deckB.stopAndJoin()" in manual_device_switch
 assert "audioEngine.clearDeck(0)" in manual_device_switch and "audioEngine.clearDeck(1)" in manual_device_switch
 assert "awaitDeckReady(activeDeck" in manual_device_switch
-play_index = function_body(controller, "private fun playIndex")
+play_index = function_body(controller, "fun PlaybackController.playIndex(")
 assert "routeRestartInFlight || outputDeckRebuildInFlight" in play_index
 
-route_rebuild = function_body(controller, "private fun performOutputRestartAfterRouteChange")
+route_rebuild = function_body(controller, "fun PlaybackController.performOutputRestartAfterRouteChange(")
 assert "deckA.stopAndJoin()" in route_rebuild and "deckB.stopAndJoin()" in route_rebuild
 assert "preparationToCancel?.cancelAndJoin()" in route_rebuild
 assert "audioEngine.clearDeck(0)" in route_rebuild and "audioEngine.clearDeck(1)" in route_rebuild
@@ -236,7 +241,7 @@ assert "audioEngine.restartOutput()" in route_rebuild
 assert "deck(activeDeck).start(heldTrack.uri, resumePosition)" in route_rebuild
 assert "awaitDeckReady(activeDeck" in route_rebuild
 assert "outputSampleRate()" in route_rebuild and "positionAnchorFrames" in route_rebuild
-recovery_rebuild = function_body(controller, "private fun rebuildDeckAfterOutputRecovery")
+recovery_rebuild = function_body(controller, "fun PlaybackController.rebuildDeckAfterOutputRecovery(")
 assert "deckA.stopAndJoin()" in recovery_rebuild and "deckB.stopAndJoin()" in recovery_rebuild
 assert "audioEngine.clearDeck(0)" in recovery_rebuild and "audioEngine.clearDeck(1)" in recovery_rebuild
 assert "awaitDeckReady(activeDeck" in recovery_rebuild
