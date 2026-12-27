@@ -1,5 +1,7 @@
 package com.sonicmix.ui
 
+import android.content.res.Configuration
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
