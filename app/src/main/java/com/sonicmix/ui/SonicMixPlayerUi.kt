@@ -172,8 +172,9 @@ fun SonicMixPlayerUi(
     eqLowA: Float, eqMidA: Float, eqHighA: Float,
     eqLowB: Float, eqMidB: Float, eqHighB: Float,
     fadeOutStart: Float, fadeInStart: Float,
+    fadeOutEnd: Float, fadeInEnd: Float,
     onManualEqChange: (Int, Int, Float) -> Unit,
-    onManualFadeTimingChange: (Float, Float) -> Unit,
+    onManualFadeTimingChange: (Float, Float, Float, Float) -> Unit,
     manualTransitionRunning: Boolean,
     crossfadeValue: Float,
     hasDeckB: Boolean,
@@ -1307,19 +1308,26 @@ fun SonicMixPlayerUi(
                                 Text("Deck B", color = DeckB, fontSize = 11.sp)
                                 EqRow("Low", 1, eqLowB); EqRow("Mid", 1, eqMidB); EqRow("High", 1, eqHighB)
                                 Spacer(Modifier.height(10.dp))
-                                Text("曲线编辑 · 可直接拖动控制点", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text("切入 / 切出 / 重叠区间 · 拖动四个控制点", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                                 ManualFadeCurveEditor(
                                     fadeOutStart = fadeOutStart,
                                     fadeInStart = fadeInStart,
+                                    fadeOutEnd = fadeOutEnd,
+                                    fadeInEnd = fadeInEnd,
                                     onChange = onManualFadeTimingChange,
                                     enabled = hasDeckB,
                                     modifier = Modifier.fillMaxWidth().height(82.dp)
                                 )
-                                Text("独立时机控制", color = Muted, fontSize = 10.sp)
-                                Text("A 淡出开始 · ${(fadeOutStart * 100).toInt()}%", color = DeckA, fontSize = 10.sp)
-                                Slider(value = fadeOutStart, onValueChange = { onManualFadeTimingChange(it, fadeInStart) }, valueRange = 0f..0.95f, enabled = hasDeckB)
-                                Text("B 淡入开始 · ${(fadeInStart * 100).toInt()}%", color = DeckB, fontSize = 10.sp)
-                                Slider(value = fadeInStart, onValueChange = { onManualFadeTimingChange(fadeOutStart, it) }, valueRange = 0f..0.95f, enabled = hasDeckB)
+                                val overlap = (minOf(fadeOutEnd, fadeInEnd) - maxOf(fadeOutStart, fadeInStart)).coerceAtLeast(0f)
+                                Text("实际重叠区间 ${(overlap * 100).toInt()}% · 阴影区域为 A/B 同时播放", color = Muted, fontSize = 10.sp)
+                                Text("A 切出 / 淡出开始 · ${(fadeOutStart * 100).toInt()}%", color = DeckA, fontSize = 10.sp)
+                                Slider(value = fadeOutStart, onValueChange = { onManualFadeTimingChange(it, fadeInStart, fadeOutEnd, fadeInEnd) }, valueRange = 0f..0.98f, enabled = hasDeckB)
+                                Text("B 切入 / 淡入开始 · ${(fadeInStart * 100).toInt()}%", color = DeckB, fontSize = 10.sp)
+                                Slider(value = fadeInStart, onValueChange = { onManualFadeTimingChange(fadeOutStart, it, fadeOutEnd, fadeInEnd) }, valueRange = 0f..0.98f, enabled = hasDeckB)
+                                Text("A 切出结束 · ${(fadeOutEnd * 100).toInt()}%", color = DeckA, fontSize = 10.sp)
+                                Slider(value = fadeOutEnd, onValueChange = { onManualFadeTimingChange(fadeOutStart, fadeInStart, it, fadeInEnd) }, valueRange = (fadeOutStart + 0.02f)..1f, enabled = hasDeckB)
+                                Text("B 淡入结束 · ${(fadeInEnd * 100).toInt()}%", color = DeckB, fontSize = 10.sp)
+                                Slider(value = fadeInEnd, onValueChange = { onManualFadeTimingChange(fadeOutStart, fadeInStart, fadeOutEnd, it) }, valueRange = (fadeInStart + 0.02f)..1f, enabled = hasDeckB)
                                 Spacer(Modifier.height(8.dp))
                                 Row(
                                     Modifier.fillMaxWidth(),
@@ -1718,26 +1726,32 @@ private fun ManualCrossfadeWaveform(
 private fun ManualFadeCurveEditor(
     fadeOutStart: Float,
     fadeInStart: Float,
-    onChange: (Float, Float) -> Unit,
+    fadeOutEnd: Float,
+    fadeInEnd: Float,
+    onChange: (Float, Float, Float, Float) -> Unit,
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     var draggingPoint by remember { mutableIntStateOf(-1) }
     Canvas(
-        modifier.pointerInput(enabled, fadeOutStart, fadeInStart) {
+        modifier.pointerInput(enabled, fadeOutStart, fadeInStart, fadeOutEnd, fadeInEnd) {
             if (!enabled) return@pointerInput
             androidx.compose.foundation.gestures.detectDragGestures(
                 onDragStart = { position ->
                     val width = size.width.coerceAtLeast(1).toFloat()
-                    val outDistance = kotlin.math.abs(position.x / width - fadeOutStart)
-                    val inDistance = kotlin.math.abs(position.x / width - fadeInStart)
-                    draggingPoint = if (outDistance <= inDistance) 0 else 1
+                    val p = position.x / width
+                    val points = listOf(fadeOutStart, fadeInStart, fadeOutEnd, fadeInEnd)
+                    draggingPoint = points.indices.minByOrNull { kotlin.math.abs(p - points[it]) } ?: 0
                 },
                 onDrag = { change, _ ->
                     change.consume()
                     val p = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 0.95f)
-                    if (draggingPoint == 0) onChange(p, fadeInStart)
-                    else if (draggingPoint == 1) onChange(fadeOutStart, p)
+                    when (draggingPoint) {
+                        0 -> onChange(p.coerceAtMost(fadeOutEnd - 0.02f), fadeInStart, fadeOutEnd, fadeInEnd)
+                        1 -> onChange(fadeOutStart, p.coerceAtMost(fadeInEnd - 0.02f), fadeOutEnd, fadeInEnd)
+                        2 -> onChange(fadeOutStart, fadeInStart, p.coerceAtLeast(fadeOutStart + 0.02f), fadeInEnd)
+                        3 -> onChange(fadeOutStart, fadeInStart, fadeOutEnd, p.coerceAtLeast(fadeInStart + 0.02f))
+                    }
                 },
                 onDragEnd = { draggingPoint = -1 },
                 onDragCancel = { draggingPoint = -1 }
@@ -1753,8 +1767,8 @@ private fun ManualFadeCurveEditor(
         val inPath = androidx.compose.ui.graphics.Path()
         for (i in 0..64) {
             val p = i / 64f
-            val outT = ((p - fadeOutStart) / (1f - fadeOutStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
-            val inT = ((p - fadeInStart) / (1f - fadeInStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+            val outT = ((p - fadeOutStart) / (fadeOutEnd - fadeOutStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+            val inT = ((p - fadeInStart) / (fadeInEnd - fadeInStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
             val outGain = kotlin.math.cos(outT * Math.PI / 2.0).toFloat()
             val inGain = kotlin.math.sin(inT * Math.PI / 2.0).toFloat()
             val x = p * w
@@ -1767,9 +1781,16 @@ private fun ManualFadeCurveEditor(
         drawPath(inPath, DeckB, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
         val outX = fadeOutStart * w
         val inX = fadeInStart * w
-        drawLine(DeckA.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(outX, 0f), androidx.compose.ui.geometry.Offset(outX, baseline), 1.dp.toPx())
-        drawLine(DeckB.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(inX, 0f), androidx.compose.ui.geometry.Offset(inX, baseline), 1.dp.toPx())
-        drawCircle(DeckA, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(outX, h * 0.08f))
-        drawCircle(DeckB, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(inX, h * 0.80f))
+        val outEndX = fadeOutEnd * w
+        val inEndX = fadeInEnd * w
+        val overlapLeft = maxOf(inX, outX)
+        val overlapRight = minOf(outEndX, inEndX)
+        if (overlapRight > overlapLeft) drawRect(DeckB.copy(alpha = 0.10f), topLeft = androidx.compose.ui.geometry.Offset(overlapLeft, 0f), size = androidx.compose.ui.geometry.Size(overlapRight - overlapLeft, baseline))
+        listOf(outX to DeckA, inX to DeckB, outEndX to DeckA, inEndX to DeckB).forEachIndexed { index, pair ->
+            val (x, color) = pair
+            drawLine(color.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, baseline), 1.dp.toPx())
+            val y = when (index) { 0 -> h * 0.08f; 1 -> h * 0.80f; 2 -> h * 0.28f; else -> h * 0.58f }
+            drawCircle(color, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(x, y))
+        }
     }
 }
