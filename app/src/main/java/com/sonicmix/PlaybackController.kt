@@ -352,6 +352,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         private set
     var manualFadeInStart by mutableFloatStateOf(0f)
         private set
+    var manualFadeOutEnd by mutableFloatStateOf(1f)
+        private set
+    var manualFadeInEnd by mutableFloatStateOf(1f)
+        private set
     var manualTransitionRunning by mutableStateOf(false)
         private set
     private var manualTransitionJob: Job? = null
@@ -3231,16 +3235,18 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         publishPlayerState()
     }
 
-    fun setManualFadeTiming(fadeOutStart: Float, fadeInStart: Float) {
-        manualFadeOutStart = fadeOutStart.coerceIn(0f, 0.95f)
-        manualFadeInStart = fadeInStart.coerceIn(0f, 0.95f)
+    fun setManualFadeTiming(fadeOutStart: Float, fadeInStart: Float, fadeOutEnd: Float, fadeInEnd: Float) {
+        manualFadeOutStart = fadeOutStart.coerceIn(0f, 0.98f)
+        manualFadeInStart = fadeInStart.coerceIn(0f, 0.98f)
+        manualFadeOutEnd = fadeOutEnd.coerceIn(manualFadeOutStart + 0.02f, 1f)
+        manualFadeInEnd = fadeInEnd.coerceIn(manualFadeInStart + 0.02f, 1f)
         publishPlayerState()
     }
 
     private fun applyManualAutomationValue(progress: Float) {
         val p = progress.coerceIn(0f, 1f)
-        val out = ((p - manualFadeOutStart) / (1f - manualFadeOutStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
-        val incoming = ((p - manualFadeInStart) / (1f - manualFadeInStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+        val out = ((p - manualFadeOutStart) / (manualFadeOutEnd - manualFadeOutStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+        val incoming = ((p - manualFadeInStart) / (manualFadeInEnd - manualFadeInStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
         crossfadeValue = p
         val gainA = cos(out * PI / 2.0).toFloat()
         val gainB = sin(incoming * PI / 2.0).toFloat()
@@ -3739,6 +3745,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.eqMidB == (if (activeDeck == 0) eqMidB else eqMidA) &&
             previous.eqHighB == (if (activeDeck == 0) eqHighB else eqHighA) &&
             previous.fadeOutStart == manualFadeOutStart && previous.fadeInStart == manualFadeInStart &&
+            previous.fadeOutEnd == manualFadeOutEnd && previous.fadeInEnd == manualFadeInEnd &&
             previous.manualTransitionRunning == manualTransitionRunning &&
             previous.crossfadeValue == crossfadeValue &&
             previous.hasDeckB == hasDeckB &&
@@ -3777,6 +3784,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             eqMidB = if (activeDeck == 0) eqMidB else eqMidA,
             eqHighB = if (activeDeck == 0) eqHighB else eqHighA,
             fadeOutStart = manualFadeOutStart, fadeInStart = manualFadeInStart,
+            fadeOutEnd = manualFadeOutEnd, fadeInEnd = manualFadeInEnd,
             manualTransitionRunning = manualTransitionRunning,
             crossfadeValue = crossfadeValue,
             hasDeckB = hasDeckB,
