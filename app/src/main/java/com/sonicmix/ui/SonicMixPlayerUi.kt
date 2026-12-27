@@ -20,6 +20,7 @@ import android.media.MediaExtractor
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -1798,7 +1799,7 @@ private fun ManualFadeCurveEditor(
     Canvas(
         modifier.pointerInput(enabled, fadeOutStart, fadeInStart, fadeOutEnd, fadeInEnd) {
             if (!enabled) return@pointerInput
-            androidx.compose.foundation.gestures.detectDragGestures(
+            detectDragGestures(
                 onDragStart = { position ->
                     val width = size.width.coerceAtLeast(1).toFloat()
                     val p = position.x / width
