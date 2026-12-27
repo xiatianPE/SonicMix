@@ -1267,6 +1267,7 @@ fun SonicMixPlayerUi(
                                 onOpenQueue = { openQueue() },
                             )
                             Spacer(Modifier.height(10.dp))
+                            if (!isLandscape) {
                             DockGlassPanel(glassHaze) {
                                 Row(
                                     Modifier.fillMaxWidth(),
@@ -1353,6 +1354,7 @@ fun SonicMixPlayerUi(
                                     }
                                     if (upcomingQueue.size > 3) Text("还有 ${upcomingQueue.size - 3} 首歌曲…", color = Muted, fontSize = 10.sp)
                                 }
+                            }
                             }
                             Spacer(Modifier.height(12.dp))
                             if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
