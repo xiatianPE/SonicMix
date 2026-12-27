@@ -210,8 +210,12 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
   const float fadeOut = mix ? std::cos(shaped * kHalfPi) : 1.0f;
   const float fadeIn = mix ? std::sin(shaped * kHalfPi) : 0.0f;
   const bool customManual = mix && !scheduled && manualGainsEnabled_.load(std::memory_order_acquire);
-  const float fadeGainA = customManual ? manualGainA_.load(std::memory_order_relaxed) : (outgoing == 0 ? fadeOut : fadeIn);
-  const float fadeGainB = customManual ? manualGainB_.load(std::memory_order_relaxed) : (outgoing == 1 ? fadeOut : fadeIn);
+  float fadeGainA = outgoing == 0 ? fadeOut : fadeIn;
+  float fadeGainB = outgoing == 1 ? fadeOut : fadeIn;
+  if (customManual) {
+   fadeGainA = manualGainA_.load(std::memory_order_relaxed);
+   fadeGainB = manualGainB_.load(std::memory_order_relaxed);
+  }
   const float inA = fadeGainA * smoothGainA_;
   const float inB = fadeGainB * smoothGainB_;
   float bass[2] = {0.0f, 0.0f}, mid[2] = {0.0f, 0.0f}, treble[2] = {0.0f, 0.0f};
