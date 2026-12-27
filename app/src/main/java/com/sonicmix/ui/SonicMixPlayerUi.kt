@@ -6,6 +6,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
 import android.content.Context
+import android.content.res.Configuration
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.graphics.BitmapFactory
@@ -82,6 +83,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -206,6 +208,7 @@ fun SonicMixPlayerUi(
     var showSettings by ui::showSettings
     var showDeveloper by ui::showDeveloper
     val context = LocalContext.current
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val hapticFeedback = LocalHapticFeedback.current
     var trackChangeDirection by remember { mutableIntStateOf(1) }
     // HazeState 在页面生命周期内保持稳定，搜索展开/收起只改变覆盖层，不重建背景渲染树。
@@ -711,7 +714,9 @@ fun SonicMixPlayerUi(
                 key(showSearch, current != null) {
                 LazyColumn(
                     state = libraryListState,
-                    modifier = Modifier.fillMaxSize().statusBarFade().hazeSource(state = hazeState),
+                    modifier = Modifier.fillMaxSize()
+                         .then(if (isLandscape) Modifier.widthIn(max = 1000.dp).align(Alignment.TopCenter) else Modifier)
+                         .statusBarFade().hazeSource(state = hazeState),
                     // 顶部让出状态栏；底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
                     contentPadding = PaddingValues(
                         start = 12.dp, end = 12.dp,
@@ -1026,7 +1031,12 @@ fun SonicMixPlayerUi(
                         )
                     )
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .00f), Ink.copy(alpha = .08f), Ink.copy(alpha = .34f)))))
-                    val coverSize = minOf(maxWidth * .82f, maxHeight * .39f)
+                    // 横屏缩小封面并限制内容最大宽度，避免把竖屏的大封面布局横向拉伸。
+                    val coverSize = if (isLandscape) {
+                        minOf(maxHeight * .62f, maxWidth * .34f)
+                    } else {
+                        minOf(maxWidth * .82f, maxHeight * .39f)
+                    }
                     LaunchedEffect(current?.id) { com.sonicmix.AppLog.i("播放页", "标题/封面应显示 = ${current?.title}") }
                     val coverScale by animateFloatAsState(
                         targetValue = if (isPlaying && coverMotion) 1f else .97f,
@@ -1034,10 +1044,14 @@ fun SonicMixPlayerUi(
                         label = "cover-breathe"
                     )
                     Column(
-                        Modifier.fillMaxSize().statusBarFade().hazeSource(state = playerHazeState)
+                        (if (isLandscape) {
+                            Modifier.fillMaxHeight().widthIn(max = 1120.dp).fillMaxWidth().align(Alignment.TopCenter)
+                        } else {
+                            Modifier.fillMaxSize()
+                        }).statusBarFade().hazeSource(state = playerHazeState)
                             .verticalScroll(rememberScrollState())
                             .topBarsPadding().navigationBarsPadding()
-                            .padding(horizontal = 22.dp).padding(bottom = 18.dp)
+                            .padding(horizontal = if (isLandscape) 28.dp else 22.dp).padding(bottom = 18.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, Icons.Rounded.KeyboardArrowDown, "收起", size = 42.dp,
