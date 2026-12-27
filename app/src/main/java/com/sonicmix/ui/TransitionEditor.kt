@@ -81,7 +81,11 @@ private fun TransitionDialog(
     }
     var leaveSet by remember { mutableStateOf(initial.leaveMs != null) }
     var enterSet by remember { mutableStateOf(initial.enterMs != null) }
-    val overlapMs = ((fromBar ?: 2000.0) * bars).toLong()
+    val barsOverlapMs = ((fromBar ?: 2000.0) * bars).toLong()
+    // 没手动拖过进入点时，下一首从头响起，显示位置跟着小节数走。
+    val shownEnter = if (enterSet) enter else barsOverlapMs.coerceAtMost(to.durationMs)
+    // 进入点太靠前时引擎会缩短重叠，阴影如实显示。
+    val overlapMs = if (enterSet && bars > 0) barsOverlapMs.coerceAtMost(enter) else barsOverlapMs
 
     fun rule() = TransitionRule(leave.takeIf { leaveSet }, enter.takeIf { enterSet }, bars, style)
 
@@ -99,9 +103,9 @@ private fun TransitionDialog(
                     onMove = { leave = it; leaveSet = true },
                     onRelease = { controller?.let { c -> leave = c.snapToBar(from.id, leave, late = true) } })
                 Spacer(Modifier.height(20.dp))
-                WaveformLane(to, enter, overlapMs, toBar, Color(0xFF5AC8FA),
+                WaveformLane(to, shownEnter, overlapMs, toBar, Color(0xFF5AC8FA),
                     onMove = { enter = it; enterSet = true },
-                    onRelease = { controller?.let { c -> enter = c.snapToBar(to.id, enter, late = false) } })
+                    onRelease = { if (enterSet) controller?.let { c -> enter = c.snapToBar(to.id, enter, late = false) } })
                 Text("左右拖动波形，把想要的位置对准中间白线。阴影是两首重叠的部分。", color = Color.White.copy(alpha = .6f), fontSize = 12.sp,
                     modifier = Modifier.padding(vertical = 10.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState())) {

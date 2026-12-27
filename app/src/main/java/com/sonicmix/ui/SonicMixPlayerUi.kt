@@ -169,22 +169,6 @@ fun SonicMixPlayerUi(
     positionMs: () -> Long,
     deckBPositionMs: () -> Long,
     transitionSeconds: Int,
-    manualCrossfadeSeconds: Int,
-    manualSpeedAmountA: Float,
-    manualSpeedStartA: Float,
-    manualSpeedCurveA: Float,
-    manualSpeedAmountB: Float,
-    manualSpeedStartB: Float,
-    manualSpeedCurveB: Float,
-    eqLowA: Float, eqMidA: Float, eqHighA: Float,
-    eqLowB: Float, eqMidB: Float, eqHighB: Float,
-    fadeOutStart: Float, fadeInStart: Float,
-    fadeOutEnd: Float, fadeInEnd: Float,
-    onManualEqChange: (Int, Int, Float) -> Unit,
-    onManualFadeTimingChange: (Float, Float, Float, Float) -> Unit,
-    onManualSpeedSettingsChange: (Int, Float, Float, Float) -> Unit,
-    manualTransitionRunning: Boolean,
-    crossfadeValue: Float,
     hasDeckB: Boolean,
     status: String,
     bpmById: Map<Long, Int>,
@@ -207,9 +191,6 @@ fun SonicMixPlayerUi(
     onNext: () -> Unit,
     onSeek: (Long) -> Unit,
     onTransitionSecondsChange: (Int) -> Unit,
-    onCrossfadeChange: (Float) -> Unit,
-    onTriggerManualTransition: () -> Unit,
-    onManualCrossfadeSecondsChange: (Int) -> Unit,
     onTogglePlayback: () -> Unit,
     onAutoMixChange: (Boolean) -> Unit,
     onRetryAudioOutput: () -> Unit,
@@ -447,9 +428,6 @@ fun SonicMixPlayerUi(
     val statusState = rememberUpdatedState(status)
     val activeDeckState = rememberUpdatedState(activeDeck)
     val hasDeckBState = rememberUpdatedState(hasDeckB)
-    val crossfadeState = rememberUpdatedState(crossfadeValue)
-    val manualCrossfadeSecondsState = rememberUpdatedState(manualCrossfadeSeconds)
-    val manualTransitionRunningState = rememberUpdatedState(manualTransitionRunning)
     val autoMixState = rememberUpdatedState(autoMixEnabled)
     val durationState = rememberUpdatedState(currentDurationMs)
     val bpmState = rememberUpdatedState(bpmById)
@@ -1030,7 +1008,6 @@ fun SonicMixPlayerUi(
                     val status = statusState.value
                     val activeDeck = activeDeckState.value
                     val hasDeckB = hasDeckBState.value
-                    val crossfadeValue = crossfadeState.value
                     val autoMixEnabled = autoMixState.value
                     val currentDurationMs = durationState.value
                     val bpmById = bpmState.value
@@ -1531,142 +1508,3 @@ fun SonicMixPlayerUi(
     }
 }
 
-@Composable
-private fun ManualCrossfadeWaveform(
-    bpmA: Int?,
-    bpmB: Int?,
-    progress: Float,
-    playing: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val motion = rememberInfiniteTransition()
-    val phase by motion.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2.0).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        )
-    )
-    val safeProgress = progress.coerceIn(0f, 1f)
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-        val centerY = h * 0.52f
-        val amplitude = h * 0.25f
-        drawLine(Hairline.copy(alpha = 0.72f), androidx.compose.ui.geometry.Offset(0f, centerY), androidx.compose.ui.geometry.Offset(w, centerY), 1.dp.toPx())
-        for (beat in 0..16) {
-            val x = w * beat / 16f
-            val downbeat = beat % 4 == 0
-            drawLine(
-                (if (downbeat) DeckB else Muted).copy(alpha = if (downbeat) 0.48f else 0.20f),
-                androidx.compose.ui.geometry.Offset(x, if (downbeat) h * 0.08f else h * 0.20f),
-                androidx.compose.ui.geometry.Offset(x, if (downbeat) h * 0.92f else h * 0.80f),
-                if (downbeat) 1.25.dp.toPx() else 0.7.dp.toPx()
-            )
-        }
-        val phaseOffset = if (playing) phase else 0f
-        val step = 2.dp.toPx().coerceAtLeast(1f)
-        var x = 0f
-        var previousA = androidx.compose.ui.geometry.Offset(0f, centerY)
-        var previousB = previousA
-        while (x <= w + step) {
-            val t = (x / w).coerceIn(0f, 1f)
-            val envelope = 0.34f + 0.66f * kotlin.math.sin(Math.PI * t).toFloat().coerceAtLeast(0f)
-            val waveA = kotlin.math.sin(t * Math.PI * 10.0 + phaseOffset).toFloat() * 0.72f + kotlin.math.sin(t * Math.PI * 22.0 + phaseOffset * 0.62f).toFloat() * 0.18f
-            val waveB = kotlin.math.sin(t * Math.PI * 12.0 - phaseOffset * 0.82f).toFloat() * 0.68f + kotlin.math.sin(t * Math.PI * 26.0 - phaseOffset * 0.45f).toFloat() * 0.16f
-            val yA = centerY - waveA * amplitude * envelope * (0.55f + safeProgress * 0.35f)
-            val yB = centerY + waveB * amplitude * envelope * (0.55f + (1f - safeProgress) * 0.35f)
-            val pointA = androidx.compose.ui.geometry.Offset(x.coerceAtMost(w), yA)
-            val pointB = androidx.compose.ui.geometry.Offset(x.coerceAtMost(w), yB)
-            if (x > 0f) {
-                drawLine(DeckA.copy(alpha = 0.82f), previousA, pointA, 1.65.dp.toPx())
-                drawLine(DeckB.copy(alpha = 0.88f), previousB, pointB, 1.65.dp.toPx())
-            }
-            previousA = pointA
-            previousB = pointB
-            x += step
-        }
-        val markerX = w * safeProgress
-        drawLine(Color.White.copy(alpha = 0.9f), androidx.compose.ui.geometry.Offset(markerX, h * 0.02f), androidx.compose.ui.geometry.Offset(markerX, h * 0.98f), 1.2.dp.toPx())
-    }
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("A " + (bpmA?.let { it.toString() + " BPM" } ?: "节拍待分析"), color = DeckA, fontSize = 9.sp)
-        Text("B " + (bpmB?.let { it.toString() + " BPM" } ?: "节拍待分析"), color = DeckB, fontSize = 9.sp)
-    }
-}
-
-
-@Composable
-private fun ManualFadeCurveEditor(
-    fadeOutStart: Float,
-    fadeInStart: Float,
-    fadeOutEnd: Float,
-    fadeInEnd: Float,
-    onChange: (Float, Float, Float, Float) -> Unit,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    var draggingPoint by remember { mutableIntStateOf(-1) }
-    Canvas(
-        modifier.pointerInput(enabled, fadeOutStart, fadeInStart, fadeOutEnd, fadeInEnd) {
-            if (!enabled) return@pointerInput
-            detectDragGestures(
-                onDragStart = { position ->
-                    val width = size.width.coerceAtLeast(1).toFloat()
-                    val p = position.x / width
-                    val points = listOf(fadeOutStart, fadeInStart, fadeOutEnd, fadeInEnd)
-                    draggingPoint = points.indices.minByOrNull { kotlin.math.abs(p - points[it]) } ?: 0
-                },
-                onDrag = { change, _ ->
-                    change.consume()
-                    val p = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 0.95f)
-                    when (draggingPoint) {
-                        0 -> onChange(p.coerceAtMost(fadeOutEnd - 0.02f), fadeInStart, fadeOutEnd, fadeInEnd)
-                        1 -> onChange(fadeOutStart, p.coerceAtMost(fadeInEnd - 0.02f), fadeOutEnd, fadeInEnd)
-                        2 -> onChange(fadeOutStart, fadeInStart, p.coerceAtLeast(fadeOutStart + 0.02f), fadeInEnd)
-                        3 -> onChange(fadeOutStart, fadeInStart, fadeOutEnd, p.coerceAtLeast(fadeInStart + 0.02f))
-                    }
-                },
-                onDragEnd = { draggingPoint = -1 },
-                onDragCancel = { draggingPoint = -1 }
-            )
-        }
-    ) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-        val baseline = h * 0.88f
-        drawLine(Hairline, androidx.compose.ui.geometry.Offset(0f, baseline), androidx.compose.ui.geometry.Offset(w, baseline), 1.dp.toPx())
-        val outPath = androidx.compose.ui.graphics.Path()
-        val inPath = androidx.compose.ui.graphics.Path()
-        for (i in 0..64) {
-            val p = i / 64f
-            val outT = ((p - fadeOutStart) / (fadeOutEnd - fadeOutStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
-            val inT = ((p - fadeInStart) / (fadeInEnd - fadeInStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
-            val outGain = kotlin.math.cos(outT * Math.PI / 2.0).toFloat()
-            val inGain = kotlin.math.sin(inT * Math.PI / 2.0).toFloat()
-            val x = p * w
-            val yOut = h * 0.08f + (1f - outGain) * h * 0.72f
-            val yIn = h * 0.08f + (1f - inGain) * h * 0.72f
-            if (i == 0) { outPath.moveTo(x, yOut); inPath.moveTo(x, yIn) }
-            else { outPath.lineTo(x, yOut); inPath.lineTo(x, yIn) }
-        }
-        drawPath(outPath, DeckA, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
-        drawPath(inPath, DeckB, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
-        val outX = fadeOutStart * w
-        val inX = fadeInStart * w
-        val outEndX = fadeOutEnd * w
-        val inEndX = fadeInEnd * w
-        val overlapLeft = maxOf(inX, outX)
-        val overlapRight = minOf(outEndX, inEndX)
-        if (overlapRight > overlapLeft) drawRect(DeckB.copy(alpha = 0.10f), topLeft = androidx.compose.ui.geometry.Offset(overlapLeft, 0f), size = androidx.compose.ui.geometry.Size(overlapRight - overlapLeft, baseline))
-        listOf(outX to DeckA, inX to DeckB, outEndX to DeckA, inEndX to DeckB).forEachIndexed { index, pair ->
-            val (x, color) = pair
-            drawLine(color.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, baseline), 1.dp.toPx())
-            val y = when (index) { 0 -> h * 0.08f; 1 -> h * 0.80f; 2 -> h * 0.28f; else -> h * 0.58f }
-            drawCircle(color, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(x, y))
-        }
-    }
-}
