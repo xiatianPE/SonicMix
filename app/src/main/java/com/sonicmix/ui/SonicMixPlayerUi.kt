@@ -169,12 +169,16 @@ fun SonicMixPlayerUi(
     deckBPositionMs: () -> Long,
     transitionSeconds: Int,
     manualCrossfadeSeconds: Int,
+    manualSpeedAmountPercent: Float,
+    manualSpeedStart: Float,
+    manualSpeedCurve: Float,
     eqLowA: Float, eqMidA: Float, eqHighA: Float,
     eqLowB: Float, eqMidB: Float, eqHighB: Float,
     fadeOutStart: Float, fadeInStart: Float,
     fadeOutEnd: Float, fadeInEnd: Float,
     onManualEqChange: (Int, Int, Float) -> Unit,
     onManualFadeTimingChange: (Float, Float, Float, Float) -> Unit,
+    onManualSpeedSettingsChange: (Float, Float, Float) -> Unit,
     manualTransitionRunning: Boolean,
     crossfadeValue: Float,
     hasDeckB: Boolean,
@@ -1328,6 +1332,34 @@ fun SonicMixPlayerUi(
                                 Slider(value = fadeOutEnd, onValueChange = { onManualFadeTimingChange(fadeOutStart, fadeInStart, it, fadeInEnd) }, valueRange = (fadeOutStart + 0.02f)..1f, enabled = hasDeckB)
                                 Text("B 淡入结束 · ${(fadeInEnd * 100).toInt()}%", color = DeckB, fontSize = 10.sp)
                                 Slider(value = fadeInEnd, onValueChange = { onManualFadeTimingChange(fadeOutStart, fadeInStart, fadeOutEnd, it) }, valueRange = (fadeInStart + 0.02f)..1f, enabled = hasDeckB)
+                                Spacer(Modifier.height(10.dp))
+                                Text("自定义变速 · 仅作用于切入的 B 曲", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text(
+                                    if (manualSpeedAmountPercent >= 0f) "目标加速 +${"%.1f".format(manualSpeedAmountPercent)}%" else "目标减速 ${"%.1f".format(manualSpeedAmountPercent)}%",
+                                    color = DeckB, fontSize = 10.sp
+                                )
+                                Slider(
+                                    value = manualSpeedAmountPercent,
+                                    onValueChange = { onManualSpeedSettingsChange(it, manualSpeedStart, manualSpeedCurve) },
+                                    valueRange = -6f..6f,
+                                    steps = 23,
+                                    enabled = hasDeckB && !manualTransitionRunningState.value
+                                )
+                                Text("变速开始位置 · ${(manualSpeedStart * 100).toInt()}%", color = Muted, fontSize = 10.sp)
+                                Slider(
+                                    value = manualSpeedStart,
+                                    onValueChange = { onManualSpeedSettingsChange(manualSpeedAmountPercent, it, manualSpeedCurve) },
+                                    valueRange = 0f..0.98f,
+                                    enabled = hasDeckB && !manualTransitionRunningState.value
+                                )
+                                Text("速度曲线 · ${"%.1f".format(manualSpeedCurve)}", color = Muted, fontSize = 10.sp)
+                                Slider(
+                                    value = manualSpeedCurve,
+                                    onValueChange = { onManualSpeedSettingsChange(manualSpeedAmountPercent, manualSpeedStart, it) },
+                                    valueRange = 0.4f..2.5f,
+                                    enabled = hasDeckB && !manualTransitionRunningState.value
+                                )
+                                Text("正值加速、负值减速；从原速平滑变化到目标倍率，交接完成后自动恢复原速。", color = Muted, fontSize = 10.sp)
                                 Spacer(Modifier.height(8.dp))
                                 Row(
                                     Modifier.fillMaxWidth(),
