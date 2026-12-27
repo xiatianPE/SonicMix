@@ -32,6 +32,7 @@ public:
  void armChain(int deck) noexcept {chain_.store(deck==0||deck==1?deck:-1,std::memory_order_release);}
  int64_t takeChainFrame() noexcept {return chainFrame_.exchange(-1,std::memory_order_acq_rel);}
  void setDeckGain(int d,float g) noexcept {mixer_.setDeckGain(d,g);}
+ void setDeckEq(int d,float lowDb,float midDb,float highDb) noexcept {mixer_.setDeckEq(d,lowDb,midDb,highDb);}
  void setNormalizationGain(int d,float g) noexcept {mixer_.setNormalizationGain(d,g);}
  void setMasterGain(float g) noexcept {mixer_.setMasterGain(g);}
  void setRouteGain(float g) noexcept {mixer_.setRouteGain(g);}
