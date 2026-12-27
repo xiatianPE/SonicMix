@@ -163,6 +163,7 @@ class MainActivity : ComponentActivity() {
                 eqLowA = state.eqLowA, eqMidA = state.eqMidA, eqHighA = state.eqHighA,
                 eqLowB = state.eqLowB, eqMidB = state.eqMidB, eqHighB = state.eqHighB,
                 fadeOutStart = state.fadeOutStart, fadeInStart = state.fadeInStart,
+                fadeOutEnd = state.fadeOutEnd, fadeInEnd = state.fadeInEnd,
                 onManualEqChange = c::setManualDeckEq,
                 onManualFadeTimingChange = c::setManualFadeTiming,
                 manualTransitionRunning = state.manualTransitionRunning,
