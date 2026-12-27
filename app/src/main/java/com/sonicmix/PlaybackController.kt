@@ -3256,7 +3256,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         publishPlayerState()
     }
 
-    fun setManualSpeedSettings(amountPercent: Float, start: Float, curve: Float) {
+    override fun setManualSpeedSettings(amountPercent: Float, start: Float, curve: Float) {
         manualSpeedAmountPercent = amountPercent.coerceIn(-6f, 6f)
         manualSpeedStart = start.coerceIn(0f, 0.98f)
         manualSpeedCurve = curve.coerceIn(0.4f, 2.5f)
