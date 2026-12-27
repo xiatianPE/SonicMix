@@ -313,6 +313,13 @@ class PlaybackAudioRouter(
         }
     }
 
+    fun setCrossfadeGains(progress: Float, gainA: Float, gainB: Float, active: Boolean) {
+        if (usingNewEngine) {
+            mixerCrossfadeActive = active
+            newEngine.setCrossfadeGains(progress, gainA, gainB, active)
+        }
+    }
+
     fun setTransition(
         startOutputFrame: Long, durationFrames: Long, outgoingDeck: Int, bassSwap: Boolean,
         bassSwapCenterFrames: Long = 0L, bassSwapHalfWidthFrames: Long = 0L
