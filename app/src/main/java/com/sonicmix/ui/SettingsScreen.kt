@@ -2,6 +2,7 @@ package com.sonicmix.ui
 
 import androidx.compose.ui.graphics.drawscope.scale
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Build
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
@@ -25,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +87,7 @@ internal fun SharedTransitionScope.SettingsScreen(
     outputEngineStatus: () -> String,
 ) {
     val context = LocalContext.current
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var showArchiveConfirm by remember { mutableStateOf(false) }
     var showUndoConfirm by remember { mutableStateOf(false) }
     var archivePreview by remember { mutableStateOf<MusicArchiver.Result?>(null) }
@@ -152,10 +155,14 @@ internal fun SharedTransitionScope.SettingsScreen(
                   )
                   CompositionLocalProvider(LocalLiquidGlass provides null, LocalFlatCards provides true) {
                     Column(
-                        Modifier.fillMaxSize().statusBarFade()
+                        (if (isLandscape) {
+                            Modifier.fillMaxHeight().widthIn(max = 980.dp).fillMaxWidth().align(Alignment.TopCenter)
+                        } else {
+                            Modifier.fillMaxSize()
+                        }).statusBarFade()
                             .verticalScroll(rememberScrollState())
                             .topBarsPadding().navigationBarsPadding()
-                            .padding(horizontal = 20.dp)
+                            .padding(horizontal = if (isLandscape) 28.dp else 20.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             FlatCircleButton(
