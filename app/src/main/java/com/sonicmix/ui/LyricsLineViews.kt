@@ -131,11 +131,6 @@ private class WordBlock(
     private var lastWidth = -1
     var runs: List<WordRun> = emptyList()
         private set
-    /**
-     * 唯一允许做“长音高光”（逐字符波浪 + 发光）的字：整行最后一个带文字的字 / 词。
-     * 行中间的字不管多长都只做普通扫光，画面不会到处都在发光。
-     */
-    private var emphasisIndex: Int = -1
     var height: Int = 0
         private set
     /** 单行模式下整行内容的总宽度（用于横向滚动）。 */
@@ -213,7 +208,6 @@ private class WordBlock(
             }
         }
         runs = out
-        emphasisIndex = specs.indexOfLast { sp -> sp.text.any { it.isLetterOrDigit() } }
         height = ceil((row + 1) * lineHeight).toInt()
         return height
     }
@@ -304,21 +298,22 @@ private class WordBlock(
         runs.forEachIndexed { runIndex, run ->
             val duration = (run.endMs - run.startMs).coerceAtLeast(1L)
             val p = ((now - run.startMs).toFloat() / duration).coerceIn(0f, 1f)
-            // 普通字不再逐字上浮：每个字各自抬高会让一行的基线参差不齐（“断层”）。
-            // 只有长音字符才会浮起；LYRIC_WORD_LIFT_DP 想恢复整字上浮可以调大。
-            // 逐字悬浮跟随当前字自己的演唱进度：缓慢抬起，不再等整行焦点动画；
-            // 高度保持克制，避免普通字的基线出现明显参差。长音的额外波浪仍由下方专属逻辑负责。
-            val liftT = smooth01(p)
-            val lift = -liftMax * liftT * activeness
+            // 悬浮采用“抬起—短暂停留—柔和落回”的包络，而不是每个字一路升高后突然换下一个字。
+            // 这样相邻字的动作有重叠，整行仍保持稳定基线，不会出现阶梯式跳动。
+            val liftIn = smooth01(p / 0.24f)
+            val liftOut = 1f - smooth01((p - 0.70f) / 0.30f)
+            val liftEnvelope = minOf(liftIn, liftOut)
+            val lift = -liftMax * liftEnvelope * activeness
             // 扫光边缘宽度跟字宽成比例，并使用更柔和的过渡区，避免灰白交界像逐字切换一样生硬。
             val edgeMax = maxOf(run.layout.size.height * 0.34f, 7.dp.toPx())
             val edge = (run.width * 0.38f).coerceIn(6.dp.toPx(), edgeMax)
 
             val chars = run.chars
-            if (chars != null && runIndex == emphasisIndex &&
+            if (chars != null &&
                 duration >= LYRIC_EMPHASIS_MIN_MS && chars.size in 1..LYRIC_EMPHASIS_MAX_CHARS
             ) {
-                drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, edge, lift, liftMax, glowRadius)
+                // 每个真正的长音都能触发强调，不再只给整行最后一个词特殊动画。
+                drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, duration, edge, lift, liftMax, glowRadius)
             } else if (chars != null) {
                 // 连续扫光：每帧直接用原始单词进度定位扫光头，字符颜色按横向距离连续插值。
                 // 扫光头从 -soft/2 走到 width+soft/2：p=0 时一个字都不亮，p=1 时整词刚好全亮。
@@ -358,6 +353,7 @@ private class WordBlock(
         sung: Color,
         activeness: Float,
         p: Float,
+        duration: Long,
         edge: Float,
         wordLift: Float,
         liftMax: Float,
@@ -373,20 +369,31 @@ private class WordBlock(
             val localRaw = (p - pStart) / (pEnd - pStart).coerceAtLeast(0.0001f)
             val local = localRaw.coerceIn(0f, 1f)
             val passed = smooth01(local)
-            val pulse = sin(PI.toFloat() * local).coerceAtLeast(0f)
+            val sweepPulse = sin(PI.toFloat() * local).coerceAtLeast(0f)
+            // 长音按时长呈现不同性格：短长音是一次柔和绽放，中长音形成字符接力，
+            // 超长音在接力之外加入缓慢呼吸，不会只是把同一种波浪无限拉长。
+            val breath = if (duration >= 2_800L) {
+                0.76f + 0.24f * (0.5f + 0.5f * sin(
+                    (now - run.startMs).toFloat() / duration * (PI.toFloat() * 3f) - PI.toFloat() / 2f
+                ))
+            } else 1f
+            val pulse = sweepPulse * breath
             val glow = pulse * activeness
             val extraLift = -LYRIC_EMPHASIS_LIFT_DP.dp.toPx() * glow
-            val grow = 1f + 0.055f * glow
+            val grow = 1f + (if (duration >= 1_800L) 0.065f else 0.045f) * glow
             val color = lerp(dim, sung, passed)
-            // 只绘制当前帧的单层辉光，不叠加历史位置或延迟副本，避免拖尾/残影。
-            // 提高辉光不透明度与模糊半径；波峰离开后 glow 归零，文字颜色仍保持已唱亮色。
-            val shadow = if (glow > 0.015f) {
-                Shadow(
-                    color = bright.copy(alpha = 0.72f * glow),
-                    offset = Offset.Zero,
-                    blurRadius = glowRadius * 0.95f * glow,
-                )
-            } else null
+            // 两层不同半径的辉光：近处形成清晰柔亮的核心，外层只提供轻薄光晕。
+            // 每帧只画当前状态，不保留历史帧，避免拖尾和残影。
+            val outerShadow = if (glow > 0.015f) Shadow(
+                color = bright.copy(alpha = 0.28f * glow),
+                offset = Offset.Zero,
+                blurRadius = glowRadius * 1.35f * glow,
+            ) else null
+            val innerShadow = if (glow > 0.015f) Shadow(
+                color = bright.copy(alpha = 0.48f * glow),
+                offset = Offset.Zero,
+                blurRadius = glowRadius * 0.48f * glow,
+            ) else null
             val topLeft = Offset(run.x + ch.x, run.y)
             val charWidth = cw
             val pivot = Offset(topLeft.x + charWidth / 2f, topLeft.y + ch.layout.size.height / 2f)
@@ -401,7 +408,9 @@ private class WordBlock(
                     translate(0f, wordLift + extraLift)
                     if (grow != 1f) scale(grow, grow, pivot)
                 }) {
-                    drawText(ch.layout, color = color, topLeft = topLeft, shadow = shadow)
+                    if (outerShadow != null) drawText(ch.layout, color = color, topLeft = topLeft, shadow = outerShadow)
+                    if (innerShadow != null) drawText(ch.layout, color = color, topLeft = topLeft, shadow = innerShadow)
+                    drawText(ch.layout, color = color, topLeft = topLeft)
                 }
             }
         }
