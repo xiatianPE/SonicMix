@@ -208,33 +208,50 @@ internal fun SharedTransitionScope.SettingsScreen(
                             )
                             // 一体化分组：浅色=整块液态玻璃；深色=纯色炭灰大圆角卡片，行与行之间不画分割线
                             SurfacePanel(Modifier.fillMaxWidth()) {
-                                categories.forEachIndexed { index, (key, details) ->
-                                    val (title, description, iconKey) = details
-                                    // 每个分类固定一种颜色，不跟随系统莫奈取色
-                                    val accent = when (key) {
-                                        "library" -> Color(0xFFF59E0B)
-                                        "appearance" -> Color(0xFFEC4899)
-                                        "lyrics" -> Color(0xFF8B5CF6)
-                                        "audio" -> Color(0xFF3B82F6)
-                                        "decoder" -> Color(0xFF10B981)
-                                        "diagnostics" -> Color(0xFFEF4444)
-                                        else -> Color(0xFF06B6D4)
-                                    }
+                                categories.chunked(if (isLandscape) 2 else 1).forEachIndexed { rowIndex, categoryRow ->
                                     Row(
-                                        Modifier.fillMaxWidth()
-                                            .clickable { onSettingsPageChange(key) }
-                                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 0.dp),
                                     ) {
-                                        SettingsCategoryIcon(iconKey, accent, 24.dp)
-                                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                                            Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-                                            Text(description, color = Muted, fontSize = 12.sp)
+                                        categoryRow.forEachIndexed { columnIndex, (key, details) ->
+                                            val index = rowIndex * (if (isLandscape) 2 else 1) + columnIndex
+                                            val (title, description, iconKey) = details
+                                            val accent = when (key) {
+                                                "library" -> Color(0xFFF59E0B)
+                                                "appearance" -> Color(0xFFEC4899)
+                                                "lyrics" -> Color(0xFF8B5CF6)
+                                                "audio" -> Color(0xFF3B82F6)
+                                                "decoder" -> Color(0xFF10B981)
+                                                "diagnostics" -> Color(0xFFEF4444)
+                                                else -> Color(0xFF06B6D4)
+                                            }
+                                            Column(Modifier.weight(1f)) {
+                                                Row(
+                                                    Modifier.fillMaxWidth()
+                                                        .clip(RoundedCornerShape(16.dp))
+                                                        .clickable { onSettingsPageChange(key) }
+                                                        .padding(horizontal = 14.dp, vertical = if (isLandscape) 12.dp else 14.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    SettingsCategoryIcon(iconKey, accent, 24.dp)
+                                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                                        Text(title, color = TextMain, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                                                        Text(description, color = Muted, fontSize = 11.sp, maxLines = 2)
+                                                    }
+                                                    Icon(Icons.Rounded.ChevronRight, null, tint = Muted.copy(alpha = .7f))
+                                                }
+                                                if (!isLandscape && index < categories.lastIndex) {
+                                                    HorizontalDivider(
+                                                        color = Hairline.copy(alpha = .5f),
+                                                        thickness = .5.dp,
+                                                        modifier = Modifier.padding(start = 54.dp),
+                                                    )
+                                                }
+                                            }
                                         }
-                                        Icon(Icons.Rounded.ChevronRight, null, tint = Muted.copy(alpha = .7f))
-                                    }
-                                    if (index < categories.lastIndex) {
-                                        HorizontalDivider(color = Hairline.copy(alpha = .5f), thickness = .5.dp, modifier = Modifier.padding(start = 54.dp))
+                                        if (isLandscape && categoryRow.size == 1) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
