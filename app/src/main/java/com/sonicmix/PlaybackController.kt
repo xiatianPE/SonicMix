@@ -3478,11 +3478,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         positionMs = incomingPositionMs
         deckBPositionMs = 0L
         onTrackChanged(nextTrack, nextIndex, "manual-crossfade", progressOriginMs = 0L)
-        if (kotlin.math.abs(manualSpeedTargetRatio - 1f) >= 0.002f) {
-            startTempoGlide(activeDeck, nextTrack.id, from = manualSpeedTargetRatio, durationMs = 1_800L, to = 1f)
-        } else {
-            deck(activeDeck).setTimeStretchRatio(1f)
-        }
+        // 手动过渡交接完成后立即恢复新曲原速，不再执行渐变恢复。
+        deck(activeDeck).setTimeStretchRatio(1f)
         manualSpeedTargetRatio = 1f
         isMixing = false
         mixLabelIndex = -1
