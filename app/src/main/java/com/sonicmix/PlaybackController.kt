@@ -459,7 +459,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                     audioEngine.armChain(-1)
                     chainEndWaitSince = 0L
                 }
-                if (isMixing) {
+                if (manualTransitionRunning) {
+                    // 手动过渡拥有两个 Deck 和输出增益；AutoMix 不得覆盖手动推子。
+                } else if (isMixing && !manualOverrideForTrack) {
                     val outputRate = audioEngine.outputSampleRate().coerceAtLeast(1)
                     val elapsedMixFrames = (audioEngine.outputFrames() - mixTargetAnchorFrames).coerceAtLeast(0L)
                     val fraction = (elapsedMixFrames.toDouble() * 1_000.0 /
@@ -474,8 +476,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
                 } else if (mixPreparing) {
                     // Keep the outgoing Deck running while the incoming Deck seeks to its
                     // detected first beat and fills its PCM buffer.
-                } else if (manualTransitionRunning) {
-                    // The manual transition coroutine owns the handoff, even if Deck A reaches EOS.
                 } else if (manualOverrideForTrack && crossfadeValue > 0.001f && remaining <= 0L) {
                     // A manually positioned fader must not restart Deck B from zero at Deck A's EOS.
                     nextTrackIndex()?.let { nextIndex ->
@@ -3234,6 +3234,10 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         if (isMixing) {
             isMixing = false
             deck(mixTargetDeck).setTimeStretchRatio(1f)
+            audioEngine.setCrossfade(0f, false)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(mixTargetDeck, 0f)
+            mixCompleted = false
             cancelMixLabel()
             status = "自动过渡已取消 · 手动交叉淡化"
         }
@@ -3265,11 +3269,6 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             publishPlayerState()
             return
         }
-        if (isMixing) {
-            status = "当前自动过渡正在进行"
-            publishPlayerState()
-            return
-        }
         val nextTrack = tracks.getOrNull(nextIndex) ?: return
         val targetDeck = 1 - activeDeck
         if (mixPreparing) {
@@ -3279,6 +3278,16 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             mixPreparing = false
             deck(mixTargetDeck).setTimeStretchRatio(1f)
         }
+        if (isMixing) {
+            isMixing = false
+            deck(mixTargetDeck).setTimeStretchRatio(1f)
+            audioEngine.setCrossfade(0f, false)
+            audioEngine.setDeckGain(activeDeck, 1f)
+            audioEngine.setDeckGain(mixTargetDeck, 0f)
+            mixCompleted = false
+            cancelMixLabel()
+        }
+        manualOverrideForTrack = true
         prepareManualDeckFromStart(nextTrack, targetDeck)
         mixTargetDeck = targetDeck
         val generation = ++manualTransitionGeneration
