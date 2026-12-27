@@ -327,7 +327,11 @@ private class WordBlock(
                     val charCenter = ch.x + charWidth * 0.5f
                     val progress = if (p <= 0f) 0f else if (p >= 1f) 1f
                     else ((head - charCenter) / soft + 0.5f).coerceIn(0f, 1f)
-                    val color = lerp(preSung, sung, smooth01(progress))
+                    val eased = smooth01(progress)
+                    val baseColor = lerp(preSung, sung, eased)
+                    // 扫光头带一层很轻的亮度峰值，让颜色过渡不再像一格一格点亮。
+                    val headSheen = (1f - abs(head - charCenter) / (soft * 0.72f)).coerceIn(0f, 1f)
+                    val color = lerp(baseColor, bright, headSheen * 0.16f * activeness)
                     drawText(
                         ch.layout,
                         color = color,
@@ -370,14 +374,22 @@ private class WordBlock(
             val local = localRaw.coerceIn(0f, 1f)
             val passed = smooth01(local)
             val sweepPulse = sin(PI.toFloat() * local).coerceAtLeast(0f)
-            // 长音按时长呈现不同性格：短长音是一次柔和绽放，中长音形成字符接力，
-            // 超长音在接力之外加入缓慢呼吸，不会只是把同一种波浪无限拉长。
-            val breath = if (duration >= 2_800L) {
-                0.76f + 0.24f * (0.5f + 0.5f * sin(
-                    (now - run.startMs).toFloat() / duration * (PI.toFloat() * 3f) - PI.toFloat() / 2f
-                ))
-            } else 1f
-            val pulse = sweepPulse * breath
+            val elapsed = (now - run.startMs).toFloat()
+            // 1.0–1.8 秒：单次柔和绽放；1.8–2.8 秒：字符接力带轻微回响；
+            // 2.8 秒以上：接力持续，并叠加慢呼吸，长音不会只有一种固定波浪。
+            val pulse = when {
+                duration < 1_800L -> sweepPulse
+                duration < 2_800L -> maxOf(
+                    sweepPulse,
+                    0.42f * (0.5f + 0.5f * sin(elapsed / duration.toFloat() * PI.toFloat() * 2f))
+                )
+                else -> {
+                    val breath = 0.72f + 0.28f * (0.5f + 0.5f * sin(
+                        elapsed / duration.toFloat() * (PI.toFloat() * 3f) - PI.toFloat() / 2f
+                    ))
+                    sweepPulse * breath
+                }
+            }
             val glow = pulse * activeness
             val extraLift = -LYRIC_EMPHASIS_LIFT_DP.dp.toPx() * glow
             val grow = 1f + (if (duration >= 1_800L) 0.065f else 0.045f) * glow
