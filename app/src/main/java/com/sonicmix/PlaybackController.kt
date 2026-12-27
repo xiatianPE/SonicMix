@@ -338,13 +338,20 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     )
         private set
     private val manualSpeedPrefs by lazy { ctx.getSharedPreferences("sonicmix_playback_preferences", Context.MODE_PRIVATE) }
-    var manualSpeedAmountPercent by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_amount", 0f).coerceIn(-6f, 6f))
+    var manualSpeedAmountA by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_a_amount", 0f).coerceIn(-6f, 6f))
         private set
-    var manualSpeedStart by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_start", 0f).coerceIn(0f, 0.98f))
+    var manualSpeedStartA by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_a_start", 0f).coerceIn(0f, 0.98f))
         private set
-    var manualSpeedCurve by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_curve", 1f).coerceIn(0.4f, 2.5f))
+    var manualSpeedCurveA by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_a_curve", 1f).coerceIn(0.4f, 2.5f))
         private set
-    private var manualSpeedTargetRatio = 1f
+    // 兼容旧版本：原有单套参数迁移为 Deck B（下一首）的默认参数。
+    var manualSpeedAmountB by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_b_amount", manualSpeedPrefs.getFloat("manual_speed_amount", 0f)).coerceIn(-6f, 6f))
+        private set
+    var manualSpeedStartB by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_b_start", manualSpeedPrefs.getFloat("manual_speed_start", 0f)).coerceIn(0f, 0.98f))
+        private set
+    var manualSpeedCurveB by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_b_curve", manualSpeedPrefs.getFloat("manual_speed_curve", 1f)).coerceIn(0.4f, 2.5f))
+        private set
+    private val manualSpeedTargetRatios = floatArrayOf(1f, 1f)
     var eqLowA by mutableFloatStateOf(0f)
         private set
     var eqMidA by mutableFloatStateOf(0f)
@@ -3214,7 +3221,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             crossfadeValue = 0f
         }
         deck(1 - activeDeck).setTimeStretchRatio(1f)
-        manualSpeedTargetRatio = 1f
+        manualSpeedTargetRatios[0] = 1f
+        manualSpeedTargetRatios[1] = 1f
         manualCrossfadePreparedTrackId = Long.MIN_VALUE
         manualOverrideForTrack = false
     }
@@ -3256,24 +3264,45 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         publishPlayerState()
     }
 
-    override fun setManualSpeedSettings(amountPercent: Float, start: Float, curve: Float) {
-        manualSpeedAmountPercent = amountPercent.coerceIn(-6f, 6f)
-        manualSpeedStart = start.coerceIn(0f, 0.98f)
-        manualSpeedCurve = curve.coerceIn(0.4f, 2.5f)
-        manualSpeedPrefs.edit()
-            .putFloat("manual_speed_amount", manualSpeedAmountPercent)
-            .putFloat("manual_speed_start", manualSpeedStart)
-            .putFloat("manual_speed_curve", manualSpeedCurve)
-            .apply()
+    override fun setManualSpeedSettings(deckIndex: Int, amountPercent: Float, start: Float, curve: Float) {
+        val amount = amountPercent.coerceIn(-6f, 6f)
+        val startAt = start.coerceIn(0f, 0.98f)
+        val exponent = curve.coerceIn(0.4f, 2.5f)
+        if (deckIndex == 0) {
+            manualSpeedAmountA = amount
+            manualSpeedStartA = startAt
+            manualSpeedCurveA = exponent
+            manualSpeedPrefs.edit()
+                .putFloat("manual_speed_a_amount", amount)
+                .putFloat("manual_speed_a_start", startAt)
+                .putFloat("manual_speed_a_curve", exponent)
+                .apply()
+        } else {
+            manualSpeedAmountB = amount
+            manualSpeedStartB = startAt
+            manualSpeedCurveB = exponent
+            manualSpeedPrefs.edit()
+                .putFloat("manual_speed_b_amount", amount)
+                .putFloat("manual_speed_b_start", startAt)
+                .putFloat("manual_speed_b_curve", exponent)
+                .remove("manual_speed_amount")
+                .remove("manual_speed_start")
+                .remove("manual_speed_curve")
+                .apply()
+        }
         publishPlayerState()
     }
 
     private fun applyManualSpeedValue(progress: Float) {
         val p = progress.coerceIn(0f, 1f)
-        val t = ((p - manualSpeedStart) / (1f - manualSpeedStart).coerceAtLeast(0.02f)).coerceIn(0f, 1f)
-        val shaped = t.toDouble().pow(manualSpeedCurve.toDouble()).toFloat()
-        manualSpeedTargetRatio = (1f + manualSpeedAmountPercent / 100f * shaped).coerceIn(0.94f, 1.06f)
-        deck(1 - activeDeck).setTimeStretchRatio(manualSpeedTargetRatio)
+        val tA = ((p - manualSpeedStartA) / (1f - manualSpeedStartA).coerceAtLeast(0.02f)).coerceIn(0f, 1f)
+        val tB = ((p - manualSpeedStartB) / (1f - manualSpeedStartB).coerceAtLeast(0.02f)).coerceIn(0f, 1f)
+        val shapedA = tA.toDouble().pow(manualSpeedCurveA.toDouble()).toFloat()
+        val shapedB = tB.toDouble().pow(manualSpeedCurveB.toDouble()).toFloat()
+        manualSpeedTargetRatios[0] = (1f + manualSpeedAmountA / 100f * shapedA).coerceIn(0.94f, 1.06f)
+        manualSpeedTargetRatios[1] = (1f + manualSpeedAmountB / 100f * shapedB).coerceIn(0.94f, 1.06f)
+        deck(activeDeck).setTimeStretchRatio(manualSpeedTargetRatios[0])
+        deck(1 - activeDeck).setTimeStretchRatio(manualSpeedTargetRatios[1])
     }
 
     private fun applyManualAutomationValue(progress: Float) {
@@ -3480,7 +3509,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         onTrackChanged(nextTrack, nextIndex, "manual-crossfade", progressOriginMs = 0L)
         // 手动过渡交接完成后立即恢复新曲原速，不再执行渐变恢复。
         deck(activeDeck).setTimeStretchRatio(1f)
-        manualSpeedTargetRatio = 1f
+        manualSpeedTargetRatios[0] = 1f
+        manualSpeedTargetRatios[1] = 1f
         isMixing = false
         mixLabelIndex = -1
         manualOverrideForTrack = false
@@ -3776,9 +3806,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.deckBPositionMs == deckBPositionMs &&
             previous.transitionSeconds == transitionSeconds &&
             previous.manualCrossfadeSeconds == manualCrossfadeSeconds &&
-            previous.manualSpeedAmountPercent == manualSpeedAmountPercent &&
-            previous.manualSpeedStart == manualSpeedStart &&
-            previous.manualSpeedCurve == manualSpeedCurve &&
+            previous.manualSpeedAmountA == manualSpeedAmountA &&
+            previous.manualSpeedStartA == manualSpeedStartA &&
+            previous.manualSpeedCurveA == manualSpeedCurveA &&
+            previous.manualSpeedAmountB == manualSpeedAmountB &&
+            previous.manualSpeedStartB == manualSpeedStartB &&
+            previous.manualSpeedCurveB == manualSpeedCurveB &&
             previous.eqLowA == (if (activeDeck == 0) eqLowA else eqLowB) &&
             previous.eqMidA == (if (activeDeck == 0) eqMidA else eqMidB) &&
             previous.eqHighA == (if (activeDeck == 0) eqHighA else eqHighB) &&
@@ -3818,9 +3851,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             deckBPositionMs = deckBPositionMs,
             transitionSeconds = transitionSeconds,
             manualCrossfadeSeconds = manualCrossfadeSeconds,
-            manualSpeedAmountPercent = manualSpeedAmountPercent,
-            manualSpeedStart = manualSpeedStart,
-            manualSpeedCurve = manualSpeedCurve,
+            manualSpeedAmountA = manualSpeedAmountA,
+            manualSpeedStartA = manualSpeedStartA,
+            manualSpeedCurveA = manualSpeedCurveA,
+            manualSpeedAmountB = manualSpeedAmountB,
+            manualSpeedStartB = manualSpeedStartB,
+            manualSpeedCurveB = manualSpeedCurveB,
             eqLowA = if (activeDeck == 0) eqLowA else eqLowB,
             eqMidA = if (activeDeck == 0) eqMidA else eqMidB,
             eqHighA = if (activeDeck == 0) eqHighA else eqHighB,
