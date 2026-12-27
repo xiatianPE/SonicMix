@@ -55,7 +55,6 @@ interface PlayerActions {
     fun onToggleShuffle()
     fun onToggleRepeat()
     fun onAutoMixChange(enabled: Boolean)
-    fun onCrossfadeChange(value: Float)
     fun onTransitionSecondsChange(seconds: Int)
     fun onSmartDjChange(enabled: Boolean)
 }
@@ -69,7 +68,6 @@ object NoOpPlayerActions : PlayerActions {
     override fun onToggleShuffle() = Unit
     override fun onToggleRepeat() = Unit
     override fun onAutoMixChange(enabled: Boolean) = Unit
-    override fun onCrossfadeChange(value: Float) = Unit
     override fun onTransitionSecondsChange(seconds: Int) = Unit
     override fun onSmartDjChange(enabled: Boolean) = Unit
 }
