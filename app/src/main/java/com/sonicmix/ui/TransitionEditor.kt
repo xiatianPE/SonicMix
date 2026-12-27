@@ -45,7 +45,7 @@ internal fun TransitionEntry(playlist: String, from: Track, to: Track, onPreview
 
     TextButton(onClick = { editing = true }, modifier = Modifier.padding(start = 44.dp)) {
         val summary = saved?.let { (if (it.bars == 0) "硬切" else "${it.bars} 小节 · ${it.style.label}") } ?: "自动"
-        Text("↓ 过渡：$summary", color = if (saved == null) Muted else DeckA, fontSize = 12.sp)
+        Text("手动过渡 · $summary", color = if (saved == null) Muted else DeckA, fontSize = 12.sp)
     }
     if (editing) TransitionDialog(
         from, to, saved,
