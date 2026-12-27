@@ -3217,16 +3217,17 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     }
 
     fun setManualDeckEq(deck: Int, band: Int, db: Float) {
+        if (deck !in 0..1) return
+        val physicalDeck = if (deck == 0) activeDeck else 1 - activeDeck
         val value = db.coerceIn(-12f, 6f)
-        when (deck) {
-            0 -> when (band) { 0 -> eqLowA = value; 1 -> eqMidA = value; else -> eqHighA = value }
-            1 -> when (band) { 0 -> eqLowB = value; 1 -> eqMidB = value; else -> eqHighB = value }
-            else -> return
+        when (physicalDeck) {
+            0 -> when (band) { 0 -> eqLowA = value; 1 -> eqMidA = value; 2 -> eqHighA = value; else -> return }
+            1 -> when (band) { 0 -> eqLowB = value; 1 -> eqMidB = value; 2 -> eqHighB = value; else -> return }
         }
-        val low = if (deck == 0) eqLowA else eqLowB
-        val mid = if (deck == 0) eqMidA else eqMidB
-        val high = if (deck == 0) eqHighA else eqHighB
-        audioEngine.setDeckEq(deck, low, mid, high)
+        val low = if (physicalDeck == 0) eqLowA else eqLowB
+        val mid = if (physicalDeck == 0) eqMidA else eqMidB
+        val high = if (physicalDeck == 0) eqHighA else eqHighB
+        audioEngine.setDeckEq(physicalDeck, low, mid, high)
         publishPlayerState()
     }
 
@@ -3731,8 +3732,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.deckBPositionMs == deckBPositionMs &&
             previous.transitionSeconds == transitionSeconds &&
             previous.manualCrossfadeSeconds == manualCrossfadeSeconds &&
-            previous.eqLowA == eqLowA && previous.eqMidA == eqMidA && previous.eqHighA == eqHighA &&
-            previous.eqLowB == eqLowB && previous.eqMidB == eqMidB && previous.eqHighB == eqHighB &&
+            previous.eqLowA == (if (activeDeck == 0) eqLowA else eqLowB) &&
+            previous.eqMidA == (if (activeDeck == 0) eqMidA else eqMidB) &&
+            previous.eqHighA == (if (activeDeck == 0) eqHighA else eqHighB) &&
+            previous.eqLowB == (if (activeDeck == 0) eqLowB else eqLowA) &&
+            previous.eqMidB == (if (activeDeck == 0) eqMidB else eqMidA) &&
+            previous.eqHighB == (if (activeDeck == 0) eqHighB else eqHighA) &&
             previous.fadeOutStart == manualFadeOutStart && previous.fadeInStart == manualFadeInStart &&
             previous.manualTransitionRunning == manualTransitionRunning &&
             previous.crossfadeValue == crossfadeValue &&
@@ -3765,8 +3770,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             deckBPositionMs = deckBPositionMs,
             transitionSeconds = transitionSeconds,
             manualCrossfadeSeconds = manualCrossfadeSeconds,
-            eqLowA = eqLowA, eqMidA = eqMidA, eqHighA = eqHighA,
-            eqLowB = eqLowB, eqMidB = eqMidB, eqHighB = eqHighB,
+            eqLowA = if (activeDeck == 0) eqLowA else eqLowB,
+            eqMidA = if (activeDeck == 0) eqMidA else eqMidB,
+            eqHighA = if (activeDeck == 0) eqHighA else eqHighB,
+            eqLowB = if (activeDeck == 0) eqLowB else eqLowA,
+            eqMidB = if (activeDeck == 0) eqMidB else eqMidA,
+            eqHighB = if (activeDeck == 0) eqHighB else eqHighA,
             fadeOutStart = manualFadeOutStart, fadeInStart = manualFadeInStart,
             manualTransitionRunning = manualTransitionRunning,
             crossfadeValue = crossfadeValue,
