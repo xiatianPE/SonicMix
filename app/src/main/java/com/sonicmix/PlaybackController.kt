@@ -3238,6 +3238,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     fun setManualFadeTiming(fadeOutStart: Float, fadeInStart: Float, fadeOutEnd: Float, fadeInEnd: Float) {
         manualFadeOutStart = fadeOutStart.coerceIn(0f, 0.98f)
         manualFadeInStart = fadeInStart.coerceIn(0f, 0.98f)
+        manualFadeOutEnd = maxOf(manualFadeOutEnd, manualFadeOutStart + 0.02f).coerceAtMost(1f)
+        manualFadeInEnd = maxOf(manualFadeInEnd, manualFadeInStart + 0.02f).coerceAtMost(1f)
         manualFadeOutEnd = fadeOutEnd.coerceIn(manualFadeOutStart + 0.02f, 1f)
         manualFadeInEnd = fadeInEnd.coerceIn(manualFadeInStart + 0.02f, 1f)
         publishPlayerState()
