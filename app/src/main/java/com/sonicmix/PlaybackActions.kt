@@ -29,6 +29,8 @@ interface PlaybackActions {
     fun seekToPosition(targetMs: Long)
     fun setManualCrossfade(value: Float)
     fun updateManualCrossfadeSeconds(seconds: Int)
+    fun setManualDeckEq(deck: Int, band: Int, db: Float)
+    fun setManualFadeTiming(fadeOutStart: Float, fadeInStart: Float, fadeOutEnd: Float, fadeInEnd: Float)
     fun setManualSpeedSettings(deckIndex: Int, amountPercent: Float, start: Float, curve: Float)
     fun triggerManualTransition()
     fun setTransitionSeconds(seconds: Int)
