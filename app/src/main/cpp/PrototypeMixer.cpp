@@ -158,6 +158,9 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
  const float normA = normalizationA_.load(std::memory_order_relaxed) * (mix ? 1.0f : deckGainA_.load(std::memory_order_relaxed));
  const float normB = normalizationB_.load(std::memory_order_relaxed) * (mix ? 1.0f : deckGainB_.load(std::memory_order_relaxed));
  const float master = masterGain_.load(std::memory_order_relaxed) * routeGain_.load(std::memory_order_relaxed) * globalGain_.load(std::memory_order_relaxed);
+  const float eqLow[2] = {eqLowA_.load(std::memory_order_relaxed), eqLowB_.load(std::memory_order_relaxed)};
+  const float eqMid[2] = {eqMidA_.load(std::memory_order_relaxed), eqMidB_.load(std::memory_order_relaxed)};
+  const float eqHigh[2] = {eqHighA_.load(std::memory_order_relaxed), eqHighB_.load(std::memory_order_relaxed)};
  const uint64_t start = transitionStartFrame_.load(std::memory_order_relaxed);
  const uint64_t duration = std::max<uint64_t>(1, transitionDurationFrames_.load(std::memory_order_relaxed));
  const bool bassSwap = scheduled && bassSwap_.load(std::memory_order_relaxed);
@@ -267,6 +270,8 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
    float lowA, midA, trebleA, lowB, midB, trebleB;
    threeBand(sampleA, 0, lowA, midA, trebleA);
    threeBand(sampleB, 1, lowB, midB, trebleB);
+    lowA *= eqLow[0]; midA *= eqMid[0]; trebleA *= eqHigh[0];
+    lowB *= eqLow[1]; midB *= eqMid[1]; trebleB *= eqHigh[1];
    float mixed;
    if (bassSwap) {
     mixed = ((lowA * bass[0] + midA * mid[0] + trebleA * treble[0]) * smoothGainA_ +
