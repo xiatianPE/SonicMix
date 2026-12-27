@@ -336,6 +336,14 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             .getInt("manual_crossfade_seconds", 4).coerceIn(0, 12)
     )
         private set
+    private val manualSpeedPrefs by lazy { ctx.getSharedPreferences("sonicmix_playback_preferences", Context.MODE_PRIVATE) }
+    var manualSpeedAmountPercent by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_amount", 0f).coerceIn(-6f, 6f))
+        private set
+    var manualSpeedStart by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_start", 0f).coerceIn(0f, 0.98f))
+        private set
+    var manualSpeedCurve by mutableFloatStateOf(manualSpeedPrefs.getFloat("manual_speed_curve", 1f).coerceIn(0.4f, 2.5f))
+        private set
+    private var manualSpeedTargetRatio = 1f
     var eqLowA by mutableFloatStateOf(0f)
         private set
     var eqMidA by mutableFloatStateOf(0f)
@@ -3204,6 +3212,8 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             audioEngine.setDeckGain(1 - activeDeck, 0f)
             crossfadeValue = 0f
         }
+        deck(1 - activeDeck).setTimeStretchRatio(1f)
+        manualSpeedTargetRatio = 1f
         manualCrossfadePreparedTrackId = Long.MIN_VALUE
         manualOverrideForTrack = false
     }
@@ -3245,8 +3255,29 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         publishPlayerState()
     }
 
+    fun setManualSpeedSettings(amountPercent: Float, start: Float, curve: Float) {
+        manualSpeedAmountPercent = amountPercent.coerceIn(-6f, 6f)
+        manualSpeedStart = start.coerceIn(0f, 0.98f)
+        manualSpeedCurve = curve.coerceIn(0.4f, 2.5f)
+        manualSpeedPrefs.edit()
+            .putFloat("manual_speed_amount", manualSpeedAmountPercent)
+            .putFloat("manual_speed_start", manualSpeedStart)
+            .putFloat("manual_speed_curve", manualSpeedCurve)
+            .apply()
+        publishPlayerState()
+    }
+
+    private fun applyManualSpeedValue(progress: Float) {
+        val p = progress.coerceIn(0f, 1f)
+        val t = ((p - manualSpeedStart) / (1f - manualSpeedStart).coerceAtLeast(0.02f)).coerceIn(0f, 1f)
+        val shaped = t.toDouble().pow(manualSpeedCurve.toDouble()).toFloat()
+        manualSpeedTargetRatio = (1f + manualSpeedAmountPercent / 100f * shaped).coerceIn(0.94f, 1.06f)
+        deck(1 - activeDeck).setTimeStretchRatio(manualSpeedTargetRatio)
+    }
+
     private fun applyManualAutomationValue(progress: Float) {
         val p = progress.coerceIn(0f, 1f)
+        applyManualSpeedValue(p)
         val out = ((p - manualFadeOutStart) / (manualFadeOutEnd - manualFadeOutStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
         val incoming = ((p - manualFadeInStart) / (manualFadeInEnd - manualFadeInStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
         crossfadeValue = p
@@ -3258,6 +3289,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
     private fun applyManualCrossfadeValue(value: Float) {
         val x = value.coerceIn(0f, 1f)
         crossfadeValue = x
+        applyManualSpeedValue(x)
         audioEngine.setCrossfade(x, true)
         // Equal-power gains: the midpoint remains at -3 dB per deck rather than dipping.
         audioEngine.setDeckGain(activeDeck, cos(x * PI / 2.0).toFloat())
@@ -3445,6 +3477,12 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         positionMs = incomingPositionMs
         deckBPositionMs = 0L
         onTrackChanged(nextTrack, nextIndex, "manual-crossfade", progressOriginMs = 0L)
+        if (kotlin.math.abs(manualSpeedTargetRatio - 1f) >= 0.002f) {
+            startTempoGlide(activeDeck, nextTrack.id, from = manualSpeedTargetRatio, durationMs = 1_800L, to = 1f)
+        } else {
+            deck(activeDeck).setTimeStretchRatio(1f)
+        }
+        manualSpeedTargetRatio = 1f
         isMixing = false
         mixLabelIndex = -1
         manualOverrideForTrack = false
@@ -3740,6 +3778,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             previous.deckBPositionMs == deckBPositionMs &&
             previous.transitionSeconds == transitionSeconds &&
             previous.manualCrossfadeSeconds == manualCrossfadeSeconds &&
+            previous.manualSpeedAmountPercent == manualSpeedAmountPercent &&
+            previous.manualSpeedStart == manualSpeedStart &&
+            previous.manualSpeedCurve == manualSpeedCurve &&
             previous.eqLowA == (if (activeDeck == 0) eqLowA else eqLowB) &&
             previous.eqMidA == (if (activeDeck == 0) eqMidA else eqMidB) &&
             previous.eqHighA == (if (activeDeck == 0) eqHighA else eqHighB) &&
@@ -3779,6 +3820,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             deckBPositionMs = deckBPositionMs,
             transitionSeconds = transitionSeconds,
             manualCrossfadeSeconds = manualCrossfadeSeconds,
+            manualSpeedAmountPercent = manualSpeedAmountPercent,
+            manualSpeedStart = manualSpeedStart,
+            manualSpeedCurve = manualSpeedCurve,
             eqLowA = if (activeDeck == 0) eqLowA else eqLowB,
             eqMidA = if (activeDeck == 0) eqMidA else eqMidB,
             eqHighA = if (activeDeck == 0) eqHighA else eqHighB,
