@@ -3241,9 +3241,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         val out = ((p - manualFadeOutStart) / (1f - manualFadeOutStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
         val incoming = ((p - manualFadeInStart) / (1f - manualFadeInStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
         crossfadeValue = p
-        audioEngine.setCrossfade(p, true)
-        audioEngine.setDeckGain(activeDeck, cos(out * PI / 2.0).toFloat())
-        audioEngine.setDeckGain(1 - activeDeck, sin(incoming * PI / 2.0).toFloat())
+        val gainA = cos(out * PI / 2.0).toFloat()
+        val gainB = sin(incoming * PI / 2.0).toFloat()
+        audioEngine.setCrossfadeGains(p, if (activeDeck == 0) gainA else gainB, if (activeDeck == 0) gainB else gainA, true)
     }
 
     private fun applyManualCrossfadeValue(value: Float) {
