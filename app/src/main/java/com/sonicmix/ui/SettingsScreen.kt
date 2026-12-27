@@ -676,7 +676,7 @@ if (settingsPage == "about") {
                             )
                             HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
                             SettingsSwitchRow(
-                                icon = SettingsIcons.Translate,
+                                icon = SettingsIcons.Sliders,
                                 title = "繁体转简体歌词",
                                 description = "统一转换歌词原文、译文和逐字歌词；不修改歌词文件与缓存",
                                 checked = settingsUiState.traditionalToSimplified,
