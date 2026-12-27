@@ -32,6 +32,7 @@ data class PlayerState(
     val eqLowA: Float = 0f, val eqMidA: Float = 0f, val eqHighA: Float = 0f,
     val eqLowB: Float = 0f, val eqMidB: Float = 0f, val eqHighB: Float = 0f,
     val fadeOutStart: Float = 0f, val fadeInStart: Float = 0f,
+    val fadeOutEnd: Float = 1f, val fadeInEnd: Float = 1f,
     val manualTransitionRunning: Boolean = false,
     val crossfadeValue: Float = 0f,
     val hasDeckB: Boolean = false,
