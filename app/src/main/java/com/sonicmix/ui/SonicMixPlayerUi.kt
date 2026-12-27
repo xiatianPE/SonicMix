@@ -1307,7 +1307,15 @@ fun SonicMixPlayerUi(
                                 Text("Deck B", color = DeckB, fontSize = 11.sp)
                                 EqRow("Low", 1, eqLowB); EqRow("Mid", 1, eqMidB); EqRow("High", 1, eqHighB)
                                 Spacer(Modifier.height(10.dp))
-                                Text("淡入 / 淡出时间轴 · 拖动控制点", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text("曲线编辑 · 可直接拖动控制点", color = TextMain, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                ManualFadeCurveEditor(
+                                    fadeOutStart = fadeOutStart,
+                                    fadeInStart = fadeInStart,
+                                    onChange = onManualFadeTimingChange,
+                                    enabled = hasDeckB,
+                                    modifier = Modifier.fillMaxWidth().height(82.dp)
+                                )
+                                Text("独立时机控制", color = Muted, fontSize = 10.sp)
                                 Text("A 淡出开始 · ${(fadeOutStart * 100).toInt()}%", color = DeckA, fontSize = 10.sp)
                                 Slider(value = fadeOutStart, onValueChange = { onManualFadeTimingChange(it, fadeInStart) }, valueRange = 0f..0.95f, enabled = hasDeckB)
                                 Text("B 淡入开始 · ${(fadeInStart * 100).toInt()}%", color = DeckB, fontSize = 10.sp)
@@ -1702,5 +1710,66 @@ private fun ManualCrossfadeWaveform(
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("A " + (bpmA?.let { it.toString() + " BPM" } ?: "节拍待分析"), color = DeckA, fontSize = 9.sp)
         Text("B " + (bpmB?.let { it.toString() + " BPM" } ?: "节拍待分析"), color = DeckB, fontSize = 9.sp)
+    }
+}
+
+
+@Composable
+private fun ManualFadeCurveEditor(
+    fadeOutStart: Float,
+    fadeInStart: Float,
+    onChange: (Float, Float) -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var draggingPoint by remember { mutableIntStateOf(-1) }
+    Canvas(
+        modifier.pointerInput(enabled, fadeOutStart, fadeInStart) {
+            if (!enabled) return@pointerInput
+            androidx.compose.foundation.gestures.detectDragGestures(
+                onDragStart = { position ->
+                    val width = size.width.coerceAtLeast(1).toFloat()
+                    val outDistance = kotlin.math.abs(position.x / width - fadeOutStart)
+                    val inDistance = kotlin.math.abs(position.x / width - fadeInStart)
+                    draggingPoint = if (outDistance <= inDistance) 0 else 1
+                },
+                onDrag = { change, _ ->
+                    change.consume()
+                    val p = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 0.95f)
+                    if (draggingPoint == 0) onChange(p, fadeInStart)
+                    else if (draggingPoint == 1) onChange(fadeOutStart, p)
+                },
+                onDragEnd = { draggingPoint = -1 },
+                onDragCancel = { draggingPoint = -1 }
+            )
+        }
+    ) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val baseline = h * 0.88f
+        drawLine(Hairline, androidx.compose.ui.geometry.Offset(0f, baseline), androidx.compose.ui.geometry.Offset(w, baseline), 1.dp.toPx())
+        val outPath = androidx.compose.ui.graphics.Path()
+        val inPath = androidx.compose.ui.graphics.Path()
+        for (i in 0..64) {
+            val p = i / 64f
+            val outT = ((p - fadeOutStart) / (1f - fadeOutStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+            val inT = ((p - fadeInStart) / (1f - fadeInStart).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+            val outGain = kotlin.math.cos(outT * Math.PI / 2.0).toFloat()
+            val inGain = kotlin.math.sin(inT * Math.PI / 2.0).toFloat()
+            val x = p * w
+            val yOut = h * 0.08f + (1f - outGain) * h * 0.72f
+            val yIn = h * 0.08f + (1f - inGain) * h * 0.72f
+            if (i == 0) { outPath.moveTo(x, yOut); inPath.moveTo(x, yIn) }
+            else { outPath.lineTo(x, yOut); inPath.lineTo(x, yIn) }
+        }
+        drawPath(outPath, DeckA, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+        drawPath(inPath, DeckB, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+        val outX = fadeOutStart * w
+        val inX = fadeInStart * w
+        drawLine(DeckA.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(outX, 0f), androidx.compose.ui.geometry.Offset(outX, baseline), 1.dp.toPx())
+        drawLine(DeckB.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(inX, 0f), androidx.compose.ui.geometry.Offset(inX, baseline), 1.dp.toPx())
+        drawCircle(DeckA, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(outX, h * 0.08f))
+        drawCircle(DeckB, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(inX, h * 0.80f))
     }
 }
