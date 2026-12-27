@@ -352,5 +352,5 @@ internal fun PlaybackController.releaseImpl() {
         deckB.release()
         if (stopEngine) audioEngine.stop()
     }
-    synchronized(Companion) { if (instance === this) instance = null }
+    synchronized(PlaybackController) { if (PlaybackController.instance === this) PlaybackController.instance = null }
 }

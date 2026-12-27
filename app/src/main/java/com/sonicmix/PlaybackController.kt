@@ -594,7 +594,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         /** 新歌开声后这么久内就开唱，视为“开头是人声”。 */
         /** 即使人声唱到最后，也至少保留这么长的重叠。 */
         /** 为了切到人声，最多跳过新歌这么长的前奏。 */
-        @Volatile private var instance: PlaybackController? = null
+        @Volatile internal var instance: PlaybackController? = null
         fun get(context: Context): PlaybackController =
             instance ?: synchronized(this) {
                 instance ?: PlaybackController(context).also { instance = it }
