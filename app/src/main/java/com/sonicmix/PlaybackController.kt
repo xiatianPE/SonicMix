@@ -3240,7 +3240,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         manualCrossfadePreparedTrackId = nextTrack.id
     }
 
-    fun setManualDeckEq(deck: Int, band: Int, db: Float) {
+    override fun setManualDeckEq(deck: Int, band: Int, db: Float) {
         if (deck !in 0..1) return
         val physicalDeck = if (deck == 0) activeDeck else 1 - activeDeck
         val value = db.coerceIn(-12f, 6f)
@@ -3255,7 +3255,7 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
         publishPlayerState()
     }
 
-    fun setManualFadeTiming(fadeOutStart: Float, fadeInStart: Float, fadeOutEnd: Float, fadeInEnd: Float) {
+    override fun setManualFadeTiming(fadeOutStart: Float, fadeInStart: Float, fadeOutEnd: Float, fadeInEnd: Float) {
         manualFadeOutStart = fadeOutStart.coerceIn(0f, 0.98f)
         manualFadeInStart = fadeInStart.coerceIn(0f, 0.98f)
         manualFadeOutEnd = maxOf(manualFadeOutEnd, manualFadeOutStart + 0.02f).coerceAtMost(1f)
