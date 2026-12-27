@@ -1262,6 +1262,13 @@ fun SonicMixPlayerUi(
                                     }
                                     Text("A  ⇄  B", color = DeckB, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
+                                ManualCrossfadeWaveform(
+                                    bpmA = current?.let { bpmById[it.id] },
+                                    bpmB = next?.let { bpmById[it.id] },
+                                    progress = crossfadeValue,
+                                    playing = isPlaying,
+                                    modifier = Modifier.fillMaxWidth().height(54.dp)
+                                )
                                 Slider(
                                     value = crossfadeValue.coerceIn(0f, 1f),
                                     onValueChange = onCrossfadeChange,
@@ -1269,8 +1276,8 @@ fun SonicMixPlayerUi(
                                     valueRange = 0f..1f,
                                     colors = SliderDefaults.colors(
                                         thumbColor = DeckB,
-                                        activeTrackColor = DeckB,
-                                        inactiveTrackColor = Hairline
+                                        activeTrackColor = Color.Transparent,
+                                        inactiveTrackColor = Color.Transparent
                                     )
                                 )
                                 val progress = crossfadeValue.coerceIn(0f, 1f)
@@ -1310,7 +1317,7 @@ fun SonicMixPlayerUi(
                                     Spacer(Modifier.width(12.dp))
                                     Button(
                                         onClick = onTriggerManualTransition,
-                                        enabled = hasDeckB && isPlaying && !isMixing && !manualTransitionRunningState.value,
+                                        enabled = hasDeckB && isPlaying && !manualTransitionRunningState.value,
                                         shape = RoundedCornerShape(14.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = DeckB,
@@ -1605,5 +1612,71 @@ fun SonicMixPlayerUi(
             }
         }
         }
+    }
+}
+
+@Composable
+private fun ManualCrossfadeWaveform(
+    bpmA: Int?,
+    bpmB: Int?,
+    progress: Float,
+    playing: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val motion = rememberInfiniteTransition()
+    val phase by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2.0).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        )
+    )
+    val safeProgress = progress.coerceIn(0f, 1f)
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val centerY = h * 0.52f
+        val amplitude = h * 0.25f
+        drawLine(Hairline.copy(alpha = 0.72f), androidx.compose.ui.geometry.Offset(0f, centerY), androidx.compose.ui.geometry.Offset(w, centerY), 1.dp.toPx())
+        for (beat in 0..16) {
+            val x = w * beat / 16f
+            val downbeat = beat % 4 == 0
+            drawLine(
+                (if (downbeat) DeckB else Muted).copy(alpha = if (downbeat) 0.48f else 0.20f),
+                androidx.compose.ui.geometry.Offset(x, if (downbeat) h * 0.08f else h * 0.20f),
+                androidx.compose.ui.geometry.Offset(x, if (downbeat) h * 0.92f else h * 0.80f),
+                if (downbeat) 1.25.dp.toPx() else 0.7.dp.toPx()
+            )
+        }
+        val phaseOffset = if (playing) phase else 0f
+        val step = 2.dp.toPx().coerceAtLeast(1f)
+        var x = 0f
+        var previousA = androidx.compose.ui.geometry.Offset(0f, centerY)
+        var previousB = previousA
+        while (x <= w + step) {
+            val t = (x / w).coerceIn(0f, 1f)
+            val envelope = 0.34f + 0.66f * kotlin.math.sin(Math.PI * t).toFloat().coerceAtLeast(0f)
+            val waveA = kotlin.math.sin(t * Math.PI * 10.0 + phaseOffset).toFloat() * 0.72f + kotlin.math.sin(t * Math.PI * 22.0 + phaseOffset * 0.62f).toFloat() * 0.18f
+            val waveB = kotlin.math.sin(t * Math.PI * 12.0 - phaseOffset * 0.82f).toFloat() * 0.68f + kotlin.math.sin(t * Math.PI * 26.0 - phaseOffset * 0.45f).toFloat() * 0.16f
+            val yA = centerY - waveA * amplitude * envelope * (0.55f + safeProgress * 0.35f)
+            val yB = centerY + waveB * amplitude * envelope * (0.55f + (1f - safeProgress) * 0.35f)
+            val pointA = androidx.compose.ui.geometry.Offset(x.coerceAtMost(w), yA)
+            val pointB = androidx.compose.ui.geometry.Offset(x.coerceAtMost(w), yB)
+            if (x > 0f) {
+                drawLine(DeckA.copy(alpha = 0.82f), previousA, pointA, 1.65.dp.toPx())
+                drawLine(DeckB.copy(alpha = 0.88f), previousB, pointB, 1.65.dp.toPx())
+            }
+            previousA = pointA
+            previousB = pointB
+            x += step
+        }
+        val markerX = w * safeProgress
+        drawLine(Color.White.copy(alpha = 0.9f), androidx.compose.ui.geometry.Offset(markerX, h * 0.02f), androidx.compose.ui.geometry.Offset(markerX, h * 0.98f), 1.2.dp.toPx())
+    }
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("A " + (bpmA?.let { it.toString() + " BPM" } ?: "节拍待分析"), color = DeckA, fontSize = 9.sp)
+        Text("B " + (bpmB?.let { it.toString() + " BPM" } ?: "节拍待分析"), color = DeckB, fontSize = 9.sp)
     }
 }
