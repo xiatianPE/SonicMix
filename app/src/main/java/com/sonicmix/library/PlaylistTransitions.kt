@@ -49,7 +49,7 @@ internal object PlaylistTransitions {
     }
 
     /** 当前播放的歌单里，from 紧接着就是 to 时返回对应设置。 */
-    fun activeRule(context: Context, from: String, to: String): TransitionRule? {
+    fun activeRule(context: Context, from: String, to: String, exists: (String) -> Boolean): TransitionRule? {
         val name = prefs(context).getString(ACTIVE, null) ?: return null
         val rule = get(context, name, from, to) ?: return null
         val adjacent = runCatching {
@@ -58,7 +58,10 @@ internal object PlaylistTransitions {
             (0 until lists.length()).map { lists.getJSONObject(it) }.filter { it.getString("name") == name }
                 .any { list ->
                     val keys = list.getJSONArray("keys")
-                    (0 until keys.length() - 1).any { keys.getString(it) == from && keys.getString(it + 1) == to }
+                    val all = List(keys.length()) { keys.getString(it) }
+                    val start = all.indexOf(from)
+                    val end = all.indexOf(to)
+                    start >= 0 && end > start && all.subList(start + 1, end).none(exists)
                 }
         }.getOrDefault(false)
         return rule.takeIf { adjacent }
