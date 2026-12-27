@@ -84,24 +84,6 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
     val soundEndMs = (currentEdges?.soundEndMs ?: current.durationMs)
         .coerceIn(current.durationMs / 2, current.durationMs)
     customPlan(current, next)?.let { return it }
-    // 默认直切：旧歌放到声音结束处，下一首从有声处进（40ms 只用来防爆音）。
-    // DIRECT_CUT_ALWAYS 改回 false 即恢复原来的节拍混音 / 淡化。歌单手动过渡不受影响。
-    val incomingVocalStart = nextEdges?.vocalStartMs
-    val incomingSoundStart = nextEdges?.soundStartMs ?: incomingAnalysis?.introSilenceMs ?: 0L
-    if (DIRECT_CUT_ALWAYS ||
-        (incomingVocalStart != null && incomingVocalStart - incomingSoundStart <= VOCAL_OPENING_MS)
-    ) {
-        return AutoMixPlan(
-            startPositionMs = minOf(soundEndMs - DIRECT_CUT_MS, current.durationMs - 120L).coerceAtLeast(0L),
-            durationMs = DIRECT_CUT_MS,
-            targetStartMs = minOf(incomingSoundStart, incomingVocalStart ?: incomingSoundStart).coerceAtLeast(0L),
-            tempoSpeed = 1f,
-            beatCount = 0,
-            transitionMode = "vocal_cut",
-            transitionReason = "旧歌声音结束处直接切入下一首",
-            bassSwap = false
-        )
-    }
     // 人声结束只是参考：唱到最后一刻的歌也要保证至少 minOverlap 的重叠，否则就是硬切。
     val vocalEnd = currentEdges?.vocalEndMs
     val minOverlapMs = minOf(limitMs, MIX_MIN_OVERLAP_MS)
@@ -211,14 +193,13 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                 transitionSeconds >= 6 -> intArrayOf(16, 8, 32, 4)
                 else -> intArrayOf(16, 8, 32, 4)
             }
-            else -> if (transitionSeconds >= 4) intArrayOf(16, 8, 4) else intArrayOf(8, 4, 16)
+            // 只有两首人声会撞在一起时才用短交接，其余尽量铺长。
+            else -> if (selectedReason.startsWith("两首人声")) intArrayOf(16, 8, 4) else intArrayOf(32, 16, 8, 4)
         }
         val maxLockedDurationMs = when {
-            !allowTempoShift && vocalEnd == null -> limitMs
-            !allowTempoShift -> maxOf(limitMs, MIX_LOCKED_MIN_OVERLAP_MS).coerceAtMost(MIX_MAX_OVERLAP_MS)
-            selectedMode == "long_mix" -> MIX_MAX_OVERLAP_MS
-            keyConflict -> 6_000L
-            else -> maxOf(limitMs, 10_000L).coerceAtMost(12_000L)
+            !allowTempoShift -> maxOf(limitMs, 12_000L).coerceAtMost(MIX_MAX_OVERLAP_MS)
+            keyConflict -> 8_000L
+            else -> MIX_MAX_OVERLAP_MS
         }
         for (count in preferredCounts) {
             val duration = period * count
@@ -276,16 +257,16 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
     }
 
     // Smooth fade is deliberately shorter when tempo grids cannot be locked.
-    val fadeTargetMs = if (!allowTempoShift) maxOf(limitMs, 6_000L) else when {
-        outgoing == null || incoming == null -> 6_000L
-        kotlin.math.abs(measuredSpeedRatio - 1f) >= 0.08f -> 4_000L
-        keyConflict -> 4_000L
-        phraseConfidence >= 0.18f -> 7_000L
-        else -> 6_000L
-    }.coerceIn(1_500L, 10_000L)
+    val fadeTargetMs = if (!allowTempoShift) maxOf(limitMs, 10_000L) else when {
+        outgoing == null || incoming == null -> 10_000L
+        kotlin.math.abs(measuredSpeedRatio - 1f) >= 0.08f -> 7_000L
+        keyConflict -> 7_000L
+        phraseConfidence >= 0.18f -> 12_000L
+        else -> 10_000L
+    }.coerceIn(1_500L, 12_000L)
     val fadePreferenceMs = transitionSeconds.coerceIn(2, 16) * 1_000L
     val fadeDurationTargetMs = if (!allowTempoShift) fadeTargetMs else if (fadePreferenceMs <= 4_000L) fadeTargetMs
-        else minOf(fadeTargetMs + (fadePreferenceMs - 4_000L) / 2L, 10_000L)
+        else minOf(fadeTargetMs + (fadePreferenceMs - 4_000L) / 2L, 12_000L)
     val fadeDurationMs = minOf(fadeDurationTargetMs, (soundEndMs - earliestStartMs).coerceAtLeast(500L))
     val rawStart = vocalEnd?.let { outgoingAnalysis?.energyDropStartMs }
         ?: (soundEndMs - fadeDurationMs)
