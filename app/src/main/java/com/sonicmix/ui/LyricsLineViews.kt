@@ -32,6 +32,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -259,9 +260,9 @@ private class WordBlock(
             return@with
         }
         val activeness = act
-        val sung = bright // 已唱区域固定使用统一高亮色；activeness 只控制动画强度，不再改变字色
+        val sung = Color.White // 已唱区域固定纯白，和未唱部分拉开对比；activeness 只控制动画强度
         val liftMax = LYRIC_WORD_LIFT_DP.dp.toPx()
-        val glowRadius = 16.dp.toPx()
+        val glowRadius = 18.dp.toPx()
 
         if (singleRow && overflows) updateScroll(now)
         val scrolled = singleRow && overflows && scrollX != 0f
@@ -373,12 +374,12 @@ private class WordBlock(
             // 两层不同半径的辉光：近处形成清晰柔亮的核心，外层只提供轻薄光晕。
             // 每帧只画当前状态，不保留历史帧，避免拖尾和残影。
             val outerShadow = if (glow > 0.015f) Shadow(
-                color = bright.copy(alpha = 0.28f * glow),
+                color = Color.White.copy(alpha = 0.45f * glow),
                 offset = Offset.Zero,
                 blurRadius = glowRadius * 1.35f * glow,
             ) else null
             val innerShadow = if (glow > 0.015f) Shadow(
-                color = bright.copy(alpha = 0.48f * glow),
+                color = Color.White.copy(alpha = 0.75f * glow),
                 offset = Offset.Zero,
                 blurRadius = glowRadius * 0.48f * glow,
             ) else null
@@ -425,7 +426,9 @@ internal fun WordSyncedText(
 ) {
     val measurer = rememberTextMeasurer()
     val specs = remember(line, nextLineStartMs) { buildWordSpecs(line, nextLineStartMs) }
-    val block = remember(specs, style, measurer, alignEnd) { WordBlock(specs, style, alignEnd, singleRow = false) }
+    val block = remember(specs, style, measurer, alignEnd) {
+        WordBlock(specs, style.copy(fontWeight = FontWeight.ExtraBold), alignEnd, singleRow = false)
+    }
     Spacer(
         modifier
             .fillMaxWidth()
