@@ -80,7 +80,7 @@ private fun chooseGenreDspProfile(
 ): Int {
     if (duet) return 0
     val outgoing = current.genres.map { it.trim().lowercase(java.util.Locale.ROOT) }.toSet()
-    val incoming = next.genres.map { it.trim().lowercase() }.toSet()
+    val incoming = next.genres.map { it.trim().lowercase(java.util.Locale.ROOT) }.toSet()
     // Missing metadata is not a reason to guess: retain the established mode-based behavior.
     if (outgoing.isEmpty() || incoming.isEmpty()) {
         return if (transitionMode == "long_mix") 2 else 1
