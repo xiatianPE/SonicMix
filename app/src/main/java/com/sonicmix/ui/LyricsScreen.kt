@@ -177,6 +177,8 @@ internal fun LyricsScreen(
     onReload: () -> Unit,
     onSeek: (Long) -> Unit,
     onTogglePlayback: () -> Unit,
+    embedded: Boolean = false,
+    embeddedModifier: Modifier = Modifier,
 ) {
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // 列表状态必须跟着“曲目 + 歌词”走：否则切歌后滚动位置 / 上一次的布局信息会留在上一首，
@@ -272,6 +274,80 @@ internal fun LyricsScreen(
         reveal.animateTo(1f, tween(900, easing = LinearOutSlowInEasing))
     }
 
+    @Composable
+    fun LyricsList(modifier: Modifier) {
+        BoxWithConstraints(modifier) {
+            val density = LocalDensity.current
+            val anchorDp = maxHeight * LYRIC_ANCHOR
+            anchorHolder[0] = with(density) { anchorDp.toPx() }
+            when {
+                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = DeckA)
+                }
+                lines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.MusicOff, null, tint = Muted, modifier = Modifier.size(42.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Text("暂时没有匹配到歌词", color = LyricTextColor, fontWeight = FontWeight.SemiBold)
+                        Text("检查网络，或在歌曲同目录放置同名 .lrc 文件", color = Muted, fontSize = 11.sp)
+                        TextButton(onClick = onReload) { Text("重新获取", color = DeckA) }
+                    }
+                }
+                else -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize()
+                        .hazeSource(state = hazeState)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent, .07f to Color.Black,
+                                    1f to Color.Black
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        },
+                    contentPadding = PaddingValues(
+                        top = anchorDp,
+                        bottom = (maxHeight - anchorDp).coerceAtLeast(0.dp),
+                        start = 10.dp, end = 10.dp,
+                    ),
+                ) {
+                    itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
+                        LyricsLineItem(
+                            index = index,
+                            line = line,
+                            nextLineStartMs = lines.getOrNull(index + 1)?.timeMs,
+                            nextAlignEnd = lines.getOrNull(index + 1)?.alignEnd == true,
+                            synced = synced,
+                            duet = duet,
+                            showTranslation = showTranslation,
+                            activeIndex = activeIndex,
+                            focus = focus,
+                            shift = shifts.getOrNull(index),
+                            reveal = reveal,
+                            browse = browse,
+                            blurEffects = blurEffects,
+                            smoothPos = smoothPos,
+                            onClick = {
+                                onSeek(line.timeMs)
+                                userBrowsing = false
+                                userScrolling = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 嵌入播放页右栏时只画歌词列表，背景和控件由播放页提供
+    if (embedded) {
+        LyricsList(embeddedModifier)
+        return
+    }
+
     Box(Modifier.fillMaxSize().blockTouchesBehind()) {
         Box(Modifier.fillMaxSize().hazeSource(state = hazeState)) {
             LyricsFlowBackground(primary, secondary, tertiary, flowMotion, extras)
@@ -290,6 +366,8 @@ internal fun LyricsScreen(
         Column(
             (if (isLandscape) {
                 Modifier.fillMaxHeight().widthIn(max = 1040.dp).fillMaxWidth().align(Alignment.TopCenter)
+            } else if (LocalConfiguration.current.screenWidthDp >= 600) {
+                Modifier.fillMaxHeight().widthIn(max = 680.dp).fillMaxWidth().align(Alignment.TopCenter)
             } else {
                 Modifier.fillMaxSize()
             }).then(if (isLandscape) Modifier else Modifier.verticalScroll(rememberScrollState()))
@@ -368,70 +446,7 @@ internal fun LyricsScreen(
                             modifier = Modifier.size(coverSize).clip(RoundedCornerShape(26.dp)),
                         )
                     }
-                    BoxWithConstraints(Modifier.weight(1.18f).fillMaxHeight()) {
-                        val density = LocalDensity.current
-                        val anchorDp = maxHeight * LYRIC_ANCHOR
-                        anchorHolder[0] = with(density) { anchorDp.toPx() }
-                        when {
-                            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = DeckA)
-                            }
-                            lines.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Rounded.MusicOff, null, tint = Muted, modifier = Modifier.size(42.dp))
-                                    Spacer(Modifier.height(12.dp))
-                                    Text("暂时没有匹配到歌词", color = LyricTextColor, fontWeight = FontWeight.SemiBold)
-                                    Text("检查网络，或在歌曲同目录放置同名 .lrc 文件", color = Muted, fontSize = 11.sp)
-                                    TextButton(onClick = onReload) { Text("重新获取", color = DeckA) }
-                                }
-                            }
-                            else -> LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize()
-                                    .hazeSource(state = hazeState)
-                                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                                    .drawWithContent {
-                                        drawContent()
-                                        drawRect(
-                                            Brush.verticalGradient(
-                                                0f to Color.Transparent, .07f to Color.Black,
-                                                1f to Color.Black
-                                            ),
-                                            blendMode = BlendMode.DstIn
-                                        )
-                                    },
-                                contentPadding = PaddingValues(
-                                    top = anchorDp,
-                                    bottom = (maxHeight - anchorDp).coerceAtLeast(0.dp),
-                                    start = 10.dp, end = 10.dp,
-                                ),
-                            ) {
-                                itemsIndexed(lines, key = { index, _ -> index }) { index, line ->
-                                    LyricsLineItem(
-                                        index = index,
-                                        line = line,
-                                        nextLineStartMs = lines.getOrNull(index + 1)?.timeMs,
-                                        nextAlignEnd = lines.getOrNull(index + 1)?.alignEnd == true,
-                                        synced = synced,
-                                        duet = duet,
-                                        showTranslation = showTranslation,
-                                        activeIndex = activeIndex,
-                                        focus = focus,
-                                        shift = shifts.getOrNull(index),
-                                        reveal = reveal,
-                                        browse = browse,
-                                        blurEffects = blurEffects,
-                                        smoothPos = smoothPos,
-                                        onClick = {
-                                            onSeek(line.timeMs)
-                                            userBrowsing = false
-                                            userScrolling = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    LyricsList(Modifier.weight(1.18f).fillMaxHeight())
                 }
                 Column(
                     Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),

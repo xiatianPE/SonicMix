@@ -157,6 +157,8 @@ internal fun SharedTransitionScope.SettingsScreen(
                     Column(
                         (if (isLandscape) {
                             Modifier.fillMaxHeight().widthIn(max = 980.dp).fillMaxWidth().align(Alignment.TopCenter)
+                        } else if (LocalConfiguration.current.screenWidthDp >= 600) {
+                            Modifier.fillMaxHeight().widthIn(max = 680.dp).fillMaxWidth().align(Alignment.TopCenter)
                         } else {
                             Modifier.fillMaxSize()
                         }).statusBarFade()

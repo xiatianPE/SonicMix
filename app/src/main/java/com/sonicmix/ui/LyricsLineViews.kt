@@ -298,52 +298,39 @@ private class WordBlock(
         runs.forEach { run ->
             val duration = (run.endMs - run.startMs).coerceAtLeast(1L)
             val p = ((now - run.startMs).toFloat() / duration).coerceIn(0f, 1f)
-            // 悬浮采用“抬起—短暂停留—柔和落回”的包络，而不是每个字一路升高后突然换下一个字。
-            // 这样相邻字的动作有重叠，整行仍保持稳定基线，不会出现阶梯式跳动。
-            // 提前轻轻抬起、跨越相邻字的交接区、唱完后再缓慢落下。
-            // 用绝对播放时间计算，下一字会在开唱前接上动作，避免每个字之间出现“顿一下”。
-            val liftIn = smooth01((now - (run.startMs - 90L)).toFloat() / 220f)
-            val liftOut = 1f - smooth01((now - (run.endMs + 120L)).toFloat() / 240f)
-            val liftEnvelope = liftIn * liftOut
-            val lift = -liftMax * liftEnvelope * activeness
-            // 扫光边缘宽度跟字宽成比例，并使用更柔和的过渡区，避免灰白交界像逐字切换一样生硬。
-            val edgeMax = maxOf(run.layout.size.height * 0.34f, 7.dp.toPx())
-            val edge = (run.width * 0.38f).coerceIn(6.dp.toPx(), edgeMax)
-
+            // Apple Music 式：字随演唱缓缓抬起并停在高处，整行失焦时（activeness 回落）一起落下。
+            val rise = smooth01((now - (run.startMs - 60L)).toFloat() / maxOf(duration, 600L))
+            val lift = -liftMax * rise * activeness
+            // 扫光的羽化宽度只跟字号有关，长短字的边缘观感一致。
+            val edge = run.layout.size.height * 0.55f
             val chars = run.chars
             if (chars != null &&
                 duration >= LYRIC_EMPHASIS_MIN_MS && chars.size in 1..LYRIC_EMPHASIS_MAX_CHARS
             ) {
                 // 每个真正的长音都能触发强调，不再只给整行最后一个词特殊动画。
                 drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, duration, edge, lift, glowRadius)
-            } else if (chars != null) {
-                // 连续扫光：每帧直接用原始单词进度定位扫光头，字符颜色按横向距离连续插值。
-                // 扫光头从 -soft/2 走到 width+soft/2：p=0 时一个字都不亮，p=1 时整词刚好全亮。
-                // （以前扫光头只走 0..width，单字词开唱前就已亮约 10%，唱完只亮到约 90%，
-                //   和实际演唱对不上。）
-                val soft = (chars.maxOf { it.layout.size.width.toFloat() } * 1.6f).coerceAtLeast(4.dp.toPx())
-                val head = -soft * 0.5f + (run.width + soft) * p
-                val preSung = dim
-                chars.forEach { ch ->
-                    val charWidth = ch.layout.size.width.toFloat().coerceAtLeast(1f)
-                    val charCenter = ch.x + charWidth * 0.5f
-                    val progress = if (p <= 0f) 0f else if (p >= 1f) 1f
-                    else ((head - charCenter) / soft + 0.5f).coerceIn(0f, 1f)
-                    val eased = smooth01(progress)
-                    val baseColor = lerp(preSung, sung, eased)
-                    // 扫光头带一层很轻的亮度峰值，让颜色过渡不再像一格一格点亮。
-                    val headSheen = (1f - abs(head - charCenter) / (soft * 0.72f)).coerceIn(0f, 1f)
-                    val color = lerp(baseColor, bright, headSheen * 0.16f * activeness)
-                    drawText(
-                        ch.layout,
-                        color = color,
-                        topLeft = Offset(run.x + ch.x, run.y + lift),
-                    )
-                }
             } else {
-                drawText(run.layout, color = if (p >= 1f) sung else dim, topLeft = Offset(run.x, run.y + lift))
+                drawSwept(run.layout, Offset(run.x, run.y + lift), p * (run.width + edge), edge, dim, sung)
             }
         }
+    }
+
+    /** 整词一次绘制，亮暗交界是一条连续的羽化渐变；[head] 是渐变右端相对文字左边缘的位置。 */
+    private fun DrawScope.drawSwept(
+        layout: TextLayoutResult,
+        topLeft: Offset,
+        head: Float,
+        edge: Float,
+        dim: Color,
+        sung: Color,
+        shadow: Shadow? = null,
+    ) {
+        drawText(
+            layout,
+            brush = Brush.horizontalGradient(listOf(sung, dim), startX = head - edge, endX = head),
+            topLeft = topLeft,
+            shadow = shadow,
+        )
     }
 
     /**
@@ -373,29 +360,16 @@ private class WordBlock(
             val pEnd = (ch.x + cw + edge * 0.5f) / total
             val localRaw = (p - pStart) / (pEnd - pStart).coerceAtLeast(0.0001f)
             val local = localRaw.coerceIn(0f, 1f)
-            val passed = smooth01(local)
             // 字符动画有严格的时间边界：[当前字开始, 下一个字开始)。
             // 一旦播放时间越过本字区间，立即清零辉光/抬升/放大，不允许呼吸尾波延续到下一个字。
             val inCharacterWindow = localRaw >= 0f && localRaw < 1f
             val sweepPulse = if (inCharacterWindow) {
                 sin(PI.toFloat() * local).coerceAtLeast(0f)
             } else 0f
-            val elapsed = (now - run.startMs).toFloat()
-            // 长音时长只改变当前字符动画的节奏，不额外叠加独立呼吸波，
-            // 避免字符时间窗结束后仍有残留动画。
-            val styleGain = when {
-                duration < 1_800L -> 1f
-                duration < 2_800L -> 0.90f + 0.10f * (0.5f + 0.5f * sin(
-                    elapsed / duration.toFloat() * PI.toFloat() * 2f
-                ))
-                else -> 0.82f + 0.18f * (0.5f + 0.5f * sin(
-                    elapsed / duration.toFloat() * (PI.toFloat() * 3f) - PI.toFloat() / 2f
-                ))
-            }
-            val glow = sweepPulse * styleGain * activeness
+            val glow = sweepPulse * activeness
             val extraLift = -LYRIC_EMPHASIS_LIFT_DP.dp.toPx() * glow
             val grow = 1f + (if (duration >= 1_800L) 0.065f else 0.045f) * glow
-            val color = lerp(dim, sung, passed)
+            val head = p * total - ch.x
             // 两层不同半径的辉光：近处形成清晰柔亮的核心，外层只提供轻薄光晕。
             // 每帧只画当前状态，不保留历史帧，避免拖尾和残影。
             val outerShadow = if (glow > 0.015f) Shadow(
@@ -422,9 +396,9 @@ private class WordBlock(
                     translate(0f, wordLift + extraLift)
                     if (grow != 1f) scale(grow, grow, pivot)
                 }) {
-                    if (outerShadow != null) drawText(ch.layout, color = color, topLeft = topLeft, shadow = outerShadow)
-                    if (innerShadow != null) drawText(ch.layout, color = color, topLeft = topLeft, shadow = innerShadow)
-                    drawText(ch.layout, color = color, topLeft = topLeft)
+                    if (outerShadow != null) drawSwept(ch.layout, topLeft, head, edge, dim, sung, outerShadow)
+                    if (innerShadow != null) drawSwept(ch.layout, topLeft, head, edge, dim, sung, innerShadow)
+                    drawSwept(ch.layout, topLeft, head, edge, dim, sung)
                 }
             }
         }

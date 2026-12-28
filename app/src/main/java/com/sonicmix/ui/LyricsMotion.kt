@@ -46,8 +46,8 @@ internal const val LYRIC_ANCHOR = 0.22f
 /** 抵消显示/输出延迟，让逐字高亮更跟手。 */
 internal const val LYRIC_WORD_LEAD_MS = 120L
 
-/** 普通逐字悬浮高度（dp）；相邻字的抬起/落下会在时间轴上交叠。 */
-internal const val LYRIC_WORD_LIFT_DP = 2.8f
+/** 唱过的字抬起的高度（dp），保持到整行失焦。 */
+internal const val LYRIC_WORD_LIFT_DP = 2.2f
 
 /** 长音字符的额外波浪上浮高度（dp）。 */
 internal const val LYRIC_EMPHASIS_LIFT_DP = 4.2f

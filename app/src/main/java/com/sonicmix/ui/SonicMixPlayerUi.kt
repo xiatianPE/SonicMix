@@ -578,6 +578,9 @@ fun SonicMixPlayerUi(
             } else -1
         }
     }
+    // 宽屏右栏歌词在子组合里读取，避免停在上一首
+    val lyricsDisplayState = rememberUpdatedState(lyricsDisplayResult)
+    val lyricIndexHolder = rememberUpdatedState(lyricIndexState)
     val currentLyricLine = lyricsDisplayResult.lines.getOrNull(lyricIndexState.value)
     // 播放页预览的逐字高亮：只有预览可见、且这一行带逐字时间时才逐帧外推进度
     val previewWordSynced = lyricsDisplayResult.synced && currentLyricLine?.wordTimings?.any { it.text.isNotBlank() } == true
@@ -1051,20 +1054,27 @@ fun SonicMixPlayerUi(
                     )
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha = .00f), Ink.copy(alpha = .08f), Ink.copy(alpha = .34f)))))
                     // 横屏缩小封面并限制内容最大宽度，避免把竖屏的大封面布局横向拉伸。
-                    val coverSize = if (isLandscape) {
-                        minOf(maxHeight * .46f, maxWidth * .25f)
-                    } else {
-                        minOf(maxWidth * .82f, maxHeight * .39f)
+                    // 按实际窗口尺寸判断，兼容分屏和折叠屏；平板另给一档封面尺寸。
+                    val isLandscape = maxWidth > maxHeight && maxWidth >= 600.dp
+                    val isTabletPortrait = !isLandscape && maxWidth >= 600.dp
+                    val coverSize = when {
+                        isLandscape && maxHeight >= 600.dp -> minOf(maxHeight - 340.dp, maxWidth * .36f, 440.dp)
+                        isLandscape -> minOf(maxHeight * .32f, maxWidth * .25f)
+                        // 556 = 内容限宽 600 减去左右各 22 的边距
+                        isTabletPortrait -> minOf(maxHeight * .42f, 556.dp)
+                        else -> minOf(maxWidth * .82f, maxHeight * .39f)
                     }
                     LaunchedEffect(current?.id) { com.sonicmix.AppLog.i("播放页", "标题/封面应显示 = ${current?.title}") }
                     val coverScale by animateFloatAsState(
-                        targetValue = if (isPlaying && coverMotion) 1f else .97f,
+                        targetValue = if (isPlaying && coverMotion) 1f else if (isLandscape && coverMotion) .82f else .97f,
                         animationSpec = tween(900, easing = FastOutSlowInEasing),
                         label = "cover-breathe"
                     )
                     Column(
                         (if (isLandscape) {
                             Modifier.fillMaxHeight().widthIn(max = 1120.dp).fillMaxWidth().align(Alignment.TopCenter)
+                        } else if (isTabletPortrait) {
+                            Modifier.fillMaxHeight().widthIn(max = 600.dp).fillMaxWidth().align(Alignment.TopCenter)
                         } else {
                             Modifier.fillMaxSize()
                         }).statusBarFade().hazeSource(state = playerHazeState)
@@ -1095,7 +1105,7 @@ fun SonicMixPlayerUi(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(
-                                    Modifier.weight(.88f).fillMaxHeight(),
+                                    Modifier.weight(.9f).fillMaxHeight().verticalScroll(rememberScrollState()),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center,
                                 ) {
@@ -1196,71 +1206,7 @@ fun SonicMixPlayerUi(
                                 }
                             }
                             bpmById[current!!.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
-    
-                                }
-                                Column(
-                                    Modifier.weight(1.12f).fillMaxHeight()
-                                        .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                            val previewIndex = lyricIndexState.value
-                            Column(
-                                Modifier.fillMaxWidth().padding(top = 10.dp)
-                                    .height(58.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        showLyrics = true
-                                    }
-                                    .padding(vertical = 8.dp, horizontal = 4.dp),
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                // 换句：旧句向上淡出、新句从下方淡入（和歌词页的节奏一致，不改变占位高度）
-                                AnimatedContent(
-                                    targetState = previewIndex,
-                                    transitionSpec = {
-                                        (androidx.compose.animation.fadeIn(tween(260, delayMillis = 60)) +
-                                            androidx.compose.animation.slideInVertically(
-                                                animationSpec = tween(320, easing = FastOutSlowInEasing)
-                                            ) { it / 2 }) togetherWith
-                                            (androidx.compose.animation.fadeOut(tween(150)) +
-                                                androidx.compose.animation.slideOutVertically(
-                                                    animationSpec = tween(260, easing = FastOutSlowInEasing)
-                                                ) { -it / 2 }) using
-                                            androidx.compose.animation.SizeTransform(clip = false) { _, _ ->
-                                                androidx.compose.animation.core.snap()
-                                            }
-                                    },
-                                    label = "mini-lyric-line",
-                                ) { index ->
-                                    val line = lyricsDisplayResult.lines.getOrNull(index)
-                                    Column(Modifier.fillMaxWidth()) {
-                                        val wordSynced = lyricsDisplayResult.synced && line?.wordTimings?.any { it.text.isNotBlank() } == true
-                                        if (line != null && wordSynced) {
-                                            WordSyncedPreview(
-                                                line = line,
-                                                nextLineStartMs = lyricsDisplayResult.lines.getOrNull(index + 1)?.timeMs?.takeIf { it >= 0L },
-                                                style = MiniLyricTextStyle,
-                                                bright = TextMain,
-                                                smoothPos = previewSmoothPos,
-                                            )
-                                        } else {
-                                            Text(
-                                                line?.originalText ?: if (lyricsLoading) "正在获取歌词…" else "暂无实时歌词",
-                                                color = TextMain.copy(alpha = if (line == null) .58f else 1f),
-                                                fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
-                                        }
-                                        if (showTranslation && !line?.translatedText.isNullOrBlank()) {
-                                            Text(line!!.translatedText, color = TextMain.copy(alpha = .72f),
-                                                fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.fillMaxWidth())
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(8.dp))
                             NowPlayingSeekBar(
                                 positionMs = positionMs,
                                 durationMs = currentDurationMs,
@@ -1286,100 +1232,36 @@ fun SonicMixPlayerUi(
                                 onOpenQueue = { openQueue() },
                             )
                             Spacer(Modifier.height(10.dp))
-                            if (!isLandscape) {
-                            DockGlassPanel(glassHaze) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("下一首该播放什么？", color = TextMain, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            when {
-                                                next != null && playbackMode == PlaybackMode.SMART_DJ -> "智能 DJ 已安排下一首 · 本轮不重复"
-                                                next != null -> "本轮还剩 ${upcomingQueue.size} 首 · 不重复播放"
-                                                current != null -> "本轮队列已播放完毕"
-                                                else -> "选择歌曲后开始播放"
-                                            },
-                                            color = Muted,
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(12.dp))
-                                if (next != null) {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        AsyncImage(
-                                            model = next.albumArtUri,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
-                                            contentScale = ContentScale.Crop
-                                        )
-                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                            Text(
-                                                next.title,
-                                                color = TextMain,
-                                                fontWeight = FontWeight.Medium,
-                                                fontSize = 14.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                next.artist.ifBlank { "未知艺术家" },
-                                                color = Muted,
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        bpmById[next.id]?.let { bpm ->
-                                            Column(horizontalAlignment = Alignment.End) {
-                                                Text("$bpm", color = DeckB, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                                Text("BPM", color = Muted, fontSize = 9.sp)
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Text("本轮队列没有待播放歌曲。切换模式或从曲库选择歌曲即可开始新一轮。", color = Muted, fontSize = 12.sp)
-                                }
-                                if (upcomingQueue.isNotEmpty()) {
-                                    Spacer(Modifier.height(12.dp))
-                                    HorizontalDivider(color = Hairline)
-                                    Spacer(Modifier.height(8.dp))
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("接下来播放", color = TextMain, fontWeight = FontWeight.Medium, fontSize = 12.sp)
-                                        Spacer(Modifier.weight(1f))
-                                        Text("${upcomingQueue.size} 首待播", color = Muted, fontSize = 10.sp)
-                                    }
-                                    upcomingQueue.take(3).forEachIndexed { index, trackIndex ->
-                                        val queuedTrack = tracks.getOrNull(trackIndex)
-                                        if (queuedTrack != null) {
-                                            Row(
-                                                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                                    .padding(vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text("${index + 1}", color = Muted, fontSize = 10.sp, modifier = Modifier.width(20.dp))
-                                                Cover(queuedTrack, 34.dp, corner = 8.dp)
-                                                Column(Modifier.weight(1f).padding(start = 9.dp)) {
-                                                    Text(queuedTrack.title, color = TextMain, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    Text(queuedTrack.artist.ifBlank { "未知艺术家" }, color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (upcomingQueue.size > 3) Text("还有 ${upcomingQueue.size - 3} 首歌曲…", color = Muted, fontSize = 10.sp)
-                                }
-                            }
-                            }
                             Spacer(Modifier.height(12.dp))
                             if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                                 AudioOutputUnavailableBanner(onRetryAudioOutput)
                             }
                                 }
+                                // 右栏：整屏高度的滚动歌词，点一句跳转
+                                val lyricsTrack = currentState.value
+                                LyricsScreen(
+                                    title = lyricsTrack?.title.orEmpty(),
+                                    artist = lyricsTrack?.artist.orEmpty(),
+                                    result = lyricsDisplayState.value,
+                                    loading = lyricsLoading,
+                                    activeIndex = lyricIndexHolder.value,
+                                    positionMs = positionMs,
+                                    durationMs = durationState.value,
+                                    trackId = lyricsTrack?.id ?: -1L,
+                                    isPlaying = lyricPlaybackState,
+                                    sharedSmoothPos = lyricSmoothPos,
+                                    primary = artworkColors.primary,
+                                    secondary = artworkColors.secondary,
+                                    tertiary = artworkColors.tertiary,
+                                    showTranslation = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual",
+                                    onToggleTranslation = {},
+                                    onBack = {},
+                                    onReload = { lyricsForceRefresh = true; lyricsReload++ },
+                                    onSeek = onSeek,
+                                    onTogglePlayback = onTogglePlayback,
+                                    embedded = true,
+                                    embeddedModifier = Modifier.weight(1.1f).fillMaxHeight(),
+                                )
                             }
                         } else {
                             Spacer(Modifier.height(12.dp))
