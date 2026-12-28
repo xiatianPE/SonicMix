@@ -259,7 +259,7 @@ private class WordBlock(
             return@with
         }
         val activeness = act
-        val sung = lerp(dim, bright, activeness)
+        val sung = bright // 已唱区域固定使用统一高亮色；activeness 只控制动画强度，不再改变字色
         val liftMax = LYRIC_WORD_LIFT_DP.dp.toPx()
         val glowRadius = 16.dp.toPx()
 
