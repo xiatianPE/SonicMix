@@ -158,7 +158,15 @@ object LyricsRepository {
         allowOnline: Boolean,
         mode: LyricsSourceMode,
         forceRefresh: Boolean
-    ): LyricsResult = LyricsCreditFilter.strip(loadUncachedRaw(context, track, allowOnline, mode, forceRefresh))
+    ): LyricsResult = LyricsBlockList.apply(
+        context,
+        LyricsCreditFilter.strip(
+            loadUncachedRaw(context, track, allowOnline, mode, forceRefresh), track.title, track.artist,
+        ),
+    )
+
+    /** 屏蔽规则变化后丢掉已过滤好的预载结果。 */
+    fun clearPreloaded() = preloaded.clear()
 
     private suspend fun loadUncachedRaw(
         context: Context,
