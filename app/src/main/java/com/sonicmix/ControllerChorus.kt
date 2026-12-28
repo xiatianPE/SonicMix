@@ -181,7 +181,8 @@ internal fun PlaybackController.buildChorusToChorusPlan(
         bassSwapHalfWidthMs = (outgoing.lateBeatPeriodMs * 0.5).toLong(),
         transitionMode = "chorus_to_chorus",
         transitionReason = "旧歌尾部能量接近峰值；同步歌词重复验证副歌；副歌首拍对齐低频交接",
-        speedRatio = fallback.speedRatio
+        speedRatio = fallback.speedRatio,
+        dspProfile = 3
     )
 }
 
