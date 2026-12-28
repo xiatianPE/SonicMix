@@ -9,7 +9,6 @@ constexpr float kPi = 3.14159265358979323846f;
 constexpr float kBassSwapHalfWidth = 0.05f;
 constexpr float kFadeShape = 0.25f;
 constexpr float kGainSmoothSeconds = 0.004f;
-constexpr bool kDjSweepEnabled = false;
 constexpr float kSweepOutMinHz = 25.0f;
 constexpr float kSweepOutMaxHz = 3500.0f;
 constexpr float kSweepOutCurve = 1.6f;
@@ -69,7 +68,8 @@ void Mixer::setCrossfade(float p, bool active) noexcept {
  active_.store(active, std::memory_order_release);
 }
 void Mixer::setTransition(uint64_t startFrame, uint64_t durationFrames, int outgoingDeck, bool bassSwap,
-                          uint64_t bassSwapCenterFrames, uint64_t bassSwapHalfWidthFrames) noexcept {
+                          uint64_t bassSwapCenterFrames, uint64_t bassSwapHalfWidthFrames,
+                          int transitionProfile) noexcept {
  outgoingDeck = outgoingDeck == 1 ? 1 : 0;
  bassSwapCenterFrames_.store(bassSwapCenterFrames, std::memory_order_relaxed);
  bassSwapHalfWidthFrames_.store(bassSwapHalfWidthFrames, std::memory_order_relaxed);
@@ -77,6 +77,7 @@ void Mixer::setTransition(uint64_t startFrame, uint64_t durationFrames, int outg
  transitionStartFrame_.store(startFrame, std::memory_order_relaxed);
  transitionDurationFrames_.store(std::max<uint64_t>(1, durationFrames), std::memory_order_relaxed);
  bassSwap_.store(bassSwap, std::memory_order_relaxed);
+ transitionProfile_.store(std::clamp(transitionProfile, 0, 3), std::memory_order_relaxed);
  scheduled_.store(true, std::memory_order_release);
  active_.store(true, std::memory_order_release);
 }
@@ -177,7 +178,8 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
  const float targetB = normB * deckEnabledB;
  if (smoothGainA_ < 0.0f) { smoothGainA_ = targetA; smoothGainB_ = targetB; smoothMaster_ = master; }
  const float gainCoef = 1.0f - std::exp(-1.0f / (kGainSmoothSeconds * std::max(sampleRate, 1.0f)));
- const bool sweepOn = kDjSweepEnabled && bassSwap;
+ const int transitionProfile = scheduled ? transitionProfile_.load(std::memory_order_relaxed) : 0;
+ const bool sweepOn = bassSwap && transitionProfile != 0;
  SweepCoeff outCoeff, inCoeff;
  float inWet = 0.0f;
  for (uint32_t frame = 0; frame < frames; ++frame) {
@@ -187,12 +189,18 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
    p = absoluteFrame <= start ? 0.0f : clamp01(static_cast<float>(absoluteFrame - start) / static_cast<float>(duration));
   }
   if (sweepOn && (frame & kSweepControlMask) == 0u) {
-   const float outHz = kSweepOutMinHz * std::pow(kSweepOutMaxHz / kSweepOutMinHz, std::pow(p, kSweepOutCurve));
-   outCoeff = makeSweepCoeff(outHz, kSweepOutQ, sampleRate);
-   const float open = smoothstep(p / kSweepInOpenAt);
-   const float inHz = kSweepInStartHz * std::pow((sampleRate * 0.45f) / kSweepInStartHz, open);
+   const float outEndHz = transitionProfile == 1 ? 2800.0f : transitionProfile == 2 ? 5200.0f : 1800.0f;
+   const float inStartHz = transitionProfile == 1 ? 1500.0f : transitionProfile == 2 ? 2400.0f : 1000.0f;
+   const float sweepStart = transitionProfile == 1 ? 0.08f : transitionProfile == 2 ? 0.02f : 0.16f;
+   const float sweepEnd = transitionProfile == 1 ? 0.78f : transitionProfile == 2 ? 0.62f : 0.88f;
+   const float q = transitionProfile == 2 ? 0.9f : kSweepOutQ;
+   const float sweep = smoothstep((p - sweepStart) / (sweepEnd - sweepStart));
+   const float outHz = kSweepOutMinHz * std::pow(outEndHz / kSweepOutMinHz, std::pow(sweep, kSweepOutCurve));
+   outCoeff = makeSweepCoeff(outHz, q, sampleRate);
+   const float open = smoothstep((p - sweepStart) / (sweepEnd - sweepStart));
+   const float inHz = inStartHz * std::pow((sampleRate * 0.45f) / inStartHz, open);
    inCoeff = makeSweepCoeff(inHz, kSweepInQ, sampleRate);
-   inWet = 1.0f - smoothstep((p - 0.25f) / (kSweepInOpenAt - 0.25f));
+   inWet = 1.0f - smoothstep((p - sweepStart) / (sweepEnd - sweepStart));
   }
   smoothGainA_ += (targetA - smoothGainA_) * gainCoef;
   smoothGainB_ += (targetB - smoothGainB_) * gainCoef;
