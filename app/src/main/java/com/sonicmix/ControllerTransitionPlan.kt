@@ -250,7 +250,12 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                 bassSwapHalfWidthMs = swapHalf,
                 transitionMode = selectedMode,
                 transitionReason = selectedReason,
-                speedRatio = measuredSpeedRatio
+                speedRatio = measuredSpeedRatio,
+                dspProfile = when {
+                    duet -> 0
+                    selectedMode == "long_mix" -> 2
+                    else -> 1
+                }
             )
         }
         // 一个整小节的版本都放不下（曲目尾巴太短）：落入下面的平滑淡化。
