@@ -14,7 +14,7 @@ class MusicLibraryStore(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     "sonicmix_library.db",
     null,
-    1
+    2
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -35,16 +35,18 @@ class MusicLibraryStore(context: Context) : SQLiteOpenHelper(
                 replay_gain_track_peak REAL,
                 replay_gain_album_peak REAL,
                 sound_check_gain REAL,
-                sound_check_peak REAL
+                sound_check_peak REAL,
+                genres TEXT NOT NULL DEFAULT ''
             )""".trimIndent()
         )
         db.execSQL("CREATE TABLE library_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS library_tracks")
-        db.execSQL("DROP TABLE IF EXISTS library_meta")
-        onCreate(db)
+        // Preserve the user's existing library snapshot; only add optional genre metadata.
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE library_tracks ADD COLUMN genres TEXT NOT NULL DEFAULT ''")
+        }
     }
 
     @Synchronized
@@ -89,7 +91,10 @@ class MusicLibraryStore(context: Context) : SQLiteOpenHelper(
                     replayGainTrackPeak = cursor.floatOrNull("replay_gain_track_peak"),
                     replayGainAlbumPeak = cursor.floatOrNull("replay_gain_album_peak"),
                     soundCheckGainDb = cursor.floatOrNull("sound_check_gain"),
-                    soundCheckPeak = cursor.floatOrNull("sound_check_peak")
+                    soundCheckPeak = cursor.floatOrNull("sound_check_peak"),
+                    genres = cursor.getColumnIndex("genres").takeIf { it >= 0 }
+                        ?.let { cursor.getString(it).orEmpty().split('\u001F').map(String::trim).filter(String::isNotEmpty) }
+                        ?: emptyList()
                 )
             }
         }
@@ -121,6 +126,7 @@ class MusicLibraryStore(context: Context) : SQLiteOpenHelper(
                     putNullable("replay_gain_album_peak", track.replayGainAlbumPeak)
                     putNullable("sound_check_gain", track.soundCheckGainDb)
                     putNullable("sound_check_peak", track.soundCheckPeak)
+                    put("genres", track.genres.joinToString("\u001F"))
                 }
                 db.insertOrThrow("library_tracks", null, values)
             }
