@@ -17,7 +17,7 @@ object NewAudioEngineNative {
     external fun setCrossfade(progress: Float, active: Boolean)
     external fun setTransition(
         startOutputFrame: Long, durationFrames: Long, outgoingDeck: Int, bassSwap: Boolean,
-        bassSwapCenterFrames: Long, bassSwapHalfWidthFrames: Long
+        bassSwapCenterFrames: Long, bassSwapHalfWidthFrames: Long, dspProfile: Int
     )
     external fun setActiveDeck(deck: Int)
     external fun markEnd(deck: Int)
@@ -96,10 +96,11 @@ class NewAudioEngine : PcmDeckOutput {
         NewAudioEngineNative.setCrossfade(progress.coerceIn(0f, 1f), active)
     fun setTransition(
         startOutputFrame: Long, durationFrames: Long, outgoingDeck: Int, bassSwap: Boolean,
-        bassSwapCenterFrames: Long = 0L, bassSwapHalfWidthFrames: Long = 0L
+        bassSwapCenterFrames: Long = 0L, bassSwapHalfWidthFrames: Long = 0L, dspProfile: Int = 0
     ) = NewAudioEngineNative.setTransition(
         startOutputFrame, durationFrames, outgoingDeck, bassSwap,
-        bassSwapCenterFrames.coerceAtLeast(0L), bassSwapHalfWidthFrames.coerceAtLeast(0L)
+        bassSwapCenterFrames.coerceAtLeast(0L), bassSwapHalfWidthFrames.coerceAtLeast(0L),
+        dspProfile.coerceIn(0, 3)
     )
     fun setActiveDeck(deck: Int) = NewAudioEngineNative.setActiveDeck(deck)
     fun setDeckGain(deck: Int, gain: Float) = NewAudioEngineNative.setDeckGain(deck, gain)
