@@ -23,7 +23,9 @@ data class Track(
     /** MediaStore album identity; album titles alone are not unique. */
     val albumId: Long = 0L,
     /** 1-based position within the album, when MediaStore has it. */
-    val trackNumber: Int = 0
+    val trackNumber: Int = 0,
+    /** Normalized genre tags from MediaStore or embedded metadata. */
+    val genres: List<String> = emptyList()
 ) {
     fun bpmCacheKey(): String = "$filePath|$modifiedTimeSec"
 
