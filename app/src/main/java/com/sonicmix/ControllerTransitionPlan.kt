@@ -79,7 +79,7 @@ private fun chooseGenreDspProfile(
     transitionMode: String
 ): Int {
     if (duet) return 0
-    val outgoing = current.genres.map { it.trim().lowercase() }.toSet()
+    val outgoing = current.genres.map { it.trim().lowercase(java.util.Locale.ROOT) }.toSet()
     val incoming = next.genres.map { it.trim().lowercase() }.toSet()
     // Missing metadata is not a reason to guess: retain the established mode-based behavior.
     if (outgoing.isEmpty() || incoming.isEmpty()) {
@@ -88,7 +88,8 @@ private fun chooseGenreDspProfile(
     val shared = outgoing.intersect(incoming)
     val dance = setOf("electronic", "house", "techno", "trance", "dubstep",
         "drum & bass", "dance", "disco", "synth pop")
-    val bassDriven = setOf("hip-hop", "trap", "funk", "r&b")
+    val bassDriven = setOf("hip-hop", "trap", "funk", "r&b", "rock",
+        "metal", "punk", "alternative rock")
     val acoustic = setOf("jazz", "classical", "folk", "country", "acoustic",
         "ambient", "soundtrack", "instrumental")
     return when {
