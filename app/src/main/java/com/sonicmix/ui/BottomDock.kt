@@ -158,6 +158,10 @@ internal fun SharedTransitionScope.BottomDock(
                     androidx.compose.ui.unit.IntOffset(0, -lift)
                 }
                 .fillMaxWidth()
+                // 平板 / 横屏：悬浮栏居中并限制最大宽度；手机竖屏不足 640dp，布局不变。
+                .wrapContentWidth(Alignment.CenterHorizontally)
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 0.dp)
                 .padding(bottom = navBottom + 8.dp)
                 .onGloballyPositioned { dockOrigin = it.positionInRoot() }
