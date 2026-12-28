@@ -7,7 +7,8 @@ class Mixer final {
 public:
  void setCrossfade(float p, bool active) noexcept;
  void setTransition(uint64_t startFrame, uint64_t durationFrames, int outgoingDeck, bool bassSwap,
-                    uint64_t bassSwapCenterFrames = 0, uint64_t bassSwapHalfWidthFrames = 0) noexcept;
+                    uint64_t bassSwapCenterFrames = 0, uint64_t bassSwapHalfWidthFrames = 0,
+                    int transitionProfile = 0) noexcept;
  void setActiveDeck(int deck) noexcept;
  // 只能在音频回调线程调用：无缝衔接时把滤波状态和增益交给下一个 Deck。
  void handoff(int from, int to) noexcept;
@@ -31,6 +32,7 @@ private:
  std::atomic<float> normalizationA_{1}, normalizationB_{1}, masterGain_{1}, routeGain_{1}, globalGain_{1};
  std::atomic<float> eqLowA_{1}, eqMidA_{1}, eqHighA_{1}, eqLowB_{1}, eqMidB_{1}, eqHighB_{1};
  std::atomic<bool> active_{false}, scheduled_{false}, bassSwap_{false};
+ std::atomic<int> transitionProfile_{0};
  std::atomic<int> deck_{0}, outgoingDeck_{0};
  std::atomic<uint64_t> transitionStartFrame_{0}, transitionDurationFrames_{1};
  // 低频交接点（相对过渡起点的帧偏移）与半宽；半宽为 0 表示使用默认的“中点 ± 5%”。
