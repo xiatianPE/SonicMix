@@ -69,8 +69,16 @@ object MusicScanner {
                 val albumId = cursor.getLong(albumIdCol)
                 val mediaTitle = cursor.getString(titleCol)?.trim().orEmpty()
                 val mediaArtist = cursor.getString(artistCol)?.trim()
-                    ?.takeUnless { it.isEmpty() || it == MediaStore.UNKNOWN_STRING }.orEmpty()
-                val mediaAlbum = cursor.getString(albumCol)?.trim().orEmpty()
+                    ?.takeUnless {
+                        it.isEmpty() || it == MediaStore.UNKNOWN_STRING || it.equals("Unknown", true) ||
+                            it.equals("Unknown artist", true)
+                    }.orEmpty()
+                val mediaAlbum = cursor.getString(albumCol)?.trim()
+                    ?.takeUnless {
+                        it.isEmpty() || it == MediaStore.UNKNOWN_STRING || it.equals("Unknown", true) ||
+                            it.equals("Unknown album", true)
+                    }.orEmpty()
+                val displayName = if (displayNameCol >= 0) cursor.getString(displayNameCol).orEmpty() else ""
                 val uri = ContentUris.withAppendedId(collection, id)
                 val path = if (pathCol >= 0) cursor.getString(pathCol)?.takeIf { it.isNotBlank() } ?: uri.toString() else uri.toString()
                 if (includedFolders.isNotEmpty() && includedFolders.none { folder ->
@@ -90,14 +98,15 @@ object MusicScanner {
                     .appendQueryParameter("v", modified.toString())
                     .build()
                 val mimeType = if (mimeTypeCol >= 0) cursor.getString(mimeTypeCol).orEmpty() else ""
-                val displayName = if (displayNameCol >= 0) cursor.getString(displayNameCol).orEmpty() else ""
                 val isWave = path.endsWith(".wav", true) || path.endsWith(".wave", true) ||
                     displayName.endsWith(".wav", true) || displayName.endsWith(".wave", true) ||
                     mimeType.lowercase(Locale.ROOT) in setOf(
                         "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave", "audio/x-pn-wav"
                     )
                 val waveTags = if (isWave) WaveTagReader.read(context, uri) else WaveTagReader.Tags()
-                val fileTitle = path.substringAfterLast("/").substringBeforeLast(".").trim()
+                val pathTitle = path.substringAfterLast("/").substringBeforeLast(".").trim()
+                val fileTitle = pathTitle.takeUnless { it.isBlank() || it.startsWith("content:", true) }
+                    ?: displayName.substringBeforeLast(".").trim()
                 val title = mediaTitle.takeUnless { it.isBlank() || it.equals("Unknown", true) ||
                     it.equals(MediaStore.UNKNOWN_STRING, true) || it.equals(fileTitle, true) }
                     ?: waveTags.title ?: mediaTitle.takeIf(String::isNotBlank)
