@@ -171,9 +171,9 @@ internal object LyricsCreditFilter {
         }
         val out = HashSet<Int>()
         var head = 0
-        while (head < minOf(n, MAX_HEAD_SCAN) && score(head) >= 4) out.add(head++)
+        while (head < minOf(n, HEAD_SCAN) && score(head) >= 4) out.add(head++)
         var tail = n - 1
-        while (tail >= maxOf(0, n - MAX_TAIL_SCAN) && score(tail) >= 4) out.add(tail--)
+        while (tail >= maxOf(0, n - TAIL_SCAN) && score(tail) >= 4) out.add(tail--)
         return out
     }
 
@@ -221,7 +221,7 @@ internal object LyricsCreditFilter {
 
         // ── 中间：只删高置信度的行；顺带清掉译文里的占位符（如 “//”）和制作信息 ──
         var cleaned = 0
-        val scored = scoredCredits(lines, norm)
+        val scored = scoredCredits(lines, norm.toList())
         val kept = (headEnd until tailStart).mapNotNull { k ->
             val line = lines[k]
             val translated = normalize(line.translatedText)
