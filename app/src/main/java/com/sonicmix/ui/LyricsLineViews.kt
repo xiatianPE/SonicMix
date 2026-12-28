@@ -48,7 +48,7 @@ import kotlin.math.sin
 /** 一个字（或音节）：文字、起止时间、后面有没有空格。 */
 private class WordSpec(val text: String, val startMs: Long, val endMs: Long, val spaceAfter: Boolean)
 
-/** 长音字拆成单个字符，各自独立做“波浪式”上浮 + 光晕（Apple Music 的长音强调）。 */
+/** 长音字拆成单个字符，各自独立做“波浪式”光晕（长音强调）。 */
 private class CharRun(val layout: TextLayoutResult, val x: Float, val index: Int)
 
 private class WordRun(
@@ -118,7 +118,7 @@ private fun easeOutCubic(x: Float): Float {
  * 动画（对标 Apple Music）：
  *  - 扫光：每个字内部从左到右柔和渐变，边缘宽度跟字号相关而不是跟字宽相关，短字也不会“一闪而过”；
  *  - 上浮：按时间（而不是字长）做 ease-out，字一开唱就缓缓抬起，并保持到整行失焦后一起落回；
- *  - 长音：拆成单个字符，光晕和放大像波浪一样依次扫过，唱完后慢慢收回；
+ *  - 长音：拆成单个字符，光晕像波浪一样依次扫过（不跳动、不放大）；
  *  - 对唱：第二位歌手整行靠右；
  *  - 单行模式（播放页预览）：不换行，跟着正在唱的字横向滚动。
  */
@@ -338,7 +338,7 @@ private class WordBlock(
 
     /**
      * 长音：整词共用一条扫光，但每个字符各自有一个“波峰”——
-     * 波峰扫到时该字符上浮、放大、发光，扫过后约 0.8 秒内慢慢收回。
+     * 波峰扫到时该字符发光，位置和大小保持不变。
      */
     private fun DrawScope.drawEmphasizedWord(
         run: WordRun,
@@ -356,22 +356,20 @@ private class WordBlock(
     ) {
         val total = run.width + edge
         chars.forEach { ch ->
-            // 颜色、悬浮和光晕共用同一个字符局部进度，避免扫光结束后才整词跳白。
-            // local 到达 1 后颜色立即保持亮色；悬浮波峰则自然回落，形成连续的逐字接力。
+            // 颜色和光晕共用同一个字符局部进度，避免扫光结束后才整词跳白。
+            // local 到达 1 后颜色立即保持亮色。
             val cw = ch.layout.size.width.toFloat().coerceAtLeast(1f)
             val pStart = (ch.x + edge * 0.5f) / total
             val pEnd = (ch.x + cw + edge * 0.5f) / total
             val localRaw = (p - pStart) / (pEnd - pStart).coerceAtLeast(0.0001f)
             val local = localRaw.coerceIn(0f, 1f)
             // 字符动画有严格的时间边界：[当前字开始, 下一个字开始)。
-            // 一旦播放时间越过本字区间，立即清零辉光/抬升/放大，不允许呼吸尾波延续到下一个字。
+            // 一旦播放时间越过本字区间，立即清零辉光，不允许呼吸尾波延续到下一个字。
             val inCharacterWindow = localRaw >= 0f && localRaw < 1f
             val sweepPulse = if (inCharacterWindow) {
                 sin(PI.toFloat() * local).coerceAtLeast(0f)
             } else 0f
             val glow = sweepPulse * activeness
-            val extraLift = -LYRIC_EMPHASIS_LIFT_DP.dp.toPx() * glow
-            val grow = 1f + (if (duration >= 1_800L) 0.065f else 0.045f) * glow
             val head = p * total - ch.x
             // 两层不同半径的辉光：近处形成清晰柔亮的核心，外层只提供轻薄光晕。
             // 每帧只画当前状态，不保留历史帧，避免拖尾和残影。
@@ -387,7 +385,6 @@ private class WordBlock(
             ) else null
             val topLeft = Offset(run.x + ch.x, run.y)
             val charWidth = cw
-            val pivot = Offset(topLeft.x + charWidth / 2f, topLeft.y + ch.layout.size.height / 2f)
             // 给辉光留出绘制空间，避免旧的紧贴字框裁切产生断边；不保留任何上一帧内容。
             clipRect(
                 left = topLeft.x - glowRadius,
@@ -395,9 +392,9 @@ private class WordBlock(
                 right = topLeft.x + charWidth + glowRadius,
                 bottom = topLeft.y + ch.layout.size.height + glowRadius,
             ) {
+                // 只跟普通字一样做整词的缓慢上浮，长音不再额外跳动或放大
                 withTransform({
-                    translate(0f, wordLift + extraLift)
-                    if (grow != 1f) scale(grow, grow, pivot)
+                    translate(0f, wordLift)
                 }) {
                     if (outerShadow != null) drawSwept(ch.layout, topLeft, head, edge, dim, sung, outerShadow)
                     if (innerShadow != null) drawSwept(ch.layout, topLeft, head, edge, dim, sung, innerShadow)
