@@ -1257,6 +1257,7 @@ fun SonicMixPlayerUi(
                                     onToggleTranslation = {},
                                     onBack = {},
                                     onReload = { lyricsForceRefresh = true; lyricsReload++ },
+                                    onBlocked = { lyricsReload++ },
                                     onSeek = onSeek,
                                     onTogglePlayback = onTogglePlayback,
                                     embedded = true,
@@ -1578,6 +1579,7 @@ fun SonicMixPlayerUi(
                     },
                     onBack = { showLyrics = false },
                     onReload = { lyricsForceRefresh = true; lyricsReload++ },
+                    onBlocked = { lyricsReload++ },
                     onSeek = onSeek,
                     onTogglePlayback = onTogglePlayback,
                 )

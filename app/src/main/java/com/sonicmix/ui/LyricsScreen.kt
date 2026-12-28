@@ -23,6 +23,12 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.sonicmix.library.LyricsRepository
+import com.sonicmix.library.LyricsBlockList
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.DragInteraction
@@ -179,7 +185,38 @@ internal fun LyricsScreen(
     onTogglePlayback: () -> Unit,
     embedded: Boolean = false,
     embeddedModifier: Modifier = Modifier,
+    onBlocked: () -> Unit = {},
 ) {
+    val blockContext = LocalContext.current
+    var blockTarget by remember { mutableStateOf<String?>(null) }
+    blockTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { blockTarget = null },
+            title = { Text("屏蔽这类歌词行？") },
+            text = { Text(target) },
+            confirmButton = {
+                TextButton(onClick = {
+                    LyricsBlockList.add(blockContext, target)
+                    LyricsRepository.clearPreloaded()
+                    blockTarget = null
+                    onBlocked()
+                }) { Text("屏蔽") }
+            },
+            dismissButton = {
+                Row {
+                    if (LyricsBlockList.count(blockContext) > 0) {
+                        TextButton(onClick = {
+                            LyricsBlockList.clear(blockContext)
+                            LyricsRepository.clearPreloaded()
+                            blockTarget = null
+                            onBlocked()
+                        }) { Text("清空屏蔽记录") }
+                    }
+                    TextButton(onClick = { blockTarget = null }) { Text("取消") }
+                }
+            },
+        )
+    }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // 列表状态必须跟着“曲目 + 歌词”走：否则切歌后滚动位置 / 上一次的布局信息会留在上一首，
     // 自动对齐拿到过期的行位置，表现为歌词页还停在上一首的状态。
@@ -330,6 +367,7 @@ internal fun LyricsScreen(
                             browse = browse,
                             blurEffects = blurEffects,
                             smoothPos = smoothPos,
+                            onLongClick = { blockTarget = line.text },
                             onClick = {
                                 onSeek(line.timeMs)
                                 userBrowsing = false
@@ -532,6 +570,7 @@ internal fun LyricsScreen(
                                     browse = browse,
                                     blurEffects = blurEffects,
                                     smoothPos = smoothPos,
+                                    onLongClick = { blockTarget = line.text },
                                     onClick = {
                                         onSeek(line.timeMs)
                                         userBrowsing = false
@@ -580,6 +619,7 @@ internal fun LyricsScreen(
  * 一行歌词。所有随焦点变化的样式（位移、缩放、亮度、模糊、入场）都在 graphicsLayer / drawBehind 里计算，
  * 即读取动画值只触发重绘，不触发重组。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LyricsLineItem(
     index: Int,
@@ -597,6 +637,7 @@ private fun LyricsLineItem(
     blurEffects: Array<RenderEffect?>?,
     smoothPos: () -> Long,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val bright = TextMain
     val wordSynced = synced && line.wordTimings.any { it.text.isNotBlank() }
@@ -678,7 +719,12 @@ private fun LyricsLineItem(
                 val p = pressAnim.value.coerceIn(0f, 1f)
                 if (p > .01f) drawRoundRect(Color.White.copy(alpha = .11f * p), cornerRadius = CornerRadius(18.dp.toPx()))
             }
-            .clickable(interactionSource = interaction, indication = null, enabled = synced, onClick = onClick)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onLongClick = onLongClick,
+                onClick = { if (synced) onClick() },
+            )
             .padding(
                 start = 10.dp + if (duet && line.alignEnd) DUET_INDENT else 0.dp,
                 end = 10.dp + if (duet && !line.alignEnd) DUET_INDENT else 0.dp,
