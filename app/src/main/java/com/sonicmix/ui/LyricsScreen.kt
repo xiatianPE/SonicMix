@@ -752,8 +752,8 @@ private fun LyricsLineItem(
         }
         if (line.translatedText.isNotBlank()) {
             val sweep = translationSweep.value.coerceIn(0f, 1f)
-            val translationBright = bright.copy(alpha = .78f)
-            val translationDim = bright.copy(alpha = .38f)
+            val translationBright = bright.copy(alpha = .48f)
+            val translationDim = bright.copy(alpha = .28f)
             val sweepEdge = .075f
             val translationBrush = when {
                 sweep <= 0f -> Brush.horizontalGradient(listOf(translationDim, translationDim))
