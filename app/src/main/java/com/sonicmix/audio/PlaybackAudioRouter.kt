@@ -315,13 +315,13 @@ class PlaybackAudioRouter(
 
     fun setTransition(
         startOutputFrame: Long, durationFrames: Long, outgoingDeck: Int, bassSwap: Boolean,
-        bassSwapCenterFrames: Long = 0L, bassSwapHalfWidthFrames: Long = 0L
+        bassSwapCenterFrames: Long = 0L, bassSwapHalfWidthFrames: Long = 0L, dspProfile: Int = 0
     ) {
         if (usingNewEngine) {
             mixerCrossfadeActive = true
             newEngine.setTransition(
                 startOutputFrame, durationFrames, outgoingDeck, bassSwap,
-                bassSwapCenterFrames, bassSwapHalfWidthFrames
+                bassSwapCenterFrames, bassSwapHalfWidthFrames, dspProfile
             )
         }
     }
