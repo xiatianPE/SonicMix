@@ -28,6 +28,7 @@ object MusicScanner {
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.DISPLAY_NAME,
             MediaStore.Audio.Media.DATA,
             MediaStore.Audio.Media.SIZE,
             MediaStore.Audio.Media.BITRATE,
@@ -35,8 +36,14 @@ object MusicScanner {
             MediaStore.Audio.Media.TRACK
         )
         val byFingerprint = LinkedHashMap<String, Track>()
-        // 部分设备不会把 WAV 标记为 IS_MUSIC，显式放行 WAV MIME 类型。
-        val selection = "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.MIME_TYPE} IN ('audio/wav', 'audio/x-wav')) AND ${MediaStore.Audio.Media.DURATION} >= ?"
+        // WAV 在不同厂商 ROM 上的 MIME 类型并不统一；同时按文件名后缀兜底。
+        // 这样即使系统把 WAV 标成 audio/* 之外的类型，也不会被 IS_MUSIC 过滤掉。
+        val selection = "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR " +
+            "${MediaStore.Audio.Media.MIME_TYPE} IN ('audio/wav', 'audio/x-wav', 'audio/wave', 'audio/vnd.wave', 'audio/x-pn-wav') OR " +
+            "LOWER(COALESCE(${MediaStore.Audio.Media.DATA}, '')) LIKE '%.wav' OR " +
+            "LOWER(COALESCE(${MediaStore.Audio.Media.DATA}, '')) LIKE '%.wave' OR " +
+            "LOWER(${MediaStore.Audio.Media.DISPLAY_NAME}) LIKE '%.wav' OR " +
+            "LOWER(${MediaStore.Audio.Media.DISPLAY_NAME}) LIKE '%.wave') AND ${MediaStore.Audio.Media.DURATION} >= ?"
         val cursor = context.contentResolver.query(
             collection, projection, selection, arrayOf(minimumDurationMs.toString()),
             "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
@@ -55,6 +62,7 @@ object MusicScanner {
             val modifiedCol = longColumn(MediaStore.Audio.Media.DATE_MODIFIED)
             val trackNumberCol = longColumn(MediaStore.Audio.Media.TRACK)
             val mimeTypeCol = longColumn(MediaStore.Audio.Media.MIME_TYPE)
+            val displayNameCol = longColumn(MediaStore.Audio.Media.DISPLAY_NAME)
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
@@ -82,8 +90,12 @@ object MusicScanner {
                     .appendQueryParameter("v", modified.toString())
                     .build()
                 val mimeType = if (mimeTypeCol >= 0) cursor.getString(mimeTypeCol).orEmpty() else ""
+                val displayName = if (displayNameCol >= 0) cursor.getString(displayNameCol).orEmpty() else ""
                 val isWave = path.endsWith(".wav", true) || path.endsWith(".wave", true) ||
-                    mimeType.equals("audio/wav", true) || mimeType.equals("audio/x-wav", true)
+                    displayName.endsWith(".wav", true) || displayName.endsWith(".wave", true) ||
+                    mimeType.lowercase(Locale.ROOT) in setOf(
+                        "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave", "audio/x-pn-wav"
+                    )
                 val waveTags = if (isWave) WaveTagReader.read(context, uri) else WaveTagReader.Tags()
                 val fileTitle = path.substringAfterLast("/").substringBeforeLast(".").trim()
                 val title = mediaTitle.takeUnless { it.isBlank() || it.equals("Unknown", true) ||
