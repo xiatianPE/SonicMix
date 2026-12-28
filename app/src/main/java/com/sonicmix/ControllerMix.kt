@@ -151,6 +151,7 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
             var durationMs = plan.durationMs
             var transitionMode = plan.transitionMode
             var transitionReason = plan.transitionReason
+            var dspProfile = plan.dspProfile
             var swapCenterMs = plan.bassSwapCenterMs
             var swapHalfMs = plan.bassSwapHalfWidthMs
             val grid = reliableBeatAnalysis(current)
@@ -177,6 +178,7 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
                     swapHalfMs = 0L
                     transitionMode = "smooth_fade"
                     transitionReason = "预载延迟后已无完整小节，降级为平滑淡化"
+                    dspProfile = 0
                     AppLog.w("AutoMix", "late preload, no bar left; using smooth fade")
                 }
             }
@@ -260,7 +262,8 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
                 bassSwap = plan.bassSwap,
                 // 节拍锁定的过渡把交接点压在下拍上（卡点）；其余情况为 0，混音器用默认的“中点 ± 5%”。
                 bassSwapCenterFrames = swapCenterMs * outputRate / 1_000L,
-                bassSwapHalfWidthFrames = swapHalfMs * outputRate / 1_000L
+                bassSwapHalfWidthFrames = swapHalfMs * outputRate / 1_000L,
+                dspProfile = dspProfile
             )
             status = when {
                 manual -> "手动节拍过渡"
