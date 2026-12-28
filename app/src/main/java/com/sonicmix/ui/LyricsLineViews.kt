@@ -330,6 +330,8 @@ private class WordBlock(
             layout,
             brush = Brush.horizontalGradient(listOf(sung, dim), startX = head - edge, endX = head),
             topLeft = topLeft,
+            // 必须显式给 alpha：同一个布局的画笔会保留上次 color = dim 画字时的透明度
+            alpha = 1f,
             shadow = shadow,
         )
     }
