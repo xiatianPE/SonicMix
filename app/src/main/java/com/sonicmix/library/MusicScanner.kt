@@ -35,8 +35,8 @@ object MusicScanner {
             MediaStore.Audio.Media.TRACK
         )
         val byFingerprint = LinkedHashMap<String, Track>()
-        // 部分设备不会把 WAV 标记为 IS_MUSIC，不能用该标志过滤音频。
-        val selection = "${MediaStore.Audio.Media.DURATION} >= ?"
+        // 部分设备不会把 WAV 标记为 IS_MUSIC，显式放行 WAV MIME 类型。
+        val selection = "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.MIME_TYPE} IN ('audio/wav', 'audio/x-wav')) AND ${MediaStore.Audio.Media.DURATION} >= ?"
         val cursor = context.contentResolver.query(
             collection, projection, selection, arrayOf(minimumDurationMs.toString()),
             "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
