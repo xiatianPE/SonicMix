@@ -19,6 +19,9 @@ object MusicScanner {
             .filter(String::isNotBlank)
         val minimumDurationMs = if (preferences.getBoolean(KEY_INCLUDE_SHORT, false)) 0L else 45_000L
         val replayGainDatabase = ReplayGainDatabase(context)
+        val genreCache = GenreCache(context)
+        // Read the system genre/member index once per scan instead of querying each track.
+        val systemGenres = GenreMetadataReader.readMediaStoreGenres(context)
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -127,7 +130,16 @@ object MusicScanner {
                     modifiedTimeSec = modified,
                     album = album,
                     albumId = albumId,
-                    trackNumber = resolvedTrackNumber
+                    trackNumber = resolvedTrackNumber,
+                    genres = systemGenres[id].orEmpty().ifEmpty {
+                        genreCache.getOrRead(
+                            Track(
+                                id = id, title = title, artist = artist, uri = uri,
+                                durationMs = duration, albumArtUri = artUri,
+                                filePath = path, fileSizeBytes = size, modifiedTimeSec = modified
+                            )
+                        ) { GenreMetadataReader.readEmbeddedGenres(context, uri) }
+                    }
                 )
                 val replayGain = replayGainDatabase.getOrRead(metadataTrack)
                 val track = metadataTrack.copy(
