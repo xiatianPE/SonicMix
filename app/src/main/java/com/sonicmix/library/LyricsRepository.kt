@@ -165,9 +165,6 @@ object LyricsRepository {
         ),
     )
 
-    /** 屏蔽规则变化后丢掉已过滤好的预载结果。 */
-    fun clearPreloaded() = preloaded.clear()
-
     private suspend fun loadUncachedRaw(
         context: Context,
         track: Track,
