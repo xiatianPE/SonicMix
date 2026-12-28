@@ -72,6 +72,34 @@ internal fun PlaybackController.reliableBeatAnalysis(track: Track): TrackBeatAna
  *   （32/16/8/4 拍），重叠可以比普通淡化更久；低频交接落在中段最近的下拍上，旧歌低音在下拍“让位”、新歌低音在下拍“接棒”。
  * - 否则（网格不可信 / 速度差太大，强行对拍只会打架）：退回一次平滑的等功率淡化，不做任何变速。
  */
+private fun chooseGenreDspProfile(
+    current: Track,
+    next: Track,
+    duet: Boolean,
+    transitionMode: String
+): Int {
+    if (duet) return 0
+    val outgoing = current.genres.map { it.trim().lowercase() }.toSet()
+    val incoming = next.genres.map { it.trim().lowercase() }.toSet()
+    // Missing metadata is not a reason to guess: retain the established mode-based behavior.
+    if (outgoing.isEmpty() || incoming.isEmpty()) {
+        return if (transitionMode == "long_mix") 2 else 1
+    }
+    val shared = outgoing.intersect(incoming)
+    val dance = setOf("electronic", "house", "techno", "trance", "dubstep",
+        "drum & bass", "dance", "disco", "synth pop")
+    val bassDriven = setOf("hip-hop", "trap", "funk", "r&b")
+    val acoustic = setOf("jazz", "classical", "folk", "country", "acoustic",
+        "ambient", "soundtrack", "instrumental")
+    return when {
+        shared.any { it in dance } -> if (transitionMode == "long_mix") 2 else 1
+        shared.any { it in bassDriven } -> 1
+        shared.any { it in acoustic } -> 3
+        // Different or broad genres use the gentler handoff profile.
+        else -> 3
+    }
+}
+
 internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track, allowTempoShift: Boolean): AutoMixPlan {
     val outgoingAnalysis = beatAnalysisById[current.id]
     val incomingAnalysis = beatAnalysisById[next.id]
@@ -251,11 +279,7 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                 transitionMode = selectedMode,
                 transitionReason = selectedReason,
                 speedRatio = measuredSpeedRatio,
-                dspProfile = when {
-                    duet -> 0
-                    selectedMode == "long_mix" -> 2
-                    else -> 1
-                }
+                dspProfile = chooseGenreDspProfile(current, next, duet, selectedMode)
             )
         }
         // 一个整小节的版本都放不下（曲目尾巴太短）：落入下面的平滑淡化。
