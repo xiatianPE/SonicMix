@@ -97,6 +97,8 @@ internal data class AutoMixPlan(
     val bassSwap: Boolean = true,
     /** 手动指定了进入点：缩短重叠时同步后移下一首的起点。 */
     val alignEnter: Boolean = false,
+    /** Native DSP profile: 0 neutral, 1 filtered cut, 2 phrase mix, 3 chorus handoff. */
+    val dspProfile: Int = 0,
 )
 
 internal class LiveEnergyState {
