@@ -40,9 +40,9 @@ Java_com_sonicmix_audio_NewAudioEngineNative_clearDeck(JNIEnv*,jobject,jint deck
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setCrossfade(JNIEnv*,jobject,jfloat p,jboolean active){engine.setCrossfade(p,active==JNI_TRUE);}
 extern "C" JNIEXPORT void JNICALL
-Java_com_sonicmix_audio_NewAudioEngineNative_setTransition(JNIEnv*,jobject,jlong startFrame,jlong durationFrames,jint outgoingDeck,jboolean bassSwap,jlong bassSwapCenterFrames,jlong bassSwapHalfWidthFrames){
+Java_com_sonicmix_audio_NewAudioEngineNative_setTransition(JNIEnv*,jobject,jlong startFrame,jlong durationFrames,jint outgoingDeck,jboolean bassSwap,jlong bassSwapCenterFrames,jlong bassSwapHalfWidthFrames,jint dspProfile){
  engine.setTransition(static_cast<uint64_t>(std::max<jlong>(0,startFrame)),static_cast<uint64_t>(std::max<jlong>(1,durationFrames)),outgoingDeck,bassSwap==JNI_TRUE,
-  static_cast<uint64_t>(std::max<jlong>(0,bassSwapCenterFrames)),static_cast<uint64_t>(std::max<jlong>(0,bassSwapHalfWidthFrames)));
+  static_cast<uint64_t>(std::max<jlong>(0,bassSwapCenterFrames)),static_cast<uint64_t>(std::max<jlong>(0,bassSwapHalfWidthFrames)),dspProfile);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setVocalBlend(JNIEnv*,jobject,jboolean enabled){engine.setVocalBlend(enabled==JNI_TRUE);}
