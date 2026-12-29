@@ -68,7 +68,7 @@ class PlaybackAudioRouter(
 
     fun setVocalBlend(enabled: Boolean) = newEngine.setVocalBlend(enabled)
 
-    fun setLateEntry(enabled: Boolean) = newEngine.setLateEntry(enabled)
+    fun setCurve(curve: Int) = newEngine.setCurve(curve)
 
     fun armChain(deck: Int) = newEngine.armChain(deck)
 
