@@ -13,7 +13,27 @@ import java.nio.ByteOrder
 import org.tensorflow.lite.Interpreter
 
 /** 曲头 / 曲尾探测结果：实际有声的位置，以及（需要时）歌声的位置。 */
-internal data class EdgeScan(val soundMs: Long?, val vocalMs: Long?)
+/** 头或尾的响度曲线：每 [STEP_MS] 一个点，单位 dB，相对本段响亮部分（95 分位）。 */
+internal class LevelCurve(private val startMs: Long, private val db: FloatArray) {
+    /** [fromMs, toMs) 的平均响度；超出扫描范围过半时返回 null。 */
+    fun mean(fromMs: Long, toMs: Long): Float? {
+        if (toMs <= fromMs) return null
+        val first = ((fromMs - startMs) / STEP_MS).toInt()
+        val last = ((toMs - startMs) / STEP_MS).toInt()
+        val from = first.coerceAtLeast(0)
+        val to = last.coerceAtMost(db.size)
+        if (to <= from || (to - from) * 2 < last - first) return null
+        var sum = 0f
+        for (i in from until to) sum += db[i]
+        return sum / (to - from)
+    }
+
+    override fun toString() = "LevelCurve(${db.size})"
+
+    companion object { const val STEP_MS = 500L }
+}
+
+internal data class EdgeScan(val soundMs: Long?, val vocalMs: Long?, val levels: LevelCurve? = null)
 
 /**
  * 扫描曲头或曲尾：按响度找到实际开始 / 结束有声的位置（跳过静音和很长的淡出），
@@ -119,12 +139,26 @@ internal object VocalDetector {
             val sound = soundEdge(audio, size, head)?.let { (startMs + it).coerceAtMost(durationMs) }
             val vocal = if (!needVocal) null
                 else classify(context, audio, size, head)?.let { (startMs + it).coerceAtMost(durationMs) }
-            return EdgeScan(sound, vocal)
+            return EdgeScan(sound, vocal, levels(audio, size, startMs))
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
             runCatching { extractor.release() }
         }
+    }
+
+    private fun levels(audio: FloatArray, size: Int, startMs: Long): LevelCurve? {
+        val block = (RATE * LevelCurve.STEP_MS / 1000).toInt()
+        val count = size / block
+        if (count < 2) return null
+        val rms = FloatArray(count) { b ->
+            var sum = 0f
+            for (i in b * block until (b + 1) * block) sum += audio[i] * audio[i]
+            kotlin.math.sqrt(sum / block)
+        }
+        val loud = maxOf(rms.sortedArray()[(count - 1) * 95 / 100], 0.001f)
+        val db = FloatArray(count) { 20f * kotlin.math.log10(maxOf(rms[it], 0.00001f) / loud) }
+        return LevelCurve(startMs, db)
     }
 
     private fun sample(pcm: ByteBuffer, offset: Int, bytes: Int): Float =
