@@ -230,7 +230,13 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
             keyConflict -> 8_000L
             else -> MIX_MAX_OVERLAP_MS
         }
-        for (count in preferredCounts) {
+        // 长混音时让过渡长度尽量贴近旧歌最后一个段落，而不是固定从最长的拍数试起。
+        val sectionStartMs = outgoingAnalysis?.takeIf { it.phraseConfidence >= 0.18f }?.outroPhraseStartMs
+        val orderedCounts = if (allowTempoShift && selectedMode == "long_mix" && sectionStartMs != null) {
+            val sectionBeats = (endLimit - sectionStartMs) / period
+            preferredCounts.sortedBy { kotlin.math.abs(it - sectionBeats) }.toIntArray()
+        } else preferredCounts
+        for (count in orderedCounts) {
             val duration = period * count
             if (duration > maxLockedDurationMs) continue
             // 能量下降点可能只是安静的副歌或清唱，只有歌词能确认人声结束时才采用。
@@ -242,7 +248,13 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                 ?.minByOrNull { kotlin.math.abs(it - rawStart) }
             val idealStart = phraseStart?.toDouble() ?: out.nextBarTimeMs(rawStart.coerceAtLeast(earliestStartMs.toDouble()))
             // 留不够尾巴就整小节地往前挪，保证终点也落在小节线上，而不是被硬截断。
-            val start = if (idealStart + duration > endLimit) out.prevBarTimeMs(endLimit - duration) else idealStart
+            var start = if (idealStart + duration > endLimit) out.prevBarTimeMs(endLimit - duration) else idealStart
+            // 不要在旧歌已经掉下去之后才开始混：人声结束点可确认时，往前挪到能量下降前的小节线（最多 8 拍）。
+            val dropMs = outgoingAnalysis?.energyDropStartMs?.takeIf { vocalEnd != null }?.toDouble()
+            if (allowTempoShift && dropMs != null && start > dropMs) {
+                val earlier = out.prevBarTimeMs(dropMs)
+                if (idealStart - earlier <= period * 8.0) start = earlier
+            }
             // 对齐小节线时允许比参考起点早最多一个小节。
             if (start < earliestStartMs - period * 4.0 || start < 0.0 || start + duration > endLimit + 1.0) continue
             // 为了放下更长的重叠而提前太多（>2 小节）会把旧歌还很满的段落提前切走，此时改用更短的版本。

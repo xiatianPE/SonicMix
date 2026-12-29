@@ -103,7 +103,9 @@ internal fun PlaybackController.ensureEdges(track: Track) {
             soundStartMs = head?.soundMs,
             soundEndMs = tail?.soundMs,
             vocalStartMs = lyricStart ?: head?.vocalMs,
-            vocalEndMs = lyricEnd ?: tail?.vocalMs
+            vocalEndMs = lyricEnd ?: tail?.vocalMs,
+            headLevels = head?.levels,
+            tailLevels = tail?.levels
         )
         edgesByKey[key] = edges
         edgeJobs.remove(key)

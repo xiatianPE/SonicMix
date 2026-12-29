@@ -1,5 +1,7 @@
 package com.sonicmix
 
+import com.sonicmix.library.LevelCurve
+
 import com.sonicmix.library.PlaylistTransitions
 import com.sonicmix.library.TransitionStyle
 import com.sonicmix.ui.Favorites
@@ -75,6 +77,8 @@ internal data class TrackEdges(
     val soundEndMs: Long?,
     val vocalStartMs: Long?,
     val vocalEndMs: Long?,
+    val headLevels: LevelCurve? = null,
+    val tailLevels: LevelCurve? = null,
 )
 
 internal data class AutoMixPlan(

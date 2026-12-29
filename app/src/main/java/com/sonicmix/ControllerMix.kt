@@ -256,11 +256,30 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
             // 每次过渡都写一遍，避免沿用上一次的状态；降级为平滑淡化时不双唱。
             val duet = plan.duet
             audioEngine.setVocalBlend(duet)
-            // 预载晚了导致拍数缩到 16 以下时，退回原来的曲线。
-            val lateEntry = plan.lateEntry && beats >= 16
-            audioEngine.setLateEntry(lateEntry)
-            AppLog.i("AutoMix", "lateEntry=$lateEntry")
-            AppLog.i("AutoMix", "duet=$duet")
+            val curve = chooseTransitionCurve(
+                mode = transitionMode,
+                duet = duet,
+                // 预载晚了导致拍数缩到 16 以下时，不再晚进场。
+                lateEntry = plan.lateEntry && beats >= 16,
+                beats = beats,
+                outgoing = edgesOf(current),
+                incoming = edgesOf(next),
+                outStartMs = mixStartPosition,
+                inStartMs = actualTargetStartMs,
+                durationMs = mixDurationMs
+            )
+            audioEngine.setCurve(curve.id)
+            // 开关打开且节拍锁定时，用对拍滤波过渡（4 短、5 标准、6 扩展、7 长）。
+            if (dspProfile != 0 && beats > 0) {
+                dspProfile = when {
+                    beats <= 8 -> 4
+                    beats >= 32 -> 7
+                    transitionMode == "long_mix" -> 6
+                    else -> 5
+                }
+            }
+            AppLog.i("AutoMix", "filterProfile=$dspProfile")
+            AppLog.i("AutoMix", "curve=${curve.name}")
             audioEngine.setTransition(
                 scheduledStartFrame,
                 (mixDurationMs * outputRate / 1_000L).coerceAtLeast(1L),
