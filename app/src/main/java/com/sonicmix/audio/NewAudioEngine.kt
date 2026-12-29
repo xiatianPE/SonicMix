@@ -22,6 +22,7 @@ object NewAudioEngineNative {
     external fun setActiveDeck(deck: Int)
     external fun markEnd(deck: Int)
     external fun setVocalBlend(enabled: Boolean)
+    external fun setLateEntry(enabled: Boolean)
     external fun armChain(deck: Int)
     external fun takeChainFrame(): Long
     external fun setDeckGain(deck: Int, gain: Float)
@@ -90,6 +91,7 @@ class NewAudioEngine : PcmDeckOutput {
     override fun clearDeck(deck: Int) = NewAudioEngineNative.clearDeck(deck)
     override fun markEnd(deck: Int) = NewAudioEngineNative.markEnd(deck)
     fun setVocalBlend(enabled: Boolean) = NewAudioEngineNative.setVocalBlend(enabled)
+    fun setLateEntry(enabled: Boolean) = NewAudioEngineNative.setLateEntry(enabled)
     fun armChain(deck: Int) = NewAudioEngineNative.armChain(deck)
     fun takeChainFrame(): Long = NewAudioEngineNative.takeChainFrame()
     fun setCrossfade(progress: Float, active: Boolean) =
