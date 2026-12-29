@@ -850,6 +850,20 @@ if (settingsPage == "about") {
                                         audioPreferences.edit().putBoolean("chorus_to_chorus_enabled", enabled).apply()
                                     }
                                 )
+                                HorizontalDivider(color = Hairline, modifier = Modifier.padding(vertical = 12.dp))
+                                var transitionFilterSweep by remember(context) {
+                                    mutableStateOf(audioPreferences.getBoolean("transition_filter_sweep_enabled", false))
+                                }
+                                SettingsSwitchRow(
+                                    icon = SettingsIcons.Sliders,
+                                    title = "过渡滤波扫频",
+                                    description = "控制过渡期间的额外动态滤波扫频。关闭时所有过渡（包括自建歌单过渡）的 dspProfile 固定为 0；不影响淡入淡出、低频交接和节拍逻辑。默认关闭。",
+                                    checked = transitionFilterSweep,
+                                    onCheckedChange = { enabled ->
+                                        transitionFilterSweep = enabled
+                                        audioPreferences.edit().putBoolean("transition_filter_sweep_enabled", enabled).apply()
+                                    }
+                                )
                             }
                             Spacer(Modifier.height(16.dp))
                         SettingsSectionLabel("音频输出", DeckB)
