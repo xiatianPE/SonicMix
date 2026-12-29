@@ -256,6 +256,10 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
             // 每次过渡都写一遍，避免沿用上一次的状态；降级为平滑淡化时不双唱。
             val duet = plan.duet
             audioEngine.setVocalBlend(duet)
+            // 预载晚了导致拍数缩到 16 以下时，退回原来的曲线。
+            val lateEntry = plan.lateEntry && beats >= 16
+            audioEngine.setLateEntry(lateEntry)
+            AppLog.i("AutoMix", "lateEntry=$lateEntry")
             AppLog.i("AutoMix", "duet=$duet")
             audioEngine.setTransition(
                 scheduledStartFrame,

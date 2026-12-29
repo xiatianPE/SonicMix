@@ -263,15 +263,21 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
             // 双唱：拍点已锁、调性不冲突，旧歌唱过重叠中点，新歌又有人声可接。
             val duet = allowTempoShift && !keyConflict && vocalEnd != null &&
                 nextEdges?.vocalStartMs != null && vocalEnd - start >= duration * 0.5
+            // 晚进场要求新歌前奏够长：开唱点要落在新歌已经淡进来之后，否则会吞掉人声。
+            val introMs = nextEdges?.vocalStartMs?.let { it - audibleStartMs }
+            val lateEntry = allowTempoShift && !duet && count >= 16 &&
+                introMs != null && introMs >= duration * 0.85 * tempoSpeed
             return AutoMixPlan(
                 startPositionMs = start.toLong().coerceIn(0L, current.durationMs),
                 durationMs = duration.toLong().coerceAtLeast(500L),
                 // 双唱时让新歌在约 35% 处开口；否则等旧歌唱完再进。
                 targetStartMs = incomingTarget(
                     if (duet) (duration * 0.35).toLong()
+                    else if (lateEntry) (duration * 0.85).toLong()
                     else entryOffset(start.toLong(), duration.toLong(), swapCenter)
                 ),
                 duet = duet,
+                lateEntry = lateEntry,
                 tempoSpeed = tempoSpeed,
                 outgoingTempoSpeed = outgoingTempoSpeed,
                 beatCount = count,

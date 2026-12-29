@@ -94,6 +94,8 @@ internal data class AutoMixPlan(
     val speedRatio: Float = tempoSpeed,
     /** 过渡中段同时保留两首歌的人声。 */
     val duet: Boolean = false,
+    /** 旧歌整段缓出、新歌最后四分之一才淡入。 */
+    val lateEntry: Boolean = false,
     val bassSwap: Boolean = true,
     /** 手动指定了进入点：缩短重叠时同步后移下一首的起点。 */
     val alignEnter: Boolean = false,
