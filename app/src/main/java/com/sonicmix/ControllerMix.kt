@@ -151,7 +151,9 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
             var durationMs = plan.durationMs
             var transitionMode = plan.transitionMode
             var transitionReason = plan.transitionReason
-            var dspProfile = plan.dspProfile
+            val filterSweepEnabled = audioPrefs.getBoolean("transition_filter_sweep_enabled", false)
+            // The switch gates only the optional transition filter sweep; all mix timing/gain logic stays unchanged.
+            var dspProfile = if (filterSweepEnabled) plan.dspProfile else 0
             var swapCenterMs = plan.bassSwapCenterMs
             var swapHalfMs = plan.bassSwapHalfWidthMs
             val grid = reliableBeatAnalysis(current)
@@ -230,6 +232,7 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
                 "AutoMix",
                 "transition startMs=$mixStartPosition durationMs=$mixDurationMs mode=$transitionMode " +
                     "beats=$beats speedRatio=${"%.4f".format(java.util.Locale.US, plan.speedRatio)} " +
+                    "filterSweepEnabled=$filterSweepEnabled dspProfile=$dspProfile " +
                     "reason=$transitionReason incomingStartMs=$actualTargetStartMs"
             )
             val outputRate = audioEngine.outputSampleRate().coerceAtLeast(1)
