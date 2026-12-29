@@ -17,6 +17,9 @@ constexpr double kBassCrossoverHz = 200.0;
 constexpr double kTrebleCrossoverHz = 3500.0;
 constexpr float kTrebleFadeStart = 0.0f;
 constexpr float kTrebleFadeEnd = 0.85f;
+constexpr float kLateEntryStart = 0.75f;
+constexpr float kLateBassStart = 0.80f;
+constexpr float kLateBassEnd = 0.95f;
 constexpr float kMidHalfWindow = 0.38f;
 constexpr float kMidMaxHalfSeconds = 4.5f;
 inline void fadePair(float p, float from, float to, float& outGain, float& inGain) noexcept {
@@ -165,6 +168,7 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
  const float midCenter = std::clamp(swapCenterFrames / static_cast<float>(duration), 0.35f, 0.65f);
  const float midHalf = std::min(kMidHalfWindow, kMidMaxHalfSeconds * sampleRate_.load(std::memory_order_relaxed) / static_cast<float>(duration));
  const bool vocalBlend = vocalBlend_.load(std::memory_order_acquire);
+ const bool lateEntry = scheduled && !vocalBlend && lateEntry_.load(std::memory_order_acquire);
  if (resetFilterState_.exchange(false, std::memory_order_acq_rel)) {
   for (auto& deckSplit : split_) for (auto& s : deckSplit) s = LrSplit{};
   for (auto& deckSplit : treble_) for (auto& s : deckSplit) s = TrebleSplit{};
@@ -203,8 +207,10 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
   smoothGainB_ += (targetB - smoothGainB_) * gainCoef;
   smoothMaster_ += (master - smoothMaster_) * gainCoef;
   const float shaped = p + (smoothstep(p) - p) * kFadeShape;
-  const float fadeOut = mix ? std::cos(shaped * kHalfPi) : 1.0f;
-  const float fadeIn = mix ? std::sin(shaped * kHalfPi) : 0.0f;
+  const float lateOut = std::sqrt(1.0f - p);
+  const float lateIn = std::sqrt(clamp01((p - kLateEntryStart) / (1.0f - kLateEntryStart)));
+  const float fadeOut = mix ? (lateEntry ? lateOut : std::cos(shaped * kHalfPi)) : 1.0f;
+  const float fadeIn = mix ? (lateEntry ? lateIn : std::sin(shaped * kHalfPi)) : 0.0f;
   const float fadeGainA = outgoing == 0 ? fadeOut : fadeIn;
   const float fadeGainB = outgoing == 1 ? fadeOut : fadeIn;
   const float inA = fadeGainA * smoothGainA_;
@@ -224,6 +230,15 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
     fadePair(p, midCenter - midHalf, midCenter + midHalf, mid[outgoing], mid[in]);
    }
    fadePair(p, kTrebleFadeStart, kTrebleFadeEnd, treble[outgoing], treble[in]);
+   if (lateEntry) {
+    // 三段都跟晚进场曲线走；低频仍然单独交接，避免两条低音线叠在一起。
+    float lowOut, lowIn;
+    fadePair(p, kLateBassStart, kLateBassEnd, lowOut, lowIn);
+    bass[outgoing] = lowOut * lateOut;
+    bass[in] = lowIn;
+    mid[outgoing] = treble[outgoing] = lateOut;
+    mid[in] = treble[in] = lateIn;
+   }
   }
   for (int channel = 0; channel < 2; ++channel) {
    const uint32_t index = frame * 2u + static_cast<uint32_t>(channel);

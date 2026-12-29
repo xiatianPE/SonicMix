@@ -14,6 +14,8 @@ public:
  void handoff(int from, int to) noexcept;
  // 双唱：过渡中段两首歌的中频（人声）同时保留。
  void setVocalBlend(bool enabled) noexcept { vocalBlend_.store(enabled, std::memory_order_release); }
+ // 晚进场：旧歌整段缓出，新歌只在最后四分之一淡入。
+ void setLateEntry(bool enabled) noexcept { lateEntry_.store(enabled, std::memory_order_release); }
  bool isCrossfading() const noexcept { return active_.load(std::memory_order_acquire); }
  bool isScheduledTransition() const noexcept { return scheduled_.load(std::memory_order_acquire); }
  uint64_t transitionStartFrame() const noexcept { return transitionStartFrame_.load(std::memory_order_acquire); }
@@ -44,6 +46,7 @@ private:
  std::atomic<double> lrHighB0_{0.0}, lrHighB1_{0.0}, lrHighB2_{0.0};
  std::atomic<double> lrA1_{0.0}, lrA2_{0.0};
  std::atomic<bool> vocalBlend_{false};
+ std::atomic<bool> lateEntry_{false};
  std::atomic<double> trLowB0_{0.0}, trHighB0_{0.0}, trA1_{0.0}, trA2_{0.0};
  std::atomic<float> sampleRate_{48000.0f};
  // 增益平滑状态（仅音频线程访问）：负数表示尚未初始化，第一次处理时直接取目标值。

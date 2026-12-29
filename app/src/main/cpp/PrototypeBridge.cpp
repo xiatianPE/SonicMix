@@ -47,6 +47,8 @@ Java_com_sonicmix_audio_NewAudioEngineNative_setTransition(JNIEnv*,jobject,jlong
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_setVocalBlend(JNIEnv*,jobject,jboolean enabled){engine.setVocalBlend(enabled==JNI_TRUE);}
 extern "C" JNIEXPORT void JNICALL
+Java_com_sonicmix_audio_NewAudioEngineNative_setLateEntry(JNIEnv*,jobject,jboolean enabled){engine.setLateEntry(enabled==JNI_TRUE);}
+extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_markEnd(JNIEnv*,jobject,jint deck){engine.markEnd(deck);}
 extern "C" JNIEXPORT void JNICALL
 Java_com_sonicmix_audio_NewAudioEngineNative_armChain(JNIEnv*,jobject,jint deck){engine.armChain(deck);}
