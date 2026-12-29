@@ -60,6 +60,18 @@ inline float smoothstep(float value) noexcept {
  const float x = clamp01(value);
  return x * x * (3.0f - 2.0f * x);
 }
+inline float ramp(float p, float from, float to) noexcept { return smoothstep((p - from) / (to - from)); }
+inline void curveGains(int curve, float p, float& out, float& in) noexcept {
+ constexpr float half = 1.57079632679489661923f;
+ switch (curve) {
+  case 1: out = std::sqrt(clamp01(1.0f - p)); in = std::sqrt(clamp01((p - kLateEntryStart) / (1.0f - kLateEntryStart))); break;
+  case 2: out = std::cos(ramp(p, 0.6f, 1.0f) * half); in = std::sin(ramp(p, 0.0f, 0.7f) * half); break;
+  case 3: out = std::cos(ramp(p, 0.4f, 1.0f) * half); in = std::sin(ramp(p, 0.0f, 0.35f) * half); break;
+  case 5: out = 1.0f; in = 1.0f; break;
+  case 6: out = 1.0f; in = std::sin(ramp(p, 0.0f, 0.25f) * half); break;
+  default: out = std::cos(ramp(p, 0.3f, 0.7f) * half); in = std::sin(ramp(p, 0.3f, 0.7f) * half); break;
+ }
+}
 }
 
 void Mixer::setCrossfade(float p, bool active) noexcept {
@@ -77,7 +89,7 @@ void Mixer::setTransition(uint64_t startFrame, uint64_t durationFrames, int outg
  transitionStartFrame_.store(startFrame, std::memory_order_relaxed);
  transitionDurationFrames_.store(std::max<uint64_t>(1, durationFrames), std::memory_order_relaxed);
  bassSwap_.store(bassSwap, std::memory_order_relaxed);
- transitionProfile_.store(std::clamp(transitionProfile, 0, 3), std::memory_order_relaxed);
+ transitionProfile_.store(std::clamp(transitionProfile, 0, 7), std::memory_order_relaxed);
  scheduled_.store(true, std::memory_order_release);
  active_.store(true, std::memory_order_release);
 }
@@ -168,10 +180,11 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
  const float midCenter = std::clamp(swapCenterFrames / static_cast<float>(duration), 0.35f, 0.65f);
  const float midHalf = std::min(kMidHalfWindow, kMidMaxHalfSeconds * sampleRate_.load(std::memory_order_relaxed) / static_cast<float>(duration));
  const bool vocalBlend = vocalBlend_.load(std::memory_order_acquire);
- const bool lateEntry = scheduled && !vocalBlend && lateEntry_.load(std::memory_order_acquire);
+ const int curve = scheduled && !vocalBlend ? curve_.load(std::memory_order_acquire) : 0;
  if (resetFilterState_.exchange(false, std::memory_order_acq_rel)) {
   for (auto& deckSplit : split_) for (auto& s : deckSplit) s = LrSplit{};
   for (auto& deckSplit : treble_) for (auto& s : deckSplit) s = TrebleSplit{};
+  for (auto& state : narrow_) { state.ic1[0] = state.ic1[1] = 0.0f; state.ic2[0] = state.ic2[1] = 0.0f; }
   for (auto& state : sweep_) { state.ic1[0] = state.ic1[1] = 0.0f; state.ic2[0] = state.ic2[1] = 0.0f; }
  }
  const float sampleRate = sampleRate_.load(std::memory_order_relaxed);
@@ -180,7 +193,11 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
  if (smoothGainA_ < 0.0f) { smoothGainA_ = targetA; smoothGainB_ = targetB; smoothMaster_ = master; }
  const float gainCoef = 1.0f - std::exp(-1.0f / (kGainSmoothSeconds * std::max(sampleRate, 1.0f)));
  const int transitionProfile = scheduled ? transitionProfile_.load(std::memory_order_relaxed) : 0;
- const bool sweepOn = bassSwap && transitionProfile != 0;
+ const bool sweepOn = bassSwap && transitionProfile != 0 && transitionProfile <= 3;
+ // 4~7：对拍滤波过渡。旧歌低通从高往低收，新歌高通从高往低放开。
+ const bool closeOn = bassSwap && transitionProfile >= 4;
+ SweepCoeff closeCoeff, openCoeff, narrowCoeff, widenCoeff;
+ float closeWet = 0.0f;
  SweepCoeff outCoeff, inCoeff;
  float inWet = 0.0f;
  for (uint32_t frame = 0; frame < frames; ++frame) {
@@ -203,14 +220,26 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
    inCoeff = makeSweepCoeff(inHz, kSweepInQ, sampleRate);
    inWet = 1.0f - smoothstep((p - sweepStart) / (sweepEnd - sweepStart));
   }
+  if (closeOn && (frame & kSweepControlMask) == 0u) {
+   const float from = transitionProfile == 4 ? 0.35f : transitionProfile == 7 ? 0.0f : 0.1f;
+   const float to = transitionProfile == 4 ? 0.65f : transitionProfile == 7 ? 1.0f : 0.9f;
+   const float x = ramp(p, from, to);
+   const float top = sampleRate * 0.45f;
+   closeCoeff = makeSweepCoeff(top * std::pow(250.0f / top, x), 0.8f, sampleRate);
+   openCoeff = makeSweepCoeff(1200.0f * std::pow(20.0f / 1200.0f, x), 0.8f, sampleRate);
+   // 6：扩展型，两边额外再收一端，旧歌从下往上收窄，新歌从上往下之外再由暗变亮。
+   narrowCoeff = makeSweepCoeff(20.0f * std::pow(400.0f / 20.0f, x), 0.8f, sampleRate);
+   widenCoeff = makeSweepCoeff(3000.0f * std::pow(top / 3000.0f, x), 0.8f, sampleRate);
+   closeWet = ramp(p, 0.0f, 0.05f);
+  }
   smoothGainA_ += (targetA - smoothGainA_) * gainCoef;
   smoothGainB_ += (targetB - smoothGainB_) * gainCoef;
   smoothMaster_ += (master - smoothMaster_) * gainCoef;
   const float shaped = p + (smoothstep(p) - p) * kFadeShape;
-  const float lateOut = std::sqrt(1.0f - p);
-  const float lateIn = std::sqrt(clamp01((p - kLateEntryStart) / (1.0f - kLateEntryStart)));
-  const float fadeOut = mix ? (lateEntry ? lateOut : std::cos(shaped * kHalfPi)) : 1.0f;
-  const float fadeIn = mix ? (lateEntry ? lateIn : std::sin(shaped * kHalfPi)) : 0.0f;
+  float curveOut = 1.0f, curveIn = 0.0f;
+  if (curve != 0) curveGains(curve, p, curveOut, curveIn);
+  const float fadeOut = mix ? (curve != 0 ? curveOut : std::cos(shaped * kHalfPi)) : 1.0f;
+  const float fadeIn = mix ? (curve != 0 ? curveIn : std::sin(shaped * kHalfPi)) : 0.0f;
   const float fadeGainA = outgoing == 0 ? fadeOut : fadeIn;
   const float fadeGainB = outgoing == 1 ? fadeOut : fadeIn;
   const float inA = fadeGainA * smoothGainA_;
@@ -230,14 +259,16 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
     fadePair(p, midCenter - midHalf, midCenter + midHalf, mid[outgoing], mid[in]);
    }
    fadePair(p, kTrebleFadeStart, kTrebleFadeEnd, treble[outgoing], treble[in]);
-   if (lateEntry) {
-    // 三段都跟晚进场曲线走；低频仍然单独交接，避免两条低音线叠在一起。
-    float lowOut, lowIn;
-    fadePair(p, kLateBassStart, kLateBassEnd, lowOut, lowIn);
-    bass[outgoing] = lowOut * lateOut;
-    bass[in] = lowIn;
-    mid[outgoing] = treble[outgoing] = lateOut;
-    mid[in] = treble[in] = lateIn;
+   if (curve != 0) {
+    // 中高频跟过渡曲线走；低频仍单独交接，避免两条低音线叠在一起。
+    mid[outgoing] = treble[outgoing] = curveOut;
+    mid[in] = treble[in] = curveIn;
+    if (curve == 1) {
+     float lowOut, lowIn;
+     fadePair(p, kLateBassStart, kLateBassEnd, lowOut, lowIn);
+     bass[outgoing] = lowOut * curveOut;
+     bass[in] = lowIn;
+    }
    }
   }
   for (int channel = 0; channel < 2; ++channel) {
@@ -258,6 +289,26 @@ void Mixer::process(const float* a, const float* b, float* out, uint32_t frames,
      svfTick(sampleA, sa.ic1[channel], sa.ic2[channel], inCoeff, lowA, highA);
      sampleB = highB;
      sampleA = sampleA + (lowA - sampleA) * inWet;
+    }
+   }
+   if (closeOn) {
+    const int in = 1 - outgoing;
+    float& outSample = outgoing == 0 ? sampleA : sampleB;
+    float& inSample = outgoing == 0 ? sampleB : sampleA;
+    float low, high;
+    float wet = outSample;
+    svfTick(wet, sweep_[outgoing].ic1[channel], sweep_[outgoing].ic2[channel], closeCoeff, low, high);
+    wet = low;
+    if (transitionProfile == 6) {
+     svfTick(wet, narrow_[outgoing].ic1[channel], narrow_[outgoing].ic2[channel], narrowCoeff, low, high);
+     wet = high;
+    }
+    outSample += (wet - outSample) * closeWet;
+    svfTick(inSample, sweep_[in].ic1[channel], sweep_[in].ic2[channel], openCoeff, low, high);
+    inSample = high;
+    if (transitionProfile == 6) {
+     svfTick(inSample, narrow_[in].ic1[channel], narrow_[in].ic2[channel], widenCoeff, low, high);
+     inSample = low;
     }
    }
    auto lrSplit = [&](float x, LrSplit& s, float& lowOut, float& highOut) {

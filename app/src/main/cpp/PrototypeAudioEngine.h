@@ -27,7 +27,7 @@ public:
  void setActiveDeck(int d) noexcept {mixer_.setActiveDeck(d);}
  // 无缝衔接：解码端 markEnd 表示整首已推完；armChain 指定紧接着播放的 Deck（-1 取消）。
  void setVocalBlend(bool enabled) noexcept {mixer_.setVocalBlend(enabled);}
- void setLateEntry(bool enabled) noexcept {mixer_.setLateEntry(enabled);}
+ void setCurve(int curve) noexcept {mixer_.setCurve(curve);}
  void markEnd(int deck) noexcept {if(deck>=0&&deck<2)decks_[deck].ended.store(true,std::memory_order_release);}
  void armChain(int deck) noexcept {chain_.store(deck==0||deck==1?deck:-1,std::memory_order_release);}
  int64_t takeChainFrame() noexcept {return chainFrame_.exchange(-1,std::memory_order_acq_rel);}
