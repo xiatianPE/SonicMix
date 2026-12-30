@@ -102,6 +102,7 @@ internal fun NetEaseTransportRow(
     onPlaybackModeChange: (PlaybackMode) -> Unit,
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -125,6 +126,7 @@ internal fun NetEaseTransportRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (!compact) {
             // 播放模式
             SpringPressActionButton(
                 onClick = {
@@ -158,6 +160,8 @@ internal fun NetEaseTransportRow(
                         modifier = Modifier.size(24.dp),
                     )
                 }
+            }
+
             }
 
             // 上一首
@@ -199,13 +203,15 @@ internal fun NetEaseTransportRow(
             }
 
             // 播放队列
-            SpringPressActionButton(onClick = onOpenQueue, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Rounded.PlaylistPlay, "播放队列", tint = TextMain.copy(alpha = .82f), modifier = Modifier.size(26.dp))
+            if (!compact) {
+                SpringPressActionButton(onClick = onOpenQueue, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.PlaylistPlay, "播放队列", tint = TextMain.copy(alpha = .82f), modifier = Modifier.size(26.dp))
+                }
             }
         }
 
         // 模式切换短提示：控制行上方居中，1.3 秒后淡出
-        AnimatedVisibility(
+        if (!compact) AnimatedVisibility(
             visible = hintVisible,
             modifier = Modifier.align(Alignment.TopCenter).offset(y = (-30).dp),
             enter = fadeIn(tween(300)) + scaleIn(initialScale = 0.88f, animationSpec = tween(360, easing = FastOutSlowInEasing)),
