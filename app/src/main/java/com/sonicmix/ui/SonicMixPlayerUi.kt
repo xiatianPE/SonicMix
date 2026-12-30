@@ -1237,6 +1237,7 @@ fun SonicMixPlayerUi(
                                 onTogglePlayback = onTogglePlayback,
                                 onPlaybackModeChange = onPlaybackModeChange,
                                 onOpenQueue = { openQueue() },
+                                compact = true,
                             )
                             if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                                 AudioOutputUnavailableBanner(onRetryAudioOutput)
