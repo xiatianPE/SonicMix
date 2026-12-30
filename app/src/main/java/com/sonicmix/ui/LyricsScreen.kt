@@ -317,6 +317,12 @@ internal fun LyricsScreen(
             val density = LocalDensity.current
             val anchorDp = maxHeight * LYRIC_ANCHOR
             anchorHolder[0] = with(density) { anchorDp.toPx() }
+            // 横屏右栏缩小字号：手机用 20sp，平板用 24sp
+            val lineStyle = when {
+                !embedded -> LyricTextStyle
+                maxHeight < 560.dp -> LyricTextStyle.copy(fontSize = 20.sp, lineHeight = 27.sp)
+                else -> LyricTextStyle.copy(fontSize = 24.sp, lineHeight = 31.sp)
+            }
             when {
                 loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = DeckA)
@@ -355,6 +361,7 @@ internal fun LyricsScreen(
                         LyricsLineItem(
                             index = index,
                             line = line,
+                            lineStyle = lineStyle,
                             nextLineStartMs = lines.getOrNull(index + 1)?.timeMs,
                             nextAlignEnd = lines.getOrNull(index + 1)?.alignEnd == true,
                             synced = synced,
@@ -624,6 +631,7 @@ internal fun LyricsScreen(
 private fun LyricsLineItem(
     index: Int,
     line: LyricLine,
+    lineStyle: TextStyle = LyricTextStyle,
     nextLineStartMs: Long?,
     nextAlignEnd: Boolean,
     synced: Boolean,
@@ -728,14 +736,15 @@ private fun LyricsLineItem(
             .padding(
                 start = 10.dp + if (duet && line.alignEnd) DUET_INDENT else 0.dp,
                 end = 10.dp + if (duet && !line.alignEnd) DUET_INDENT else 0.dp,
-                top = 9.dp, bottom = 9.dp,
+                top = if (lineStyle.fontSize.value < 22f) 6.dp else 9.dp,
+                bottom = if (lineStyle.fontSize.value < 22f) 6.dp else 9.dp,
             )
     ) {
         if (wordSynced) {
             WordSyncedText(
                 line = line,
                 nextLineStartMs = nextLineStartMs,
-                style = LyricTextStyle,
+                style = lineStyle,
                 bright = bright,
                 activeness = activeness,
                 dimAlpha = dimAlpha,
@@ -745,7 +754,7 @@ private fun LyricsLineItem(
             )
         } else {
             Text(
-                line.originalText, style = LyricTextStyle, color = bright,
+                line.originalText, style = lineStyle, color = bright,
                 modifier = if (line.alignEnd) Modifier.fillMaxWidth() else Modifier,
                 textAlign = if (line.alignEnd) TextAlign.End else null,
             )
@@ -785,8 +794,8 @@ private fun LyricsLineItem(
                     color = Color.Unspecified,
                     style = TextStyle(
                         brush = translationBrush,
-                        fontSize = 18.sp,
-                        lineHeight = 25.sp,
+                        fontSize = lineStyle.fontSize * .65f,
+                        lineHeight = lineStyle.lineHeight * .68f,
                         fontWeight = FontWeight.Medium,
                     ),
                     textAlign = if (line.alignEnd) TextAlign.End else null,

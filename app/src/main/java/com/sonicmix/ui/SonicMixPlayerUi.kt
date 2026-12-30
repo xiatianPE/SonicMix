@@ -231,6 +231,13 @@ fun SonicMixPlayerUi(
     }
     var librarySortMenu by remember { mutableStateOf(false) }
     var showLyrics by ui::showLyrics
+    // 横屏播放页右栏本身带歌词：停在歌词页时转横屏，自动回到播放页
+    LaunchedEffect(isLandscape, showLyrics) {
+        if (isLandscape && showLyrics) {
+            showNowPlaying = true
+            showLyrics = false
+        }
+    }
     var showOutputDeviceMenu by remember { mutableStateOf(false) }
     var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE).getInt("out_device_id", -1)) }
     var switchingOutputDevice by remember { mutableStateOf(false) }
@@ -1066,7 +1073,7 @@ fun SonicMixPlayerUi(
                     }
                     LaunchedEffect(current?.id) { com.sonicmix.AppLog.i("播放页", "标题/封面应显示 = ${current?.title}") }
                     val coverScale by animateFloatAsState(
-                        targetValue = if (isPlaying && coverMotion) 1f else if (isLandscape && coverMotion) .82f else .97f,
+                        targetValue = if (isPlaying && coverMotion) 1f else if (isLandscape && coverMotion) .92f else .97f,
                         animationSpec = tween(900, easing = FastOutSlowInEasing),
                         label = "cover-breathe"
                     )
@@ -1080,100 +1087,108 @@ fun SonicMixPlayerUi(
                         }).statusBarFade().hazeSource(state = playerHazeState)
                             .then(if (isLandscape) Modifier else Modifier.verticalScroll(rememberScrollState()))
                             .topBarsPadding().navigationBarsPadding()
-                            .padding(horizontal = if (isLandscape) 28.dp else 22.dp).padding(bottom = 18.dp)
+                            .padding(horizontal = if (isLandscape) 20.dp else 22.dp).padding(bottom = if (isLandscape) 8.dp else 18.dp)
                     ) {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, Icons.Rounded.KeyboardArrowDown, "收起", size = 42.dp,
-                                refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showNowPlaying = false
-                            })
-                            Spacer(Modifier.weight(1f))
-                            // 设备切换 + 分享合二为一：一个按钮，一块面板
-                            Box {
-                                LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, AirPlayAudioIcon, "播放设备与分享", size = 42.dp,
-                                refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
+                        if (!isLandscape) {
+                            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, Icons.Rounded.KeyboardArrowDown, "收起", size = 42.dp,
+                                    refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showOutputDeviceMenu = true
+                                    showNowPlaying = false
                                 })
+                                Spacer(Modifier.weight(1f))
+                                // 设备切换 + 分享合二为一：一个按钮，一块面板
+                                Box {
+                                    LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, AirPlayAudioIcon, "播放设备与分享", size = 42.dp,
+                                    refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
+                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showOutputDeviceMenu = true
+                                    })
+                                }
                             }
                         }
                         if (isLandscape) {
                             Row(
-                                Modifier.weight(1f).fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(26.dp),
+                                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 50.dp),
+                                horizontalArrangement = Arrangement.spacedBy(24.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(
-                                    Modifier.weight(.9f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                                    Modifier.weight(.9f).fillMaxHeight().padding(top = 6.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center,
                                 ) {
-                            Box(
-                                Modifier.fillMaxWidth().pointerInput(current!!.id) {
-                                    var dragDistance = 0f
-                                    detectHorizontalDragGestures(
-                                        onHorizontalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            dragDistance += dragAmount
-                                        },
-                                        onDragEnd = {
-                                            val threshold = 56.dp.toPx()
-                                            when {
-                                                dragDistance <= -threshold -> skipNextWithFeedback()
-                                                dragDistance >= threshold -> skipPreviousWithFeedback()
-                                            }
-                                            dragDistance = 0f
-                                        },
-                                        onDragCancel = { dragDistance = 0f },
-                                    )
-                                },
+                            BoxWithConstraints(
+                                Modifier.weight(1f).fillMaxWidth(),
                                 contentAlignment = Alignment.Center,
                             ) {
+                                val coverSize = minOf(maxWidth, maxHeight, 440.dp)
                                 Box(
-                                    Modifier
-                                        // 队列打开期间，真封面隐藏，由 QueueCoverFlight 接管飞行
-                                        .graphicsLayer { scaleX = coverScale; scaleY = coverScale; alpha = if (queueProgress.value > 0f) 0f else 1f }
-                                        .onGloballyPositioned { coverFlight.coords = it }
-                                ) {
-                                    AnimatedContent(
-                                        targetState = current!!.id,
-                                        transitionSpec = {
-                                            if (trackChangeDirection >= 0) {
-                                                (androidx.compose.animation.slideInHorizontally(
-                                                    animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
-                                                ) { it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
-                                                    (androidx.compose.animation.slideOutHorizontally(
-                                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
-                                                    ) { -it } + androidx.compose.animation.fadeOut(tween(180)))
-                                            } else {
-                                                (androidx.compose.animation.slideInHorizontally(
-                                                    animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
-                                                ) { -it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
-                                                    (androidx.compose.animation.slideOutHorizontally(
-                                                        animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
-                                                    ) { it } + androidx.compose.animation.fadeOut(tween(180)))
-                                            }
-                                        },
-                                        label = "track-artwork-swipe",
-                                    ) { animatedTrackId ->
-                                        val animatedTrack = indexById[animatedTrackId]?.let(tracks::getOrNull)?.takeIf { it.id == animatedTrackId }
-                                            ?: tracks.firstOrNull { it.id == animatedTrackId } ?: current!!
-                                        Cover(
-                                            animatedTrack, coverSize,
-                                            Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow)
-                                                .sharedElement(
-                                                    state = rememberSharedContentState(key = "album_art_${animatedTrackId}"),
-                                                    animatedVisibilityScope = fullPlayerVisibilityScope,
-                                                    boundsTransform = { _, _ -> tween(480, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
-                                                ),
-                                            corner = 28.dp,
-                                            dynamicEnabled = dynamicCoverEnabled,
+                                    Modifier.fillMaxWidth().pointerInput(current!!.id) {
+                                        var dragDistance = 0f
+                                        detectHorizontalDragGestures(
+                                            onHorizontalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragDistance += dragAmount
+                                            },
+                                            onDragEnd = {
+                                                val threshold = 56.dp.toPx()
+                                                when {
+                                                    dragDistance <= -threshold -> skipNextWithFeedback()
+                                                    dragDistance >= threshold -> skipPreviousWithFeedback()
+                                                }
+                                                dragDistance = 0f
+                                            },
+                                            onDragCancel = { dragDistance = 0f },
                                         )
+                                    },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        Modifier
+                                            // 队列打开期间，真封面隐藏，由 QueueCoverFlight 接管飞行
+                                            .graphicsLayer { scaleX = coverScale; scaleY = coverScale; alpha = if (queueProgress.value > 0f) 0f else 1f }
+                                            .onGloballyPositioned { coverFlight.coords = it }
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = current!!.id,
+                                            transitionSpec = {
+                                                if (trackChangeDirection >= 0) {
+                                                    (androidx.compose.animation.slideInHorizontally(
+                                                        animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
+                                                    ) { it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
+                                                        (androidx.compose.animation.slideOutHorizontally(
+                                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                                        ) { -it } + androidx.compose.animation.fadeOut(tween(180)))
+                                                } else {
+                                                    (androidx.compose.animation.slideInHorizontally(
+                                                        animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
+                                                    ) { -it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
+                                                        (androidx.compose.animation.slideOutHorizontally(
+                                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                                        ) { it } + androidx.compose.animation.fadeOut(tween(180)))
+                                                }
+                                            },
+                                            label = "track-artwork-swipe",
+                                        ) { animatedTrackId ->
+                                            val animatedTrack = indexById[animatedTrackId]?.let(tracks::getOrNull)?.takeIf { it.id == animatedTrackId }
+                                                ?: tracks.firstOrNull { it.id == animatedTrackId } ?: current!!
+                                            Cover(
+                                                animatedTrack, coverSize,
+                                                Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow)
+                                                    .sharedElement(
+                                                        state = rememberSharedContentState(key = "album_art_${animatedTrackId}"),
+                                                        animatedVisibilityScope = fullPlayerVisibilityScope,
+                                                        boundsTransform = { _, _ -> tween(480, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
+                                                    ),
+                                                corner = 28.dp,
+                                                dynamicEnabled = dynamicCoverEnabled,
+                                            )
+                                        }
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(18.dp))
+                            Spacer(Modifier.height(8.dp))
     
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 AnimatedContent(
@@ -1199,14 +1214,12 @@ fun SonicMixPlayerUi(
                                 ) { trackId ->
                                     val displayTrack = tracks.firstOrNull { it.id == trackId } ?: current!!
                                     Column(Modifier.weight(1f)) {
-                                        Text(displayTrack.title, color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                                        Text(displayTrack.title, color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(displayTrack.artist, color = Muted, fontSize = 14.sp)
+                                        Text(displayTrack.artist, color = Muted, fontSize = 12.sp, maxLines = 1)
                                     }
                                 }
                             }
-                            bpmById[current!!.id]?.let { Text("$it BPM", color = DeckB, modifier = Modifier.padding(top = 7.dp), fontSize = 12.sp) }
-                            Spacer(Modifier.height(8.dp))
                             NowPlayingSeekBar(
                                 positionMs = positionMs,
                                 durationMs = currentDurationMs,
@@ -1231,8 +1244,6 @@ fun SonicMixPlayerUi(
                                 onPlaybackModeChange = onPlaybackModeChange,
                                 onOpenQueue = { openQueue() },
                             )
-                            Spacer(Modifier.height(10.dp))
-                            Spacer(Modifier.height(12.dp))
                             if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                                 AudioOutputUnavailableBanner(onRetryAudioOutput)
                             }
@@ -1537,6 +1548,20 @@ fun SonicMixPlayerUi(
                                 AudioOutputUnavailableBanner(onRetryAudioOutput)
                             }
                         }
+                    }
+                    if (isLandscape) {
+                        LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, Icons.Rounded.KeyboardArrowDown, "收起", size = 42.dp,
+                                modifier = Modifier.align(Alignment.TopStart).topBarsPadding().padding(8.dp),
+                                refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showNowPlaying = false
+                            })
+                        LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, AirPlayAudioIcon, "播放设备与分享", size = 42.dp,
+                                modifier = Modifier.align(Alignment.TopEnd).topBarsPadding().padding(8.dp),
+                                refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showOutputDeviceMenu = true
+                                })
                     }
                 }
             }
