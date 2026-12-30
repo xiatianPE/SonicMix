@@ -320,8 +320,8 @@ internal fun LyricsScreen(
             // 横屏右栏缩小字号：手机用 20sp，平板用 24sp
             val lineStyle = when {
                 !embedded -> LyricTextStyle
-                maxHeight < 560.dp -> LyricTextStyle.copy(fontSize = 20.sp, lineHeight = 27.sp)
-                else -> LyricTextStyle.copy(fontSize = 24.sp, lineHeight = 31.sp)
+                maxHeight < 560.dp -> LyricTextStyle.copy(fontSize = 26.sp, lineHeight = 34.sp)
+                else -> LyricTextStyle.copy(fontSize = 28.sp, lineHeight = 37.sp)
             }
             when {
                 loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

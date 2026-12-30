@@ -1109,12 +1109,12 @@ fun SonicMixPlayerUi(
                         }
                         if (isLandscape) {
                             Row(
-                                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 50.dp),
+                                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp),
                                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(
-                                    Modifier.weight(.9f).fillMaxHeight().padding(top = 6.dp),
+                                    Modifier.weight(1.05f).fillMaxHeight().padding(top = 6.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center,
                                 ) {
@@ -1122,7 +1122,7 @@ fun SonicMixPlayerUi(
                                 Modifier.weight(1f).fillMaxWidth(),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                val coverSize = minOf(maxWidth, maxHeight, 440.dp)
+                                val coverSize = minOf(maxWidth, maxHeight, 520.dp)
                                 Box(
                                     Modifier.fillMaxWidth().pointerInput(current!!.id) {
                                         var dragDistance = 0f
@@ -1227,12 +1227,6 @@ fun SonicMixPlayerUi(
                                 onSeek = onSeek,
                                 isMixing = isMixing,
                                 glowColor = Color.White,
-                                centerContent = {
-                                    AudioFormatBadge(
-                                        text = audioInfo, isMixing = isMixing, trackKey = current!!.id,
-                                        glowColor = Color.White,
-                                    )
-                                },
                             )
                             Spacer(Modifier.height(4.dp))
                             NetEaseTransportRow(
@@ -1272,7 +1266,7 @@ fun SonicMixPlayerUi(
                                     onSeek = onSeek,
                                     onTogglePlayback = onTogglePlayback,
                                     embedded = true,
-                                    embeddedModifier = Modifier.weight(1.1f).fillMaxHeight(),
+                                    embeddedModifier = Modifier.weight(.95f).fillMaxHeight(),
                                 )
                             }
                         } else {
@@ -1551,13 +1545,13 @@ fun SonicMixPlayerUi(
                     }
                     if (isLandscape) {
                         LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, Icons.Rounded.KeyboardArrowDown, "收起", size = 42.dp,
-                                modifier = Modifier.align(Alignment.TopStart).topBarsPadding().padding(8.dp),
+                                modifier = Modifier.align(Alignment.TopStart).topBarsPadding().padding(20.dp),
                                 refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 showNowPlaying = false
                             })
                         LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, AirPlayAudioIcon, "播放设备与分享", size = 42.dp,
-                                modifier = Modifier.align(Alignment.TopEnd).topBarsPadding().padding(8.dp),
+                                modifier = Modifier.align(Alignment.TopEnd).topBarsPadding().padding(20.dp),
                                 refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     showOutputDeviceMenu = true
