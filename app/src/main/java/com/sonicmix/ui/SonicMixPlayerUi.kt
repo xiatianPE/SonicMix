@@ -216,6 +216,17 @@ fun SonicMixPlayerUi(
     var showDeveloper by ui::showDeveloper
     val context = LocalContext.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var landscapeControlsCompact by remember { mutableStateOf(false) }
+    var landscapeInteractionToken by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isLandscape, showNowPlaying, landscapeInteractionToken) {
+        if (isLandscape && showNowPlaying) {
+            landscapeControlsCompact = false
+            kotlinx.coroutines.delay(2_000)
+            landscapeControlsCompact = true
+        } else {
+            landscapeControlsCompact = false
+        }
+    }
     val hapticFeedback = LocalHapticFeedback.current
     var trackChangeDirection by remember { mutableIntStateOf(1) }
     // HazeState 在页面生命周期内保持稳定，搜索展开/收起只改变覆盖层，不重建背景渲染树。
@@ -1084,7 +1095,14 @@ fun SonicMixPlayerUi(
                             Modifier.fillMaxHeight().widthIn(max = 600.dp).fillMaxWidth().align(Alignment.TopCenter)
                         } else {
                             Modifier.fillMaxSize()
-                        }).statusBarFade().hazeSource(state = playerHazeState)
+                        }).pointerInput(isLandscape, showNowPlaying) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                    landscapeInteractionToken++
+                                }
+                            }
+                        }.statusBarFade().hazeSource(state = playerHazeState)
                             .then(if (isLandscape) Modifier else Modifier.verticalScroll(rememberScrollState()))
                             .topBarsPadding().navigationBarsPadding()
                             .padding(horizontal = if (isLandscape) 20.dp else 22.dp).padding(bottom = if (isLandscape) 8.dp else 18.dp)
@@ -1237,7 +1255,7 @@ fun SonicMixPlayerUi(
                                 onTogglePlayback = onTogglePlayback,
                                 onPlaybackModeChange = onPlaybackModeChange,
                                 onOpenQueue = { openQueue() },
-                                compact = true,
+                                compact = isLandscape && landscapeControlsCompact,
                             )
                             if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                                 AudioOutputUnavailableBanner(onRetryAudioOutput)
