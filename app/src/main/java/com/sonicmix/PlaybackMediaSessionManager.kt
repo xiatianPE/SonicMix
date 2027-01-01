@@ -104,6 +104,13 @@ internal class PlaybackMediaSessionManager(
                 if (isPlaying()) onTogglePlayback()
             }
 
+            // 车机点歌与语音点歌
+            override fun onPlayFromMediaId(mediaId: String, extras: android.os.Bundle?) =
+                CarLibrary.playMediaId(appContext, mediaId)
+
+            override fun onPlayFromSearch(query: String, extras: android.os.Bundle?) =
+                CarLibrary.playSearch(appContext, query)
+
             override fun onSkipToNext() = onNext()
             override fun onSkipToPrevious() = onPrevious()
             override fun onSeekTo(pos: Long) = onSeek(pos)
@@ -118,6 +125,17 @@ internal class PlaybackMediaSessionManager(
         }, handler)
         session.setSessionActivity(contentPendingIntent())
         mediaSession = session
+    }
+
+    val sessionToken: MediaSession.Token?
+        get() = mediaSession?.sessionToken
+
+    /** 车机连接时调用：还没开始播放也要让会话处于可点播状态。 */
+    fun prepareForBrowser() {
+        val session = mediaSession ?: return
+        session.isActive = true
+        if (currentTrack() != null) sync(forceState = true)
+        else updatePlaybackState(isPlaying(), 0L)
     }
 
     fun sync(forceState: Boolean = false) {
@@ -171,7 +189,8 @@ internal class PlaybackMediaSessionManager(
         val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or
             PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-            PlaybackState.ACTION_SEEK_TO
+            PlaybackState.ACTION_SEEK_TO or
+            PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or PlaybackState.ACTION_PLAY_FROM_SEARCH
         session.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(actions)
