@@ -56,7 +56,7 @@ internal fun rememberKeepScreenOn(playerVisible: Boolean): Pair<Boolean, () -> U
 }
 
 /**
- * 播放页右滑出来的抽屉：快捷开关、音频信息、专辑、歌手，底部保留播放控制。
+ * 播放页右拉出来的侧边抽屉：快捷开关、音频信息、专辑、歌手。
  * 左滑或返回键收起。
  */
 @Composable
@@ -66,10 +66,12 @@ internal fun PlayerDrawer(
     keepScreenOn: Boolean,
     onToggleKeepScreenOn: () -> Unit,
     onDevices: () -> Unit,
+    /** 抽屉上左右拖动的像素量，跟手移动。 */
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
     onClose: () -> Unit,
     backEnabled: Boolean,
     modifier: Modifier = Modifier,
-    footer: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     BackHandler(enabled = backEnabled, onBack = onClose)
@@ -79,17 +81,23 @@ internal fun PlayerDrawer(
     val artistCount = remember(tracks, track.artist) { tracks.count { it.artist == track.artist } }
     val favorite = Favorites.contains(context, track)
 
+    val drag by rememberUpdatedState(onDrag)
+    val dragEnd by rememberUpdatedState(onDragEnd)
+    val shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
     Column(
         modifier
+            .clip(shape)
+            .background(Ink.copy(alpha = .96f))
             // 吃掉点击，避免落到被盖住的封面和按钮上
             .pointerInput(Unit) { detectTapGestures { } }
             .pointerInput(Unit) {
-                var drag = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { drag = 0f },
-                    onDragEnd = { if (drag <= -56.dp.toPx()) onClose() },
-                ) { change, amount -> change.consume(); drag += amount }
-            },
+                    onDragEnd = { dragEnd() },
+                    onDragCancel = { dragEnd() },
+                ) { change, amount -> change.consume(); drag(amount) }
+            }
+            .statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 16.dp).padding(bottom = 12.dp),
     ) {
         Column(Modifier.padding(vertical = 10.dp)) {
             Text(track.title, color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold,
@@ -100,7 +108,7 @@ internal fun PlayerDrawer(
             Modifier.weight(1f).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Tile(Icons.Rounded.LightMode, if (keepScreenOn) "常亮：开" else "常亮：关", keepScreenOn, onToggleKeepScreenOn)
                 Tile(
                     if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -136,7 +144,6 @@ internal fun PlayerDrawer(
                 }
             }
         }
-        footer()
     }
 }
 

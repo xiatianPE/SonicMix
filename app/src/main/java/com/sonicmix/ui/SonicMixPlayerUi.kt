@@ -1,5 +1,6 @@
 package com.sonicmix.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Schedule
@@ -1092,62 +1093,30 @@ fun SonicMixPlayerUi(
                         animationSpec = tween(900, easing = FastOutSlowInEasing),
                         label = "cover-breathe"
                     )
-                    var drawerOpen by remember { mutableStateOf(false) }
-                    val drawerProgress by animateFloatAsState(
-                        targetValue = if (drawerOpen) 1f else 0f,
-                        animationSpec = tween(320, easing = FastOutSlowInEasing),
-                        label = "player-drawer",
-                    )
+                    // 抽屉：0 = 收起，1 = 拉到底；拖动时跟手
+                    val drawerProgress = remember { Animatable(0f) }
+                    val drawerScope = rememberCoroutineScope()
+                    // 横屏只盖左半边，右侧歌词不动
+                    val drawerWidth = if (isLandscape) maxWidth * .46f else minOf(maxWidth * .82f, 360.dp)
+                    val drawerWidthPx = with(LocalDensity.current) { drawerWidth.toPx() }
+                    val drawerVisible by remember { derivedStateOf { drawerProgress.value > 0f } }
                     val (keepScreenOn, toggleKeepScreenOn) = rememberKeepScreenOn(showNowPlaying)
-                    // 右滑打开抽屉；封面上的左右滑仍是切歌（子级先拿走手势）
-                    val openDrawerGesture = Modifier.pointerInput(Unit) {
-                        var drag = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { drag = 0f },
-                            onDragEnd = { if (drag >= 56.dp.toPx()) drawerOpen = true },
-                        ) { change, amount -> change.consume(); drag += amount }
-                    }
-                    // 抽屉出来时，原内容向右淡出
-                    val behindDrawer = Modifier.graphicsLayer {
-                        alpha = 1f - drawerProgress
-                        translationX = size.width * .25f * drawerProgress
-                    }
-                    val drawer: @Composable (Modifier) -> Unit = { drawerModifier ->
-                        val track = currentState.value
-                        if (track != null && (drawerOpen || drawerProgress > 0f)) PlayerDrawer(
-                            track = track,
-                            tracks = tracks,
-                            keepScreenOn = keepScreenOn,
-                            onToggleKeepScreenOn = toggleKeepScreenOn,
-                            onDevices = { showOutputDeviceMenu = true },
-                            onClose = { drawerOpen = false },
-                            backEnabled = drawerOpen && !showOutputDeviceMenu && !showQueue && showNowPlaying,
-                            modifier = drawerModifier.graphicsLayer {
-                                translationX = -size.width * (1f - drawerProgress)
-                                alpha = drawerProgress
-                            },
-                        ) {
-                            NowPlayingSeekBar(
-                                positionMs = positionMs,
-                                durationMs = currentDurationMs,
-                                trackId = track.id,
-                                onSeek = onSeek,
-                                isMixing = isMixing,
-                                glowColor = Color.White,
-                                dense = true,
-                            )
-                            NetEaseTransportRow(
-                                isPlaying = isPlaying,
-                                playbackMode = playbackMode,
-                                onPrevious = ::skipPreviousWithFeedback,
-                                onNext = ::skipNextWithFeedback,
-                                onTogglePlayback = onTogglePlayback,
-                                onPlaybackModeChange = onPlaybackModeChange,
-                                onOpenQueue = { drawerOpen = false; openQueue() },
-                                compact = false,
-                                dense = true,
-                            )
+                    fun settleDrawer(open: Boolean) {
+                        drawerScope.launch {
+                            drawerProgress.animateTo(if (open) 1f else 0f, tween(280, easing = FastOutSlowInEasing))
                         }
+                    }
+                    fun dragDrawer(amount: Float) {
+                        drawerScope.launch { drawerProgress.snapTo((drawerProgress.value + amount / drawerWidthPx).coerceIn(0f, 1f)) }
+                    }
+                    // 右拉打开；封面上的左右滑仍是切歌（子级先拿走手势）
+                    val openDrawerGesture = Modifier.pointerInput(drawerWidthPx) {
+                        var total = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { total = 0f },
+                            onDragEnd = { settleDrawer(total > drawerWidthPx * .3f) },
+                            onDragCancel = { settleDrawer(false) },
+                        ) { change, amount -> change.consume(); total += amount; dragDrawer(amount) }
                     }
                     Column(
                         (if (isLandscape) {
@@ -1156,7 +1125,7 @@ fun SonicMixPlayerUi(
                             Modifier.fillMaxHeight().widthIn(max = 600.dp).fillMaxWidth().align(Alignment.TopCenter)
                         } else {
                             Modifier.fillMaxSize()
-                        }).then(if (isLandscape) Modifier else openDrawerGesture.then(behindDrawer))
+                        }).then(if (isLandscape) Modifier else openDrawerGesture)
                         .pointerInput(isLandscape, showNowPlaying) {
                             awaitPointerEventScope {
                                 while (true) {
@@ -1196,7 +1165,7 @@ fun SonicMixPlayerUi(
                                 // 左栏：封面 + 标题 + 进度 + 按钮作为一组，同宽、整体居中并略微下移
                                 Box(Modifier.weight(1.05f).fillMaxHeight().then(openDrawerGesture)) {
                                     BoxWithConstraints(
-                                        Modifier.fillMaxSize().padding(top = 22.dp).then(behindDrawer),
+                                        Modifier.fillMaxSize().padding(top = 22.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                     val controlsHeight = 136.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -1333,7 +1302,6 @@ fun SonicMixPlayerUi(
                                 }
                                     }
                                     }
-                                    drawer(Modifier.fillMaxSize())
                                 }
                                 // 右栏：整屏高度的滚动歌词，点一句跳转
                                 val lyricsTrack = currentState.value
@@ -1636,10 +1604,34 @@ fun SonicMixPlayerUi(
                             }
                         }
                     }
-                    if (!isLandscape) drawer(
-                        Modifier.fillMaxSize().topBarsPadding().navigationBarsPadding()
-                            .padding(horizontal = 22.dp).padding(bottom = 18.dp),
-                    )
+                    val drawerTrack = currentState.value
+                    if (drawerVisible && drawerTrack != null) {
+                        // 竖屏在抽屉外压暗一层，点一下或左滑收起
+                        if (!isLandscape) Box(
+                            Modifier.fillMaxSize()
+                                .drawBehind { drawRect(Color.Black, alpha = .4f * drawerProgress.value) }
+                                .pointerInput(Unit) { detectTapGestures { settleDrawer(false) } }
+                                .pointerInput(drawerWidthPx) {
+                                    detectHorizontalDragGestures(
+                                        onDragEnd = { settleDrawer(drawerProgress.value > .7f) },
+                                        onDragCancel = { settleDrawer(true) },
+                                    ) { change, amount -> change.consume(); dragDrawer(amount) }
+                                },
+                        )
+                        PlayerDrawer(
+                            track = drawerTrack,
+                            tracks = tracks,
+                            keepScreenOn = keepScreenOn,
+                            onToggleKeepScreenOn = toggleKeepScreenOn,
+                            onDevices = { showOutputDeviceMenu = true },
+                            onDrag = ::dragDrawer,
+                            onDragEnd = { settleDrawer(drawerProgress.value > .7f) },
+                            onClose = { settleDrawer(false) },
+                            backEnabled = !showOutputDeviceMenu && !showQueue && showNowPlaying,
+                            modifier = Modifier.align(Alignment.TopStart).width(drawerWidth).fillMaxHeight()
+                                .graphicsLayer { translationX = -size.width * (1f - drawerProgress.value) },
+                        )
+                    }
                 }
             }
 
