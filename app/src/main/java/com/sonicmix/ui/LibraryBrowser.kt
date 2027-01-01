@@ -1,7 +1,9 @@
 package com.sonicmix.ui
 
 import dev.chrisbanes.haze.hazeSource
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.ViewColumn
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
@@ -293,7 +295,6 @@ internal fun LibraryBrowser(
         }
     }
     // 横屏右上角：排序 + 显示方式合在一枚玻璃胶囊里
-    var viewMenu by remember { mutableStateOf(false) }
     val listHaze = remember { HazeState() }
     val sortBall: @Composable BoxScope.() -> Unit = {
         val canSort = listSongs == null || tab == LibraryTab.SONG
@@ -326,14 +327,15 @@ internal fun LibraryBrowser(
                         }
                     }
                 }
-                Box {
-                    CapsuleAction(Icons.AutoMirrored.Rounded.FormatListBulleted, "显示方式") { viewMenu = true }
-                    DropdownMenu(expanded = viewMenu, onDismissRequest = { viewMenu = false }) {
-                        viewModes.forEach { (mode, name) ->
-                            DropdownMenuItem(text = { Text(if (mode == viewMode) "$name ✓" else name) },
-                                onClick = { changeView(mode); viewMenu = false })
-                        }
-                    }
+                // 点一下切到下一种排列，图标显示当前是哪一种
+                val index = viewModes.indexOfFirst { it.first == viewMode }.coerceAtLeast(0)
+                val icon = when (viewModes[index].first) {
+                    "grid" -> Icons.Rounded.GridView
+                    "double" -> Icons.Rounded.ViewColumn
+                    else -> Icons.AutoMirrored.Rounded.ViewList
+                }
+                CapsuleAction(icon, "排列方式：${viewModes[index].second}") {
+                    changeView(viewModes[(index + 1) % viewModes.size].first)
                 }
             }
         }

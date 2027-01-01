@@ -1,6 +1,5 @@
 package com.sonicmix.ui
 
-import androidx.compose.foundation.border
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -18,7 +17,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -53,7 +51,6 @@ internal const val LiquidGlassAgsl = """
     uniform float rimIntensity;   // 描边/高光整体强度，建议 0.4~0.7
     uniform float time;           // 秒，驱动水面波纹 / 焦散的缓慢流动
     uniform float reflectStrength; // 水面反射整体强度，0 关闭，1 默认
-    uniform float edgeShade;       // 边缘压暗强度：浅色底靠它显出厚度
 
     float roundedRectDistance(float2 p, float2 halfSize, float radius) {
         float2 q = abs(p) - (halfSize - float2(radius));
@@ -97,7 +94,7 @@ internal const val LiquidGlassAgsl = """
         // 4) 厚度：边缘与下半部轻微压暗（预乘 alpha，直接乘 rgb 即可）
         float2 lightDir2 = normalize(float2(-0.55, -0.83));          // 光从左上来
         float facing = dot(normal, lightDir2);                       // 朝光为正，背光为负
-        float shade = edgeShade * bend * (0.55 - 0.45 * facing);
+        float shade = 0.025 * bend * (0.55 - 0.45 * facing);
         shade += 0.008 * smoothstep(0.35, 1.0, (p.y / halfSize.y) * 0.5 + 0.5); // 底部再暗一点
         color.rgb *= half(1.0 - shade);
 
@@ -138,8 +135,6 @@ internal const val LiquidGlassAgsl = """
 internal fun Modifier.liquidGlassFrame(shape: Shape, elevation: Dp = 12.dp): Modifier = this
     .shadow(elevation, shape, clip = false)
     .clip(shape)
-    // 浅色底上透明玻璃几乎看不出轮廓，补一圈淡描边
-    .then(if (LocalSonicPalette.current.dark) Modifier else Modifier.border(1.dp, Hairline, shape))
 
 /**
  * 液态玻璃的背景层：Haze 高斯模糊 → （API 33+）AGSL 水滴折射 → 轻微压暗。
@@ -178,7 +173,6 @@ internal fun BoxScope.LiquidGlassBackdrop(
         }
     }
     val placeholder = LocalSonicPalette.current.glassSolid
-    val light = !LocalSonicPalette.current.dark
     val shader = remember { if (Build.VERSION.SDK_INT >= 33) RuntimeShader(LiquidGlassAgsl) else null }
     val timeState = remember { mutableFloatStateOf(waterClockSeconds()) }
     if (animated && shader != null) {
@@ -217,20 +211,11 @@ internal fun BoxScope.LiquidGlassBackdrop(
                             time = timeState.floatValue,
                             reflect = reflect,
                             distortion = distortion,
-                            edgeShade = if (light) 0.14f else 0.025f,
                         )
                     }
                 }
                 .hazeEffect(state = hazeState, style = hazeStyle) { blurEnabled = true }
         )
-        // 浅色底上纯透明玻璃和背景融在一起：叠一层上亮下透的薄雾，让玻璃面看得出来
-        if (light) {
-            Box(
-                Modifier.matchParentSize().background(
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = .55f), Color.White.copy(alpha = .18f)))
-                )
-            )
-        }
     }
 }
 
@@ -245,7 +230,6 @@ private fun liquidGlassEffect(
     time: Float,
     reflect: Float,
     distortion: Float,
-    edgeShade: Float,
 ): androidx.compose.ui.graphics.RenderEffect? {
     if (w <= 1f || h <= 1f) return null
     // RenderEffect 创建时会快照 uniform，所以必须先设置再创建
@@ -259,7 +243,6 @@ private fun liquidGlassEffect(
     shader.setFloatUniform("rimIntensity", 0.20f)
     shader.setFloatUniform("time", time)
     shader.setFloatUniform("reflectStrength", reflect)
-    shader.setFloatUniform("edgeShade", edgeShade)
     return android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "composable").asComposeRenderEffect()
 }
 

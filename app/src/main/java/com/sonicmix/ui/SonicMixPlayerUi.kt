@@ -1092,6 +1092,63 @@ fun SonicMixPlayerUi(
                         animationSpec = tween(900, easing = FastOutSlowInEasing),
                         label = "cover-breathe"
                     )
+                    var drawerOpen by remember { mutableStateOf(false) }
+                    val drawerProgress by animateFloatAsState(
+                        targetValue = if (drawerOpen) 1f else 0f,
+                        animationSpec = tween(320, easing = FastOutSlowInEasing),
+                        label = "player-drawer",
+                    )
+                    val (keepScreenOn, toggleKeepScreenOn) = rememberKeepScreenOn(showNowPlaying)
+                    // 右滑打开抽屉；封面上的左右滑仍是切歌（子级先拿走手势）
+                    val openDrawerGesture = Modifier.pointerInput(Unit) {
+                        var drag = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { drag = 0f },
+                            onDragEnd = { if (drag >= 56.dp.toPx()) drawerOpen = true },
+                        ) { change, amount -> change.consume(); drag += amount }
+                    }
+                    // 抽屉出来时，原内容向右淡出
+                    val behindDrawer = Modifier.graphicsLayer {
+                        alpha = 1f - drawerProgress
+                        translationX = size.width * .25f * drawerProgress
+                    }
+                    val drawer: @Composable (Modifier) -> Unit = { drawerModifier ->
+                        val track = currentState.value
+                        if (track != null && (drawerOpen || drawerProgress > 0f)) PlayerDrawer(
+                            track = track,
+                            tracks = tracks,
+                            keepScreenOn = keepScreenOn,
+                            onToggleKeepScreenOn = toggleKeepScreenOn,
+                            onDevices = { showOutputDeviceMenu = true },
+                            onClose = { drawerOpen = false },
+                            backEnabled = drawerOpen && !showOutputDeviceMenu && !showQueue && showNowPlaying,
+                            modifier = drawerModifier.graphicsLayer {
+                                translationX = -size.width * (1f - drawerProgress)
+                                alpha = drawerProgress
+                            },
+                        ) {
+                            NowPlayingSeekBar(
+                                positionMs = positionMs,
+                                durationMs = currentDurationMs,
+                                trackId = track.id,
+                                onSeek = onSeek,
+                                isMixing = isMixing,
+                                glowColor = Color.White,
+                                dense = true,
+                            )
+                            NetEaseTransportRow(
+                                isPlaying = isPlaying,
+                                playbackMode = playbackMode,
+                                onPrevious = ::skipPreviousWithFeedback,
+                                onNext = ::skipNextWithFeedback,
+                                onTogglePlayback = onTogglePlayback,
+                                onPlaybackModeChange = onPlaybackModeChange,
+                                onOpenQueue = { drawerOpen = false; openQueue() },
+                                compact = false,
+                                dense = true,
+                            )
+                        }
+                    }
                     Column(
                         (if (isLandscape) {
                             Modifier.fillMaxHeight().widthIn(max = 1120.dp).fillMaxWidth().align(Alignment.TopCenter)
@@ -1099,7 +1156,8 @@ fun SonicMixPlayerUi(
                             Modifier.fillMaxHeight().widthIn(max = 600.dp).fillMaxWidth().align(Alignment.TopCenter)
                         } else {
                             Modifier.fillMaxSize()
-                        }).pointerInput(isLandscape, showNowPlaying) {
+                        }).then(if (isLandscape) Modifier else openDrawerGesture.then(behindDrawer))
+                        .pointerInput(isLandscape, showNowPlaying) {
                             awaitPointerEventScope {
                                 while (true) {
                                     awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -1136,143 +1194,146 @@ fun SonicMixPlayerUi(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 // 左栏：封面 + 标题 + 进度 + 按钮作为一组，同宽、整体居中并略微下移
-                                BoxWithConstraints(
-                                    Modifier.weight(1.05f).fillMaxHeight().padding(top = 22.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                val controlsHeight = 136.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-                                val groupCover = minOf(maxWidth, maxHeight - controlsHeight, 520.dp).coerceAtLeast(96.dp)
-                                Column(
-                                    Modifier.width(minOf(maxOf(groupCover, 264.dp), maxWidth)),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                            BoxWithConstraints(
-                                Modifier.weight(1f, fill = false).fillMaxWidth(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                val coverSize = minOf(maxHeight, groupCover)
-                                Box(
-                                    Modifier.fillMaxWidth().pointerInput(current!!.id) {
-                                        var dragDistance = 0f
-                                        detectHorizontalDragGestures(
-                                            onHorizontalDrag = { change, dragAmount ->
-                                                change.consume()
-                                                dragDistance += dragAmount
-                                            },
-                                            onDragEnd = {
-                                                val threshold = 56.dp.toPx()
-                                                when {
-                                                    dragDistance <= -threshold -> skipNextWithFeedback()
-                                                    dragDistance >= threshold -> skipPreviousWithFeedback()
-                                                }
-                                                dragDistance = 0f
-                                            },
-                                            onDragCancel = { dragDistance = 0f },
-                                        )
-                                    },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Box(
-                                        Modifier
-                                            // 队列打开期间，真封面隐藏，由 QueueCoverFlight 接管飞行
-                                            .graphicsLayer { scaleX = coverScale; scaleY = coverScale; alpha = if (queueProgress.value > 0f) 0f else 1f }
-                                            .onGloballyPositioned { coverFlight.coords = it }
+                                Box(Modifier.weight(1.05f).fillMaxHeight().then(openDrawerGesture)) {
+                                    BoxWithConstraints(
+                                        Modifier.fillMaxSize().padding(top = 22.dp).then(behindDrawer),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        AnimatedContent(
-                                            targetState = current!!.id,
-                                            transitionSpec = {
-                                                if (trackChangeDirection >= 0) {
-                                                    (androidx.compose.animation.slideInHorizontally(
-                                                        animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
-                                                    ) { it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
-                                                        (androidx.compose.animation.slideOutHorizontally(
-                                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
-                                                        ) { -it } + androidx.compose.animation.fadeOut(tween(180)))
-                                                } else {
-                                                    (androidx.compose.animation.slideInHorizontally(
-                                                        animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
-                                                    ) { -it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
-                                                        (androidx.compose.animation.slideOutHorizontally(
-                                                            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
-                                                        ) { it } + androidx.compose.animation.fadeOut(tween(180)))
-                                                }
-                                            },
-                                            label = "track-artwork-swipe",
-                                        ) { animatedTrackId ->
-                                            val animatedTrack = indexById[animatedTrackId]?.let(tracks::getOrNull)?.takeIf { it.id == animatedTrackId }
-                                                ?: tracks.firstOrNull { it.id == animatedTrackId } ?: current!!
-                                            Cover(
-                                                animatedTrack, coverSize,
-                                                Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow)
-                                                    .sharedElement(
-                                                        state = rememberSharedContentState(key = "album_art_${animatedTrackId}"),
-                                                        animatedVisibilityScope = fullPlayerVisibilityScope,
-                                                        boundsTransform = { _, _ -> tween(480, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
-                                                    ),
-                                                corner = 28.dp,
-                                                dynamicEnabled = dynamicCoverEnabled,
+                                    val controlsHeight = 136.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+                                    val groupCover = minOf(maxWidth, maxHeight - controlsHeight, 520.dp).coerceAtLeast(96.dp)
+                                    Column(
+                                        Modifier.width(minOf(maxOf(groupCover, 264.dp), maxWidth)),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                BoxWithConstraints(
+                                    Modifier.weight(1f, fill = false).fillMaxWidth(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val coverSize = minOf(maxHeight, groupCover)
+                                    Box(
+                                        Modifier.fillMaxWidth().pointerInput(current!!.id) {
+                                            var dragDistance = 0f
+                                            detectHorizontalDragGestures(
+                                                onHorizontalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    dragDistance += dragAmount
+                                                },
+                                                onDragEnd = {
+                                                    val threshold = 56.dp.toPx()
+                                                    when {
+                                                        dragDistance <= -threshold -> skipNextWithFeedback()
+                                                        dragDistance >= threshold -> skipPreviousWithFeedback()
+                                                    }
+                                                    dragDistance = 0f
+                                                },
+                                                onDragCancel = { dragDistance = 0f },
                                             )
+                                        },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                // 队列打开期间，真封面隐藏，由 QueueCoverFlight 接管飞行
+                                                .graphicsLayer { scaleX = coverScale; scaleY = coverScale; alpha = if (queueProgress.value > 0f) 0f else 1f }
+                                                .onGloballyPositioned { coverFlight.coords = it }
+                                        ) {
+                                            AnimatedContent(
+                                                targetState = current!!.id,
+                                                transitionSpec = {
+                                                    if (trackChangeDirection >= 0) {
+                                                        (androidx.compose.animation.slideInHorizontally(
+                                                            animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
+                                                        ) { it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
+                                                            (androidx.compose.animation.slideOutHorizontally(
+                                                                animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                                            ) { -it } + androidx.compose.animation.fadeOut(tween(180)))
+                                                    } else {
+                                                        (androidx.compose.animation.slideInHorizontally(
+                                                            animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)
+                                                        ) { -it } + androidx.compose.animation.fadeIn(tween(260))) togetherWith
+                                                            (androidx.compose.animation.slideOutHorizontally(
+                                                                animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                                            ) { it } + androidx.compose.animation.fadeOut(tween(180)))
+                                                    }
+                                                },
+                                                label = "track-artwork-swipe",
+                                            ) { animatedTrackId ->
+                                                val animatedTrack = indexById[animatedTrackId]?.let(tracks::getOrNull)?.takeIf { it.id == animatedTrackId }
+                                                    ?: tracks.firstOrNull { it.id == animatedTrackId } ?: current!!
+                                                Cover(
+                                                    animatedTrack, coverSize,
+                                                    Modifier.shadow(26.dp, RoundedCornerShape(28.dp), ambientColor = GlassShadow, spotColor = GlassShadow)
+                                                        .sharedElement(
+                                                            state = rememberSharedContentState(key = "album_art_${animatedTrackId}"),
+                                                            animatedVisibilityScope = fullPlayerVisibilityScope,
+                                                            boundsTransform = { _, _ -> tween(480, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
+                                                        ),
+                                                    corner = 28.dp,
+                                                    dynamicEnabled = dynamicCoverEnabled,
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            Spacer(Modifier.height(6.dp))
-    
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                AnimatedContent(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    targetState = current!!.id,
-                                    transitionSpec = {
-                                        if (trackChangeDirection >= 0) {
-                                            (androidx.compose.animation.slideInVertically(
-                                                animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
-                                            ) { it / 2 } + androidx.compose.animation.fadeIn(tween(240))) togetherWith
-                                                (androidx.compose.animation.slideOutVertically(
-                                                    animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.StiffnessMediumLow)
-                                                ) { -it / 2 } + androidx.compose.animation.fadeOut(tween(170)))
-                                        } else {
-                                            (androidx.compose.animation.slideInVertically(
-                                                animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
-                                            ) { -it / 2 } + androidx.compose.animation.fadeIn(tween(240))) togetherWith
-                                                (androidx.compose.animation.slideOutVertically(
-                                                    animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.StiffnessMediumLow)
-                                                ) { it / 2 } + androidx.compose.animation.fadeOut(tween(170)))
+                                Spacer(Modifier.height(6.dp))
+        
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    AnimatedContent(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        targetState = current!!.id,
+                                        transitionSpec = {
+                                            if (trackChangeDirection >= 0) {
+                                                (androidx.compose.animation.slideInVertically(
+                                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                                ) { it / 2 } + androidx.compose.animation.fadeIn(tween(240))) togetherWith
+                                                    (androidx.compose.animation.slideOutVertically(
+                                                        animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.StiffnessMediumLow)
+                                                    ) { -it / 2 } + androidx.compose.animation.fadeOut(tween(170)))
+                                            } else {
+                                                (androidx.compose.animation.slideInVertically(
+                                                    animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)
+                                                ) { -it / 2 } + androidx.compose.animation.fadeIn(tween(240))) togetherWith
+                                                    (androidx.compose.animation.slideOutVertically(
+                                                        animationSpec = spring(dampingRatio = 0.94f, stiffness = Spring.StiffnessMediumLow)
+                                                    ) { it / 2 } + androidx.compose.animation.fadeOut(tween(170)))
+                                            }
+                                        },
+                                        label = "track-metadata-swipe",
+                                    ) { trackId ->
+                                        val displayTrack = tracks.firstOrNull { it.id == trackId } ?: current!!
+                                        Column(Modifier.fillMaxWidth()) {
+                                            Text(displayTrack.title, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(displayTrack.artist, color = Muted, fontSize = 12.sp, maxLines = 1)
                                         }
-                                    },
-                                    label = "track-metadata-swipe",
-                                ) { trackId ->
-                                    val displayTrack = tracks.firstOrNull { it.id == trackId } ?: current!!
-                                    Column(Modifier.fillMaxWidth()) {
-                                        Text(displayTrack.title, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(displayTrack.artist, color = Muted, fontSize = 12.sp, maxLines = 1)
                                     }
                                 }
-                            }
-                            NowPlayingSeekBar(
-                                positionMs = positionMs,
-                                durationMs = currentDurationMs,
-                                trackId = current!!.id,
-                                onSeek = onSeek,
-                                isMixing = isMixing,
-                                glowColor = Color.White,
-                                dense = true,
-                            )
-                            NetEaseTransportRow(
-                                isPlaying = isPlaying,
-                                playbackMode = playbackMode,
-                                onPrevious = ::skipPreviousWithFeedback,
-                                onNext = ::skipNextWithFeedback,
-                                onTogglePlayback = onTogglePlayback,
-                                onPlaybackModeChange = onPlaybackModeChange,
-                                onOpenQueue = { openQueue() },
-                                compact = landscapeControlsCompact,
-                                dense = true,
-                            )
-                            if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
-                                AudioOutputUnavailableBanner(onRetryAudioOutput)
-                            }
+                                NowPlayingSeekBar(
+                                    positionMs = positionMs,
+                                    durationMs = currentDurationMs,
+                                    trackId = current!!.id,
+                                    onSeek = onSeek,
+                                    isMixing = isMixing,
+                                    glowColor = Color.White,
+                                    dense = true,
+                                )
+                                NetEaseTransportRow(
+                                    isPlaying = isPlaying,
+                                    playbackMode = playbackMode,
+                                    onPrevious = ::skipPreviousWithFeedback,
+                                    onNext = ::skipNextWithFeedback,
+                                    onTogglePlayback = onTogglePlayback,
+                                    onPlaybackModeChange = onPlaybackModeChange,
+                                    onOpenQueue = { openQueue() },
+                                    compact = landscapeControlsCompact,
+                                    dense = true,
+                                )
+                                if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
+                                    AudioOutputUnavailableBanner(onRetryAudioOutput)
                                 }
+                                    }
+                                    }
+                                    drawer(Modifier.fillMaxSize())
                                 }
                                 // 右栏：整屏高度的滚动歌词，点一句跳转
                                 val lyricsTrack = currentState.value
@@ -1575,6 +1636,10 @@ fun SonicMixPlayerUi(
                             }
                         }
                     }
+                    if (!isLandscape) drawer(
+                        Modifier.fillMaxSize().topBarsPadding().navigationBarsPadding()
+                            .padding(horizontal = 22.dp).padding(bottom = 18.dp),
+                    )
                 }
             }
 
