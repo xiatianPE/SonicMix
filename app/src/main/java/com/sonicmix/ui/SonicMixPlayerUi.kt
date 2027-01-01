@@ -54,6 +54,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -751,16 +752,18 @@ fun SonicMixPlayerUi(
                 alpha = libraryShown.value
                 translationX = -32.dp.toPx() * (1f - libraryShown.value)
             }) {
+                // 横屏：标题和操作收进左侧栏，歌曲排两列，不再让顶栏占掉四分之一高度
+                val sideWidth = if (isLandscape) 184.dp else 0.dp
+                val libraryColumns = if (isLandscape) 2 else 1
                 key(showSearch, current != null) {
                 LazyColumn(
                     state = libraryListState,
                     modifier = Modifier.fillMaxSize()
-                         .then(if (isLandscape) Modifier.widthIn(max = 1000.dp).align(Alignment.TopCenter) else Modifier)
                          .statusBarFade().hazeSource(state = hazeState),
                     // 顶部让出状态栏；底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
                     contentPadding = PaddingValues(
-                        start = 12.dp, end = 12.dp,
-                        top = statusTop + 92.dp,
+                        start = sideWidth + 12.dp, end = if (isLandscape) 24.dp else 12.dp,
+                        top = statusTop + if (isLandscape) 8.dp else 92.dp,
                         bottom = navBottom + 92.dp +
                             if (showSearch) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp,
                     ),
@@ -771,16 +774,23 @@ fun SonicMixPlayerUi(
                             AudioOutputUnavailableBanner(onRetryAudioOutput)
                         }
                     }
-                    itemsIndexed(filtered, key = { _, track -> track.id }, contentType = { _, _ -> "track" }) { _, track ->
-                        val realIndex = indexById[track.id] ?: -1
-                        // BPM 分析期间 map 会频繁更新；每行只订阅自己那一项，别的行不会跟着重组。
-                        val rowBpm by remember(track.id) { derivedStateOf { bpmState.value[track.id] } }
-                        LibraryTrackRow(
-                            track = track,
-                            isCurrent = track.id == current?.id,
-                            bpm = rowBpm,
-                            onClick = { if (realIndex >= 0) onSelect(realIndex) },
-                        )
+                    items(filtered.chunked(libraryColumns), key = { it.first().id }, contentType = { "track" }) { rowTracks ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            rowTracks.forEach { track ->
+                                val realIndex = indexById[track.id] ?: -1
+                                // BPM 分析期间 map 会频繁更新；每行只订阅自己那一项，别的行不会跟着重组。
+                                val rowBpm by remember(track.id) { derivedStateOf { bpmState.value[track.id] } }
+                                Box(Modifier.weight(1f)) {
+                                    LibraryTrackRow(
+                                        track = track,
+                                        isCurrent = track.id == current?.id,
+                                        bpm = rowBpm,
+                                        onClick = { if (realIndex >= 0) onSelect(realIndex) },
+                                    )
+                                }
+                            }
+                            repeat(libraryColumns - rowTracks.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                 }
                 }
@@ -788,21 +798,20 @@ fun SonicMixPlayerUi(
                 if (!showBrowser || libraryComposed) {
                     key(showSearch, current != null) {
                     Box(
-                        Modifier.align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .padding(top = statusTop)
-                            .height(92.dp)
-                            .hazeEffect(state = hazeState, style = SonicLiquidGlassHazeStyle)
-                            .padding(horizontal = 18.dp, vertical = 4.dp)
+                        (if (isLandscape) {
+                            Modifier.align(Alignment.TopStart).width(sideWidth).fillMaxHeight()
+                                .hazeEffect(state = hazeState, style = SonicLiquidGlassHazeStyle)
+                                .padding(top = statusTop)
+                        } else {
+                            Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                                .padding(top = statusTop).height(92.dp)
+                                .hazeEffect(state = hazeState, style = SonicLiquidGlassHazeStyle)
+                        }).padding(horizontal = 18.dp, vertical = 4.dp)
                     ) {
                         Column(Modifier.fillMaxWidth()) {
                             Text("SonicMix", fontSize = 26.sp, fontWeight = FontWeight.Bold,
                                 color = TextMain, letterSpacing = (-0.5).sp)
-                            Row(Modifier.fillMaxWidth().padding(top = 2.dp, start = 6.dp, end = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.weight(1f)) {
-                                    LibrarySwitchLabel("曲库 · ${filtered.size} 首", onClick = { switchAnchor = it })
-                                }
+                            val libraryActions: @Composable () -> Unit = {
                                 androidx.compose.material3.Icon(Icons.Rounded.Shuffle, "随机播放", tint = TextMain,
                                     modifier = Modifier.clip(CircleShape)
                                         .clickable(enabled = filtered.isNotEmpty()) {
@@ -848,6 +857,18 @@ fun SonicMixPlayerUi(
                                     }
                                 }
                             }
+                            if (isLandscape) {
+                                LibrarySwitchLabel("曲库 · ${filtered.size} 首", onClick = { switchAnchor = it })
+                                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) { libraryActions() }
+                            } else {
+                                Row(Modifier.fillMaxWidth().padding(top = 2.dp, start = 6.dp, end = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.weight(1f)) {
+                                        LibrarySwitchLabel("曲库 · ${filtered.size} 首", onClick = { switchAnchor = it })
+                                    }
+                                    libraryActions()
+                                }
+                            }
                         }
                     }
                     }
@@ -857,14 +878,14 @@ fun SonicMixPlayerUi(
                     val scrolledSection by remember(sectionFirstIndex, status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                         derivedStateOf {
                             // 列表第 0 项是输出异常提示位，歌曲从第 1 项开始
-                            val first = (libraryListState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+                            val first = (libraryListState.firstVisibleItemIndex - 1).coerceAtLeast(0) * libraryColumns
                             availableLibrarySections.lastOrNull { (sectionFirstIndex[it] ?: 0) <= first }
                         }
                     }
                     val imeBottom = if (showSearch) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
                     BoxWithConstraints(
                         Modifier.align(Alignment.CenterEnd)
-                            .padding(end = 2.dp, top = statusTop + 92.dp, bottom = 112.dp + imeBottom)
+                            .padding(end = 2.dp, top = statusTop + if (isLandscape) 8.dp else 92.dp, bottom = (if (isLandscape) 88.dp else 112.dp) + imeBottom)
                             .width(18.dp)
                             .fillMaxHeight(),
                     ) {
@@ -888,7 +909,7 @@ fun SonicMixPlayerUi(
                                             activeLibraryIndexY = top.toPx() + slot.toPx() * (sectionIndex + .5f)
                                             val target = sectionFirstIndex[section] ?: return
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            libraryListState.requestScrollToItem(1 + target)
+                                            libraryListState.requestScrollToItem(1 + target / libraryColumns)
                                         }
                                         // 点按和拖动走同一条路径
                                         val down = awaitFirstDown()
@@ -1004,7 +1025,7 @@ fun SonicMixPlayerUi(
                 }
                 // 三段式对称悬浮栏：左右圆形控制键 + 中央弹性胶囊。
             BottomDock(
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(start = if (isLandscape) 184.dp else 0.dp),
                 hazeState = hazeState,
                 capsuleHazeStyle = capsuleHazeStyle,
                 navBottom = navBottom,
@@ -1131,16 +1152,22 @@ fun SonicMixPlayerUi(
                                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                // 左栏：封面 + 标题 + 进度 + 按钮作为一组，同宽、整体居中并略微下移
+                                BoxWithConstraints(
+                                    Modifier.weight(1.05f).fillMaxHeight().padding(top = 22.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                val controlsHeight = 136.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+                                val groupCover = minOf(maxWidth, maxHeight - controlsHeight, 520.dp).coerceAtLeast(96.dp)
                                 Column(
-                                    Modifier.weight(1.05f).fillMaxHeight().padding(top = 6.dp),
+                                    Modifier.width(minOf(maxOf(groupCover, 264.dp), maxWidth)),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
                                 ) {
                             BoxWithConstraints(
-                                Modifier.weight(1f).fillMaxWidth(),
+                                Modifier.weight(1f, fill = false).fillMaxWidth(),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                val coverSize = minOf(maxWidth, maxHeight, 520.dp)
+                                val coverSize = minOf(maxHeight, groupCover)
                                 Box(
                                     Modifier.fillMaxWidth().pointerInput(current!!.id) {
                                         var dragDistance = 0f
@@ -1206,10 +1233,11 @@ fun SonicMixPlayerUi(
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
     
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 AnimatedContent(
+                                    modifier = Modifier.fillMaxWidth(),
                                     targetState = current!!.id,
                                     transitionSpec = {
                                         if (trackChangeDirection >= 0) {
@@ -1231,8 +1259,8 @@ fun SonicMixPlayerUi(
                                     label = "track-metadata-swipe",
                                 ) { trackId ->
                                     val displayTrack = tracks.firstOrNull { it.id == trackId } ?: current!!
-                                    Column(Modifier.weight(1f)) {
-                                        Text(displayTrack.title, color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(displayTrack.title, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(displayTrack.artist, color = Muted, fontSize = 12.sp, maxLines = 1)
                                     }
@@ -1245,8 +1273,8 @@ fun SonicMixPlayerUi(
                                 onSeek = onSeek,
                                 isMixing = isMixing,
                                 glowColor = Color.White,
+                                dense = true,
                             )
-                            Spacer(Modifier.height(4.dp))
                             NetEaseTransportRow(
                                 isPlaying = isPlaying,
                                 playbackMode = playbackMode,
@@ -1255,11 +1283,13 @@ fun SonicMixPlayerUi(
                                 onTogglePlayback = onTogglePlayback,
                                 onPlaybackModeChange = onPlaybackModeChange,
                                 onOpenQueue = { openQueue() },
-                                compact = isLandscape && landscapeControlsCompact,
+                                compact = landscapeControlsCompact,
+                                dense = true,
                             )
                             if (status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                                 AudioOutputUnavailableBanner(onRetryAudioOutput)
                             }
+                                }
                                 }
                                 // 右栏：整屏高度的滚动歌词，点一句跳转
                                 val lyricsTrack = currentState.value

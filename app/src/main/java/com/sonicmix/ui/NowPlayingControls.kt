@@ -103,7 +103,10 @@ internal fun NetEaseTransportRow(
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    dense: Boolean = false,
 ) {
+    // 简化时两侧按钮只淡出、仍占位，中间三个按钮的位置保持不动
+    val sideAlpha by animateFloatAsState(if (compact) 0f else 1f, tween(260), label = "side-buttons")
     val haptic = LocalHapticFeedback.current
 
     // 连点时以“上一次请求的模式”为准，避免状态回传前重复算出同一个下一模式
@@ -120,16 +123,16 @@ internal fun NetEaseTransportRow(
         }
     }
 
-    Box(modifier.fillMaxWidth().height(68.dp)) {
+    Box(modifier.fillMaxWidth().height(if (dense) 50.dp else 68.dp)) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = 6.dp),
+            Modifier.fillMaxSize().padding(horizontal = if (dense) 0.dp else 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (!compact) {
             // 播放模式
             SpringPressActionButton(
-                onClick = {
+                onClick = onClick@{
+                    if (compact) return@onClick
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     val next = nextPlaybackMode(requestedMode)
                     requestedMode = next
@@ -138,7 +141,7 @@ internal fun NetEaseTransportRow(
                     hintVisible = true
                     hintToken++
                 },
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(if (dense) 40.dp else 44.dp).graphicsLayer { alpha = sideAlpha },
             ) {
                 AnimatedContent(
                     targetState = playbackMode,
@@ -162,10 +165,8 @@ internal fun NetEaseTransportRow(
                 }
             }
 
-            }
-
             // 上一首
-            SpringPressActionButton(onClick = onPrevious, modifier = Modifier.size(48.dp)) {
+            SpringPressActionButton(onClick = onPrevious, modifier = Modifier.size(if (dense) 44.dp else 48.dp)) {
                 Icon(Icons.Rounded.SkipPrevious, "上一首", tint = TextMain, modifier = Modifier.size(32.dp))
             }
 
@@ -180,7 +181,7 @@ internal fun NetEaseTransportRow(
             Box(
                 Modifier
                     .graphicsLayer { scaleX = playScale; scaleY = playScale }
-                    .size(64.dp)
+                    .size(if (dense) 50.dp else 64.dp)
                     .clickable(interactionSource = playInteraction, indication = null) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onTogglePlayback()
@@ -192,21 +193,22 @@ internal fun NetEaseTransportRow(
                         if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (playing) "暂停" else "播放",
                         tint = TextMain,
-                        modifier = Modifier.size(46.dp),
+                        modifier = Modifier.size(if (dense) 40.dp else 46.dp),
                     )
                 }
             }
 
             // 下一首
-            SpringPressActionButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
+            SpringPressActionButton(onClick = onNext, modifier = Modifier.size(if (dense) 44.dp else 48.dp)) {
                 Icon(Icons.Rounded.SkipNext, "下一首", tint = TextMain, modifier = Modifier.size(32.dp))
             }
 
             // 播放队列
-            if (!compact) {
-                SpringPressActionButton(onClick = onOpenQueue, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.PlaylistPlay, "播放队列", tint = TextMain.copy(alpha = .82f), modifier = Modifier.size(26.dp))
-                }
+            SpringPressActionButton(
+                onClick = { if (!compact) onOpenQueue() },
+                modifier = Modifier.size(if (dense) 40.dp else 44.dp).graphicsLayer { alpha = sideAlpha },
+            ) {
+                Icon(Icons.Rounded.PlaylistPlay, "播放队列", tint = TextMain.copy(alpha = .82f), modifier = Modifier.size(26.dp))
             }
         }
 

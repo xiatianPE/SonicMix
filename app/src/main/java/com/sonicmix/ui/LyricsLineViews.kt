@@ -24,7 +24,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
@@ -48,9 +47,6 @@ import kotlin.math.sin
 /** 一个字（或音节）：文字、起止时间、后面有没有空格。 */
 private class WordSpec(val text: String, val startMs: Long, val endMs: Long, val spaceAfter: Boolean)
 
-/** 长音字拆成单个字符，各自独立做“波浪式”光晕（长音强调）。 */
-private class CharRun(val layout: TextLayoutResult, val x: Float, val index: Int)
-
 private class WordRun(
     val layout: TextLayoutResult,
     val x: Float,
@@ -58,7 +54,6 @@ private class WordRun(
     val width: Float,
     val startMs: Long,
     val endMs: Long,
-    val chars: List<CharRun>? = null,
 )
 
 private fun isLatinWordChar(c: Char): Boolean =
@@ -118,7 +113,7 @@ private fun easeOutCubic(x: Float): Float {
  * 动画（对标 Apple Music）：
  *  - 扫光：每个字内部从左到右柔和渐变，边缘宽度跟字号相关而不是跟字宽相关，短字也不会“一闪而过”；
  *  - 上浮：按时间（而不是字长）做 ease-out，字一开唱就缓缓抬起，并保持到整行失焦后一起落回；
- *  - 长音：拆成单个字符，光晕像波浪一样依次扫过（不跳动、不放大）；
+ *  - 长音：和普通字同一套扫光，整词叠一层缓起缓落的微光；
  *  - 对唱：第二位歌手整行靠右；
  *  - 单行模式（播放页预览）：不换行，跟着正在唱的字横向滚动。
  */
@@ -186,8 +181,7 @@ private class WordBlock(
             }
             for (i in group) {
                 val w = ls[i].size.width.toFloat()
-                val chars = buildChars(measurer, specs[i].text, ls[i])
-                out += WordRun(ls[i], x, row * lineHeight, w, specs[i].startMs, specs[i].endMs, chars)
+                out += WordRun(ls[i], x, row * lineHeight, w, specs[i].startMs, specs[i].endMs)
                 x += w
                 lastRight = x
             }
@@ -204,26 +198,13 @@ private class WordBlock(
                 val shift = (limit - rowWidth[r]).coerceAtLeast(0f)
                 for (k in from until to) {
                     val o = out[k]
-                    out[k] = WordRun(o.layout, o.x + shift, o.y, o.width, o.startMs, o.endMs, o.chars)
+                    out[k] = WordRun(o.layout, o.x + shift, o.y, o.width, o.startMs, o.endMs)
                 }
             }
         }
         runs = out
         height = ceil((row + 1) * lineHeight).toInt()
         return height
-    }
-
-    private fun buildChars(measurer: TextMeasurer, text: String, whole: TextLayoutResult): List<CharRun> {
-        val result = ArrayList<CharRun>(text.length)
-        for (i in text.indices) {
-            val c = text[i]
-            if (c.isWhitespace()) continue
-            // 用整词布局里的位置，保留字距调整；单字再各自测量用来绘制
-            val cx = whole.getHorizontalPosition(i, usePrimaryDirection = true)
-            val layout = measurer.measure(text = c.toString(), style = style, softWrap = false, maxLines = 1)
-            result += CharRun(layout, cx, result.size)
-        }
-        return result
     }
 
     /**
@@ -241,7 +222,7 @@ private class WordBlock(
         val dim = bright.copy(alpha = bright.alpha * dimAlpha)
         // 远离焦点的行（activeness≈0 且不是当前行）完全不读取播放进度：它们静止不动，不需要每帧重绘
         if (activeness <= 0.002f && !timeBoost && !singleRow) {
-            runs.forEach { drawText(it.layout, color = dim, topLeft = Offset(it.x, it.y)) }
+            runs.forEach { drawText(it.layout, color = dim, topLeft = Offset(it.x, it.y), shadow = Shadow.None) }
             return@with
         }
         val now = positionMs() + LYRIC_WORD_LEAD_MS
@@ -256,13 +237,13 @@ private class WordBlock(
         }
         if (singleRow && overflows && act <= 0.002f) scrollX = 0f
         if (act <= 0.002f) {
-            runs.forEach { drawText(it.layout, color = dim, topLeft = Offset(it.x, it.y)) }
+            runs.forEach { drawText(it.layout, color = dim, topLeft = Offset(it.x, it.y), shadow = Shadow.None) }
             return@with
         }
         val activeness = act
         val sung = Color.White // 已唱区域固定纯白，和未唱部分拉开对比；activeness 只控制动画强度
         val liftMax = LYRIC_WORD_LIFT_DP.dp.toPx()
-        val glowRadius = 18.dp.toPx()
+        val glowRadius = 12.dp.toPx()
 
         if (singleRow && overflows) updateScroll(now)
         val scrolled = singleRow && overflows && scrollX != 0f
@@ -299,20 +280,24 @@ private class WordBlock(
         runs.forEach { run ->
             val duration = (run.endMs - run.startMs).coerceAtLeast(1L)
             val p = ((now - run.startMs).toFloat() / duration).coerceIn(0f, 1f)
-            // Apple Music 式：字随演唱缓缓抬起并停在高处，整行失焦时（activeness 回落）一起落下。
-            val rise = smooth01((now - (run.startMs - 60L)).toFloat() / maxOf(duration, 600L))
+            // 上浮幅度很小、时间拉长并提前起步，相邻的字高度连续过渡，整行不会一格一格地断开
+            val rise = smooth01((now - (run.startMs - 250L)).toFloat() / maxOf(duration, 1_000L))
             val lift = -liftMax * rise * activeness
             // 扫光的羽化宽度只跟字号有关，长短字的边缘观感一致。
             val edge = run.layout.size.height * 0.55f
-            val chars = run.chars
-            if (chars != null &&
-                duration >= LYRIC_EMPHASIS_MIN_MS && chars.size in 1..LYRIC_EMPHASIS_MAX_CHARS
-            ) {
-                // 每个真正的长音都能触发强调，不再只给整行最后一个词特殊动画。
-                drawEmphasizedWord(run, chars, now, bright, dim, sung, activeness, p, duration, edge, lift, glowRadius)
-            } else {
-                drawSwept(run.layout, Offset(run.x, run.y + lift), p * (run.width + edge), edge, dim, sung)
+            // 长音和普通字走同一套扫光，只额外叠一层缓起缓落的微光
+            var shadow = Shadow.None
+            if (duration >= LYRIC_EMPHASIS_MIN_MS) {
+                val fadeIn = smooth01((now - run.startMs).toFloat() / (duration * 0.5f))
+                val fadeOut = 1f - smooth01((now - (run.endMs - 200L)).toFloat() / LYRIC_EMPHASIS_FADE_MS)
+                val glow = fadeIn * fadeOut * activeness
+                if (glow > 0.01f) shadow = Shadow(
+                    color = Color.White.copy(alpha = 0.5f * glow),
+                    offset = Offset.Zero,
+                    blurRadius = (glowRadius * glow).coerceAtLeast(1f),
+                )
             }
+            drawSwept(run.layout, Offset(run.x, run.y + lift), p * (run.width + edge), edge, dim, sung, shadow)
         }
     }
 
@@ -324,7 +309,8 @@ private class WordBlock(
         edge: Float,
         dim: Color,
         sung: Color,
-        shadow: Shadow? = null,
+        // 不能传 null：布局的画笔会保留上一次的阴影
+        shadow: Shadow,
     ) {
         drawText(
             layout,
@@ -334,74 +320,6 @@ private class WordBlock(
             alpha = 1f,
             shadow = shadow,
         )
-    }
-
-    /**
-     * 长音：整词共用一条扫光，但每个字符各自有一个“波峰”——
-     * 波峰扫到时该字符发光，位置和大小保持不变。
-     */
-    private fun DrawScope.drawEmphasizedWord(
-        run: WordRun,
-        chars: List<CharRun>,
-        now: Long,
-        bright: Color,
-        dim: Color,
-        sung: Color,
-        activeness: Float,
-        p: Float,
-        duration: Long,
-        edge: Float,
-        wordLift: Float,
-        glowRadius: Float,
-    ) {
-        val total = run.width + edge
-        chars.forEach { ch ->
-            // 颜色和光晕共用同一个字符局部进度，避免扫光结束后才整词跳白。
-            // local 到达 1 后颜色立即保持亮色。
-            val cw = ch.layout.size.width.toFloat().coerceAtLeast(1f)
-            val pStart = (ch.x + edge * 0.5f) / total
-            val pEnd = (ch.x + cw + edge * 0.5f) / total
-            val localRaw = (p - pStart) / (pEnd - pStart).coerceAtLeast(0.0001f)
-            val local = localRaw.coerceIn(0f, 1f)
-            // 字符动画有严格的时间边界：[当前字开始, 下一个字开始)。
-            // 一旦播放时间越过本字区间，立即清零辉光，不允许呼吸尾波延续到下一个字。
-            val inCharacterWindow = localRaw >= 0f && localRaw < 1f
-            val sweepPulse = if (inCharacterWindow) {
-                sin(PI.toFloat() * local).coerceAtLeast(0f)
-            } else 0f
-            val glow = sweepPulse * activeness
-            val head = p * total - ch.x
-            // 两层不同半径的辉光：近处形成清晰柔亮的核心，外层只提供轻薄光晕。
-            // 每帧只画当前状态，不保留历史帧，避免拖尾和残影。
-            val outerShadow = if (glow > 0.015f) Shadow(
-                color = Color.White.copy(alpha = 0.45f * glow),
-                offset = Offset.Zero,
-                blurRadius = glowRadius * 1.35f * glow,
-            ) else null
-            val innerShadow = if (glow > 0.015f) Shadow(
-                color = Color.White.copy(alpha = 0.75f * glow),
-                offset = Offset.Zero,
-                blurRadius = glowRadius * 0.48f * glow,
-            ) else null
-            val topLeft = Offset(run.x + ch.x, run.y)
-            val charWidth = cw
-            // 给辉光留出绘制空间，避免旧的紧贴字框裁切产生断边；不保留任何上一帧内容。
-            clipRect(
-                left = topLeft.x - glowRadius,
-                top = topLeft.y - glowRadius,
-                right = topLeft.x + charWidth + glowRadius,
-                bottom = topLeft.y + ch.layout.size.height + glowRadius,
-            ) {
-                // 只跟普通字一样做整词的缓慢上浮，长音不再额外跳动或放大
-                withTransform({
-                    translate(0f, wordLift)
-                }) {
-                    if (outerShadow != null) drawSwept(ch.layout, topLeft, head, edge, dim, sung, outerShadow)
-                    if (innerShadow != null) drawSwept(ch.layout, topLeft, head, edge, dim, sung, innerShadow)
-                    drawSwept(ch.layout, topLeft, head, edge, dim, sung)
-                }
-            }
-        }
     }
 }
 

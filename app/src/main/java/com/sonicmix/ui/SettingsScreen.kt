@@ -154,19 +154,61 @@ internal fun SharedTransitionScope.SettingsScreen(
                           .then(settingsBackground)
                   )
                   CompositionLocalProvider(LocalLiquidGlass provides null, LocalFlatCards provides true) {
+                    // 横屏：分类固定在左侧，右侧直接显示详情（默认曲库管理）
+                    val shownPage = settingsPage ?: if (isLandscape) "library" else null
+                    val detailScroll = if (isLandscape) key(shownPage) { rememberScrollState() } else rememberScrollState()
+                    Row(Modifier.fillMaxSize()) {
+                    if (isLandscape) {
+                        Column(
+                            Modifier.width(208.dp).fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .topBarsPadding().navigationBarsPadding()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FlatCircleButton(Icons.Rounded.Close, "关闭设置", onClick = onClose, size = 36.dp)
+                                Text("设置", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 10.dp))
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            listOf(
+                                Triple("library", "曲库管理", Color(0xFFF59E0B)),
+                                Triple("appearance", "外观与个性化", Color(0xFFEC4899)),
+                                Triple("lyrics", "歌词与字幕", Color(0xFF8B5CF6)),
+                                Triple("audio", "播放与音频", Color(0xFF3B82F6)),
+                                Triple("decoder", "解码与性能", Color(0xFF10B981)),
+                                Triple("diagnostics", "开发者与诊断", Color(0xFFEF4444)),
+                                Triple("about", "关于", Color(0xFF06B6D4)),
+                            ).forEach { (key, title, accent) ->
+                                val selected = shownPage == key || (key == "about" && shownPage == "licenses")
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .background(if (selected) TextMain.copy(alpha = .10f) else Color.Transparent)
+                                        .clickable { onSettingsPageChange(key) }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    SettingsCategoryIcon(key, accent, 20.dp)
+                                    Text(title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(start = 10.dp))
+                                }
+                            }
+                        }
+                    }
                     Column(
                         (if (isLandscape) {
-                            Modifier.fillMaxHeight().widthIn(max = 980.dp).fillMaxWidth().align(Alignment.TopCenter)
+                            Modifier.weight(1f).fillMaxHeight()
                         } else if (LocalConfiguration.current.screenWidthDp >= 600) {
-                            Modifier.fillMaxHeight().widthIn(max = 680.dp).fillMaxWidth().align(Alignment.TopCenter)
+                            Modifier.weight(1f).fillMaxHeight()
                         } else {
-                            Modifier.fillMaxSize()
+                            Modifier.weight(1f).fillMaxHeight()
                         }).statusBarFade()
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(detailScroll)
                             .topBarsPadding().navigationBarsPadding()
-                            .padding(horizontal = if (isLandscape) 28.dp else 20.dp)
+                            .padding(horizontal = 20.dp)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (!isLandscape || shownPage == "licenses") {
                             FlatCircleButton(
                                 icon = if (settingsPage == null) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
                                 contentDescription = if (settingsPage == null) "关闭设置" else "返回设置",
@@ -180,9 +222,10 @@ internal fun SharedTransitionScope.SettingsScreen(
                                 size = 40.dp,
                             )
                             Spacer(Modifier.width(14.dp))
+                            }
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    when (settingsPage) {
+                                    when (shownPage) {
                                         "library" -> "曲库管理"
                                         "appearance" -> "外观与个性化"
                                         "lyrics" -> "歌词与字幕"
@@ -198,7 +241,7 @@ internal fun SharedTransitionScope.SettingsScreen(
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        if (settingsPage == null) {
+                        if (shownPage == null) {
                             val categories = listOf(
                                 "library" to Triple("曲库管理", "扫描音乐、文件访问权限", "library"),
                                 "appearance" to Triple("外观与个性化", "主题、流光背景、沉浸式状态栏", "appearance"),
@@ -258,7 +301,7 @@ internal fun SharedTransitionScope.SettingsScreen(
                                 }
                             }
                         }
-if (settingsPage == "about") {
+if (shownPage == "about") {
                         SettingsSectionLabel("关于", DeckA, "SonicMix 项目信息与法律声明")
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             SettingsTitle(SettingsIcons.Sliders, "SonicMix")
@@ -275,7 +318,7 @@ if (settingsPage == "about") {
                         }
                         Spacer(Modifier.height(24.dp))
                     }
-                    if (settingsPage == "licenses") {
+                    if (shownPage == "licenses") {
                         val licenseDocs = remember(context) {
                             listOf(
                                 "Apache License 2.0" to "third_party_licenses/Apache-2.0.txt",
@@ -324,7 +367,7 @@ if (settingsPage == "about") {
                         }
                         Spacer(Modifier.height(24.dp))
                     }
-                    if (settingsPage == "library") {
+                    if (shownPage == "library") {
                         SettingsSectionLabel("曲库扫描", DeckA, "管理扫描范围、扫描条件与最近一次结果")
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -650,7 +693,7 @@ if (settingsPage == "about") {
                         }
                         Spacer(Modifier.height(24.dp))
                         }
-                        if (settingsPage == "appearance") {
+                        if (shownPage == "appearance") {
                         SettingsSectionLabel("主题", DeckA, "选择界面的明暗风格")
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 14.dp) {
                             ThemeModeSelector(settingsUiState.themeMode) { settingsUiState.updateThemeMode(it) }
@@ -658,7 +701,7 @@ if (settingsPage == "about") {
                         Spacer(Modifier.height(24.dp))
                         
                         }
-                        if (settingsPage == "lyrics") {
+                        if (shownPage == "lyrics") {
                         SettingsSectionLabel("歌词与副标题", DeckA)
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             val subtitleOptions = listOf(
@@ -745,7 +788,7 @@ if (settingsPage == "about") {
                         Spacer(Modifier.height(24.dp))
                         
                         }
-                        if (settingsPage == "appearance") {
+                        if (shownPage == "appearance") {
                         SettingsSectionLabel("流光背景", DeckA, "背景光晕随封面取色缓慢流动")
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 14.dp) {
                             Box(
@@ -832,7 +875,7 @@ if (settingsPage == "about") {
                         Spacer(Modifier.height(24.dp))
                         
                         }
-                        if (settingsPage == "audio") {
+                        if (shownPage == "audio") {
                             SleepTimerPanel()
                             Spacer(Modifier.height(12.dp))
                             var chorusToChorus by remember(context) {
@@ -983,7 +1026,7 @@ if (settingsPage == "about") {
                         Spacer(Modifier.height(24.dp))
                         
                         }
-                        if (settingsPage == "diagnostics") {
+                        if (shownPage == "diagnostics") {
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp, onClick = { onOpenDeveloper() }) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
@@ -1025,7 +1068,7 @@ if (settingsPage == "about") {
                         Spacer(Modifier.height(24.dp))
                         
                         }
-                        if (settingsPage == "decoder") {
+                        if (shownPage == "decoder") {
                         SurfacePanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
                             SettingsTitle(SettingsIcons.Chip, "解码器选择")
                             Text("切换后对之后新启动的解码任务生效；已开始预解码的下一首不会中途切换。", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
@@ -1076,10 +1119,11 @@ if (settingsPage == "about") {
                         Spacer(Modifier.height(24.dp))
                         
                         }
-                        if (settingsPage == "audio") {
+                        if (shownPage == "audio") {
                             Text("预增益会在现有限幅器之前应用；遇到峰值过高的片段时，限幅器会自动控制峰值。", color = Muted, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(horizontal = 16.dp))
                         }
                         Spacer(Modifier.height(28.dp))
+                    }
                     }
                   }
                 }

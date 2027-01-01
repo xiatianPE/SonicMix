@@ -1,5 +1,8 @@
 package com.sonicmix.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -158,14 +161,11 @@ internal fun LibraryBrowser(
     }
     BackHandler(enabled = backEnabled, onBack = back)
 
-    Column(
-        modifier.fillMaxSize()
-            // 拦住空白处的点击，避免穿透到下面的曲库列表
-            .pointerInput(Unit) { detectTapGestures { } }
-            .topBarsPadding()
-    ) {
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val header: @Composable () -> Unit = {
         Column(
-            Modifier.fillMaxWidth()
+            (if (isLandscape) Modifier.fillMaxHeight().verticalScroll(rememberScrollState()) else Modifier)
+                .fillMaxWidth()
                 .hazeEffect(state = hazeState, style = SonicLiquidGlassHazeStyle)
                 .padding(horizontal = 16.dp)
         ) {
@@ -176,7 +176,20 @@ internal fun LibraryBrowser(
                     modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
                 )
                 LibrarySwitchLabel("资料库", onClick = onSwitch, modifier = Modifier.padding(start = 2.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                if (isLandscape) {
+                    LibraryTab.values().forEach {
+                        val color = if (it == tab) DeckA else Muted
+                        Row(
+                            Modifier.fillMaxWidth().clickable { tab = it; query = ""; state.returnTo = null }
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(it.icon, null, tint = color, modifier = Modifier.size(20.dp))
+                            Text(it.label, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(start = 10.dp))
+                        }
+                    }
+                } else Row(Modifier.horizontalScroll(rememberScrollState())) {
                     LibraryTab.values().forEach {
                         val color = if (it == tab) DeckA else Muted
                         Column(
@@ -226,11 +239,13 @@ internal fun LibraryBrowser(
                     }
                 },
             )
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val countText: @Composable (Modifier) -> Unit = { countModifier ->
                 Text(
                     if (songs != null) "${songs.size} 首" else "${shownGroups.size} 个${tab.label}",
-                    color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 12.dp),
+                    color = Muted, fontSize = 13.sp, modifier = countModifier.padding(start = 12.dp),
                 )
+            }
+            val actions: @Composable () -> Unit = {
                 if (songs == null) {
                     if (tab == LibraryTab.PLAYLIST) TextButton(onClick = { creatingPlaylist = true }) { Text("新建歌单") }
                     TextButton(onClick = { sortByCount = !sortByCount }) {
@@ -248,7 +263,16 @@ internal fun LibraryBrowser(
                     }
                 }
             }
+            if (isLandscape) {
+                countText(Modifier.padding(vertical = 4.dp))
+                actions()
+            } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                countText(Modifier.weight(1f))
+                actions()
+            }
         }
+    }
+    val content: @Composable () -> Unit = {
         // 底部留白，让列表能滚到悬浮栏上方
         val bottom = PaddingValues(
             start = 12.dp, end = 12.dp,
@@ -272,7 +296,13 @@ internal fun LibraryBrowser(
                     }
                 }
                 if (songs != null) {
-                    itemsIndexed(songs) { position, index ->
+                    // 歌单详情要在相邻歌曲之间显示过渡入口，保持单列
+                    val columns = if (isLandscape && !(tab == LibraryTab.PLAYLIST && group != null)) 2 else 1
+                    items(songs.indices.toList().chunked(columns)) { positions ->
+                      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                       positions.forEach { position ->
+                        Column(Modifier.weight(1f)) {
+                        val index = songs[position]
                         val track = tracks[index]
                         val playlist = group?.takeIf { tab == LibraryTab.PLAYLIST }
                         val play: (List<Int>) -> Unit = {
@@ -294,11 +324,18 @@ internal fun LibraryBrowser(
                                 PlaybackController.peek()?.previewTransition(songs.drop(position))
                             }
                         }
+                        }
+                       }
+                       repeat(columns - positions.size) { Spacer(Modifier.weight(1f)) }
+                      }
                     }
                 } else {
-                    items(shownGroups) { (name, list) ->
+                    val columns = if (isLandscape) 2 else 1
+                    items(shownGroups.chunked(columns)) { rowGroups ->
+                      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                       rowGroups.forEach { (name, list) ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { query = ""; group = name }
+                            Modifier.weight(1f).clickable { query = ""; group = name }
                                 .padding(horizontal = 6.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -320,9 +357,27 @@ internal fun LibraryBrowser(
                             }
                             Icon(Icons.Rounded.ChevronRight, null, tint = Muted)
                         }
+                       }
+                       repeat(columns - rowGroups.size) { Spacer(Modifier.weight(1f)) }
+                      }
                     }
                 }
             }
+        }
+    }
+    val rootModifier = modifier.fillMaxSize()
+        // 拦住空白处的点击，避免穿透到下面的曲库列表
+        .pointerInput(Unit) { detectTapGestures { } }
+        .topBarsPadding()
+    if (isLandscape) {
+        Row(rootModifier) {
+            Box(Modifier.width(184.dp).fillMaxHeight()) { header() }
+            Column(Modifier.weight(1f).fillMaxHeight()) { content() }
+        }
+    } else {
+        Column(rootModifier) {
+            header()
+            content()
         }
     }
 

@@ -35,7 +35,7 @@ import kotlin.math.min
  *  2. 其它行变暗、缩小，并按距离做渐进式高斯模糊（离得越远越糊）；
  *  3. 换行时整个列表滚动到位，但每一行各自带着弹簧从旧位置“弹”回来，
  *     当前行之后的行依次延迟 → 像瀑布一样一行行弹上来；
- *  4. 逐字歌词：每个字从暗到亮柔和扫光，唱到的字按时间缓缓上浮；长音拆成字符，光晕与放大像波浪依次扫过；对唱靠右；
+ *  4. 逐字歌词：每个字从暗到亮柔和扫光，唱到的字按时间缓缓上浮；长音叠一层柔和微光；对唱靠右；
  *  5. 间奏三个呼吸小圆点；
  *  6. 手指拖动时所有行变清晰，停手后再恢复聚焦。
  */
@@ -47,14 +47,10 @@ internal const val LYRIC_ANCHOR = 0.22f
 internal const val LYRIC_WORD_LEAD_MS = 120L
 
 /** 唱过的字抬起的高度（dp），保持到整行失焦。 */
-internal const val LYRIC_WORD_LIFT_DP = 2.2f
+internal const val LYRIC_WORD_LIFT_DP = 1.1f
 
-/** 长音字符的额外波浪上浮高度（dp）。 */
-internal const val LYRIC_EMPHASIS_LIFT_DP = 4.2f
-
-/** 长音强调：字唱多久算“长音”、最多拆几个字符、唱完后光晕收回要多久（毫秒）。 */
+/** 长音强调：字唱多久算“长音”、微光淡出要多久（毫秒）。 */
 internal const val LYRIC_EMPHASIS_MIN_MS = 1_000L
-internal const val LYRIC_EMPHASIS_MAX_CHARS = 12
 internal const val LYRIC_EMPHASIS_FADE_MS = 800f
 
 /** 换行时，当前行之后每一行比上一行晚多少毫秒开始弹起。 */

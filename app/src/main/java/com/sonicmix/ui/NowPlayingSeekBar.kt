@@ -103,6 +103,7 @@ internal fun NowPlayingSeekBar(
     centerContent: (@Composable () -> Unit)? = null,
     isMixing: Boolean = false,
     glowColor: Color = Color.White,
+    dense: Boolean = false,
 ) {
     val mixGlow = rememberMixGlow(isMixing)
     var isDragging by remember(trackId) { mutableStateOf(false) }
@@ -151,7 +152,7 @@ internal fun NowPlayingSeekBar(
     }
 
     Slider(
-        modifier = Modifier.drawBehind {
+        modifier = (if (dense) Modifier.height(30.dp) else Modifier).drawBehind {
             // 过渡期间沿已播放的进度段散发辉光（由内向外逐层变淡）
             if (mixGlow > 0.01f) {
                 val cy = size.height / 2f
@@ -212,7 +213,7 @@ internal fun NowPlayingSeekBar(
     )
     // 时间行整体上提，贴近进度条（Slider 自带 48dp 触控高度，轨道上下有留白）。
     // 中间放徽标：左右时间各占 weight(1f)，保证徽标严格居中。
-    val pullUp = 9.dp
+    val pullUp = if (dense) 5.dp else 9.dp
     Row(
         Modifier.fillMaxWidth().layout { measurable, constraints ->
             val placeable = measurable.measure(constraints)
