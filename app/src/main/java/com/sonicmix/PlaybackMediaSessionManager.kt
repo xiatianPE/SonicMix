@@ -15,10 +15,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import com.sonicmix.library.Track
+import com.sonicmix.ui.Favorites
 
 internal const val ACTION_PREVIOUS = "com.sonicmix.action.PREVIOUS"
 internal const val ACTION_TOGGLE = "com.sonicmix.action.TOGGLE"
 internal const val ACTION_NEXT = "com.sonicmix.action.NEXT"
+private const val CUSTOM_MODE = "com.sonicmix.custom.MODE"
+private const val CUSTOM_FAVORITE = "com.sonicmix.custom.FAVORITE"
 
 /**
  * Owns Android's media-session metadata/state and the playback notification.
@@ -34,7 +37,9 @@ internal class PlaybackMediaSessionManager(
     private val onTogglePlayback: () -> Unit,
     private val onNext: () -> Unit,
     private val onPrevious: () -> Unit,
-    private val onSeek: (Long) -> Unit
+    private val onSeek: (Long) -> Unit,
+    private val playbackMode: () -> PlaybackMode,
+    private val onCycleMode: () -> Unit
 ) {
     private val appContext = context.applicationContext
     private val channelId = PlaybackService.CHANNEL_ID
@@ -102,6 +107,14 @@ internal class PlaybackMediaSessionManager(
             override fun onSkipToNext() = onNext()
             override fun onSkipToPrevious() = onPrevious()
             override fun onSeekTo(pos: Long) = onSeek(pos)
+            override fun onCustomAction(action: String, extras: android.os.Bundle?) {
+                when (action) {
+                    CUSTOM_MODE -> onCycleMode()
+                    CUSTOM_FAVORITE -> currentTrack()?.let { Favorites.toggle(appContext, it) }
+                }
+                sync(forceState = true)
+                refreshNotification()
+            }
         }, handler)
         session.setSessionActivity(contentPendingIntent())
         mediaSession = session
@@ -162,6 +175,17 @@ internal class PlaybackMediaSessionManager(
         session.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(actions)
+                // Android 13+ 的系统媒体卡片用这两个自定义按钮填满五个位置
+                .addCustomAction(CUSTOM_MODE, modeTitle(), modeIcon())
+                .apply {
+                    currentTrack()?.let {
+                        val favorite = Favorites.contains(appContext, it)
+                        addCustomAction(
+                            CUSTOM_FAVORITE, if (favorite) "取消收藏" else "收藏",
+                            if (favorite) R.drawable.ic_media_favorite else R.drawable.ic_media_favorite_border
+                        )
+                    }
+                }
                 .setState(
                     state,
                     position.coerceAtLeast(0L),
@@ -170,6 +194,20 @@ internal class PlaybackMediaSessionManager(
                 )
                 .build()
         )
+    }
+
+    private fun modeTitle(): String = when (playbackMode()) {
+        PlaybackMode.SEQUENTIAL -> "顺序播放"
+        PlaybackMode.REPEAT_ONE -> "单曲循环"
+        PlaybackMode.SHUFFLE -> "随机播放"
+        PlaybackMode.SMART_DJ -> "智能 DJ"
+    }
+
+    private fun modeIcon(): Int = when (playbackMode()) {
+        PlaybackMode.SEQUENTIAL -> R.drawable.ic_media_repeat
+        PlaybackMode.REPEAT_ONE -> R.drawable.ic_media_repeat_one
+        PlaybackMode.SHUFFLE -> R.drawable.ic_media_shuffle
+        PlaybackMode.SMART_DJ -> R.drawable.ic_media_smart
     }
 
     private fun buildNotification(
@@ -186,7 +224,7 @@ internal class PlaybackMediaSessionManager(
             ).build()
 
         val builder = Notification.Builder(appContext, channelId)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_stat_sonicmix)
             .setContentTitle(track.title)
             .setContentText(track.artist)
             .setContentIntent(contentPendingIntent())

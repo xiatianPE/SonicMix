@@ -116,7 +116,7 @@ class PlaybackService : Service() {
 
     private fun fallbackNotification(): Notification =
         Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_stat_sonicmix)
             .setContentTitle("SonicMix")
             .setContentText("播放器已就绪")
             .setCategory(Notification.CATEGORY_TRANSPORT)

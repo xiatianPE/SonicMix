@@ -366,7 +366,9 @@ class PlaybackController private constructor(context: Context) : PlaybackActions
             onTogglePlayback = this::togglePlayback,
             onNext = ::nextAction,
             onPrevious = ::previousAction,
-            onSeek = this::seekToPosition
+            onSeek = this::seekToPosition,
+            playbackMode = { playbackMode },
+            onCycleMode = { setPlaybackMode(com.sonicmix.ui.nextPlaybackMode(playbackMode)) }
         )
         audioFocusManager = AudioFocusManager(
             context = ctx,
