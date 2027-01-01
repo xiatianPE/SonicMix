@@ -54,7 +54,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -141,7 +140,7 @@ internal fun librarySortText(value: String): String {
     return result
 }
 private class LibrarySortKey(val section: Int, val title: String, val artist: String)
-private fun libraryIndexKey(value: String): String {
+internal fun libraryIndexKey(value: String): String {
     val first = librarySortText(value).firstOrNull() ?: return "#"
     return when {
         first in '0'..'9' -> "0"
@@ -742,9 +741,11 @@ fun SonicMixPlayerUi(
             // 不再给外层 Box 加 statusBarsPadding：那会让列表在状态栏下沿被硬裁断（产生一条“隔断线”）。
             // 改为让列表一直铺到屏幕顶端，顶部留出状态栏高度作为内边距，滚动内容在状态栏区域内渐隐。
             // 曲库页与资料库交叉过渡：一边淡出左移，另一边淡入
+            // 横屏：曲库并入资料库（“歌曲”分类），只有一个界面
+            val browserOn = showBrowser || isLandscape
             val libraryShown = animateFloatAsState(
-                if (showBrowser) 0f else 1f,
-                tween(if (showBrowser) 140 else 240, delayMillis = if (showBrowser) 0 else 80),
+                if (browserOn) 0f else 1f,
+                tween(if (browserOn) 140 else 240, delayMillis = if (browserOn) 0 else 80),
                 label = "library-switch",
             )
             val libraryComposed by remember { derivedStateOf { libraryShown.value > 0f } }
@@ -752,18 +753,16 @@ fun SonicMixPlayerUi(
                 alpha = libraryShown.value
                 translationX = -32.dp.toPx() * (1f - libraryShown.value)
             }) {
-                // 横屏：标题和操作收进左侧栏，歌曲排两列，不再让顶栏占掉四分之一高度
-                val sideWidth = if (isLandscape) 184.dp else 0.dp
-                val libraryColumns = if (isLandscape) 2 else 1
                 key(showSearch, current != null) {
                 LazyColumn(
                     state = libraryListState,
                     modifier = Modifier.fillMaxSize()
+                         .then(if (isLandscape) Modifier.widthIn(max = 1000.dp).align(Alignment.TopCenter) else Modifier)
                          .statusBarFade().hazeSource(state = hazeState),
                     // 顶部让出状态栏；底部留出胶囊播放器的高度，列表可以滚到胶囊下面被它“透出”
                     contentPadding = PaddingValues(
-                        start = sideWidth + 12.dp, end = if (isLandscape) 24.dp else 12.dp,
-                        top = statusTop + if (isLandscape) 8.dp else 92.dp,
+                        start = 12.dp, end = 12.dp,
+                        top = statusTop + 92.dp,
                         bottom = navBottom + 92.dp +
                             if (showSearch) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp,
                     ),
@@ -774,44 +773,38 @@ fun SonicMixPlayerUi(
                             AudioOutputUnavailableBanner(onRetryAudioOutput)
                         }
                     }
-                    items(filtered.chunked(libraryColumns), key = { it.first().id }, contentType = { "track" }) { rowTracks ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            rowTracks.forEach { track ->
-                                val realIndex = indexById[track.id] ?: -1
-                                // BPM 分析期间 map 会频繁更新；每行只订阅自己那一项，别的行不会跟着重组。
-                                val rowBpm by remember(track.id) { derivedStateOf { bpmState.value[track.id] } }
-                                Box(Modifier.weight(1f)) {
-                                    LibraryTrackRow(
-                                        track = track,
-                                        isCurrent = track.id == current?.id,
-                                        bpm = rowBpm,
-                                        onClick = { if (realIndex >= 0) onSelect(realIndex) },
-                                    )
-                                }
-                            }
-                            repeat(libraryColumns - rowTracks.size) { Spacer(Modifier.weight(1f)) }
-                        }
+                    itemsIndexed(filtered, key = { _, track -> track.id }, contentType = { _, _ -> "track" }) { _, track ->
+                        val realIndex = indexById[track.id] ?: -1
+                        // BPM 分析期间 map 会频繁更新；每行只订阅自己那一项，别的行不会跟着重组。
+                        val rowBpm by remember(track.id) { derivedStateOf { bpmState.value[track.id] } }
+                        LibraryTrackRow(
+                            track = track,
+                            isCurrent = track.id == current?.id,
+                            bpm = rowBpm,
+                            onClick = { if (realIndex >= 0) onSelect(realIndex) },
+                        )
                     }
                 }
                 }
                 // 固定在顶部的导航层：列表从其下方滚动，毛玻璃实时模糊背后的曲目内容。
-                if (!showBrowser || libraryComposed) {
+                if (!browserOn || libraryComposed) {
                     key(showSearch, current != null) {
                     Box(
-                        (if (isLandscape) {
-                            Modifier.align(Alignment.TopStart).width(sideWidth).fillMaxHeight()
-                                .hazeEffect(state = hazeState, style = SonicLiquidGlassHazeStyle)
-                                .padding(top = statusTop)
-                        } else {
-                            Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                                .padding(top = statusTop).height(92.dp)
-                                .hazeEffect(state = hazeState, style = SonicLiquidGlassHazeStyle)
-                        }).padding(horizontal = 18.dp, vertical = 4.dp)
+                        Modifier.align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(top = statusTop)
+                            .height(92.dp)
+                            .hazeEffect(state = hazeState, style = SonicLiquidGlassHazeStyle)
+                            .padding(horizontal = 18.dp, vertical = 4.dp)
                     ) {
                         Column(Modifier.fillMaxWidth()) {
                             Text("SonicMix", fontSize = 26.sp, fontWeight = FontWeight.Bold,
                                 color = TextMain, letterSpacing = (-0.5).sp)
-                            val libraryActions: @Composable () -> Unit = {
+                            Row(Modifier.fillMaxWidth().padding(top = 2.dp, start = 6.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    LibrarySwitchLabel("曲库 · ${filtered.size} 首", onClick = { switchAnchor = it })
+                                }
                                 androidx.compose.material3.Icon(Icons.Rounded.Shuffle, "随机播放", tint = TextMain,
                                     modifier = Modifier.clip(CircleShape)
                                         .clickable(enabled = filtered.isNotEmpty()) {
@@ -857,35 +850,23 @@ fun SonicMixPlayerUi(
                                     }
                                 }
                             }
-                            if (isLandscape) {
-                                LibrarySwitchLabel("曲库 · ${filtered.size} 首", onClick = { switchAnchor = it })
-                                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) { libraryActions() }
-                            } else {
-                                Row(Modifier.fillMaxWidth().padding(top = 2.dp, start = 6.dp, end = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.weight(1f)) {
-                                        LibrarySwitchLabel("曲库 · ${filtered.size} 首", onClick = { switchAnchor = it })
-                                    }
-                                    libraryActions()
-                                }
-                            }
                         }
                     }
                     }
                 }
-                if (availableLibrarySections.isNotEmpty() && (!showBrowser || libraryComposed)) {
+                if (availableLibrarySections.isNotEmpty() && (!browserOn || libraryComposed)) {
                     // 没在拖动时，高亮跟随列表当前最上面那首所在的分组
                     val scrolledSection by remember(sectionFirstIndex, status == AUDIO_OUTPUT_UNAVAILABLE_STATUS) {
                         derivedStateOf {
                             // 列表第 0 项是输出异常提示位，歌曲从第 1 项开始
-                            val first = (libraryListState.firstVisibleItemIndex - 1).coerceAtLeast(0) * libraryColumns
+                            val first = (libraryListState.firstVisibleItemIndex - 1).coerceAtLeast(0)
                             availableLibrarySections.lastOrNull { (sectionFirstIndex[it] ?: 0) <= first }
                         }
                     }
                     val imeBottom = if (showSearch) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
                     BoxWithConstraints(
                         Modifier.align(Alignment.CenterEnd)
-                            .padding(end = 2.dp, top = statusTop + if (isLandscape) 8.dp else 92.dp, bottom = (if (isLandscape) 88.dp else 112.dp) + imeBottom)
+                            .padding(end = 2.dp, top = statusTop + 92.dp, bottom = 112.dp + imeBottom)
                             .width(18.dp)
                             .fillMaxHeight(),
                     ) {
@@ -909,7 +890,7 @@ fun SonicMixPlayerUi(
                                             activeLibraryIndexY = top.toPx() + slot.toPx() * (sectionIndex + .5f)
                                             val target = sectionFirstIndex[section] ?: return
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            libraryListState.requestScrollToItem(1 + target / libraryColumns)
+                                            libraryListState.requestScrollToItem(1 + target)
                                         }
                                         // 点按和拖动走同一条路径
                                         val down = awaitFirstDown()
@@ -988,7 +969,7 @@ fun SonicMixPlayerUi(
                 key(showSearch, current != null) {
                     // 全限定名：避免误用外层 Column/Row 作用域的同名扩展
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = showBrowser,
+                        visible = browserOn,
                         enter = androidx.compose.animation.fadeIn(tween(240, delayMillis = 80)) +
                             androidx.compose.animation.slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it / 8 },
                         exit = androidx.compose.animation.fadeOut(tween(140)) +
@@ -997,7 +978,9 @@ fun SonicMixPlayerUi(
                     LibraryBrowser(
                         state = browserState,
                         searchQuery = if (showSearch) query else null,
-                        backEnabled = !ui.hasOverlay && !showQueue && !showOutputDeviceMenu,
+                        backEnabled = !ui.hasOverlay && !showQueue && !showOutputDeviceMenu &&
+                            // 横屏根页面没有“返回曲库”，把返回键交给系统
+                            (!isLandscape || browserState.group != null || browserState.query.isNotEmpty() || browserState.returnTo != null),
                         tracks = tracks,
                         currentId = current?.id,
                         bpmById = bpmState.value,
@@ -1651,6 +1634,23 @@ fun SonicMixPlayerUi(
                     onSeek = onSeek,
                     onTogglePlayback = onTogglePlayback,
                 )
+            }
+
+            // 横屏播放页：右上角应用图标，点开是歌词和设备工具
+            if (isLandscape && showNowPlaying && !showLyrics && currentState.value != null && !showQueue) {
+                Box(Modifier.fillMaxSize().topBarsPadding().navigationBarsPadding()) {
+                    LandscapePlayerTools(
+                        translationOn = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual",
+                        onDevices = { showOutputDeviceMenu = true },
+                        onToggleTranslation = {
+                            val on = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual"
+                            settingsUiState.updateMiniSubtitleMode(if (on) "lyrics" else "bilingual")
+                        },
+                        onReload = { lyricsForceRefresh = true; lyricsReload++ },
+                        onBack = { showNowPlaying = false },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp),
+                    )
+                }
             }
 
             // 播放设备 + 分享：页面内的液态玻璃面板（和底部“下一首”卡片同一材质），盖在播放页之上

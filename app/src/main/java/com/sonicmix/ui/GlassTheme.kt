@@ -32,6 +32,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -199,7 +200,8 @@ private val DarkPalette = SonicPalette(
     orbC = Color(0xFF7A5CFF),
 )
 
-internal val LocalSonicPalette = staticCompositionLocalOf { DarkPalette }
+// 用 compositionLocalOf：每个读到颜色的地方单独订阅，切换深浅色时不会漏刷新
+internal val LocalSonicPalette = compositionLocalOf { DarkPalette }
 
 /** 流光「关闭」时为 true：所有页面只保留纯色底（浅色=白，深色=深色），不再绘制任何流光。 */
 internal val LocalFlatBackground = staticCompositionLocalOf { false }
@@ -510,6 +512,7 @@ internal fun Modifier.ambientBackground(
                 }
             } else {
                 drawArtFallback(artFrom, artTo, mixV, ts, p.dark)
+                drawRect(p.background.copy(alpha = .45f))
             }
             return@drawBehind
         }
@@ -640,11 +643,16 @@ half4 main(float2 fragCoord) {
     float3 col = art(q1) * 0.46 + art(q2) * 0.32 + art(q3) * 0.22;
 
     float luma = dot(col, float3(0.299, 0.587, 0.114));
-    col = clamp(mix(float3(luma), col, 1.55), 0.0, 1.0);
+    col = clamp(mix(float3(luma), col, 1.7), 0.0, 1.0);
 
     float vignette = smoothstep(0.30, 0.95, length(p));
     float3 darkRgb = col * (0.80 - 0.18 * vignette) + 0.025;
     float3 lightRgb = mix(col, float3(1.0), 0.40 + 0.10 * vignette);
+    // 限制背景亮度：深色模式不能太亮、浅色模式不能太暗，否则文字看不清
+    float dl = dot(darkRgb, float3(0.299, 0.587, 0.114));
+    darkRgb *= min(1.0, 0.28 / max(dl, 0.001));
+    float ll = dot(lightRgb, float3(0.299, 0.587, 0.114));
+    lightRgb = mix(lightRgb, float3(1.0), clamp((0.78 - ll) / max(1.0 - ll, 0.001), 0.0, 1.0));
     float3 rgb = mix(lightRgb, darkRgb, uDark);
     rgb += (hash12(fragCoord) - 0.5) / 255.0;
     return half4(half3(clamp(rgb, 0.0, 1.0)), 1.0);

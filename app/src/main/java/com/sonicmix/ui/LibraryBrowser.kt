@@ -1,5 +1,11 @@
 package com.sonicmix.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import android.content.res.Configuration
@@ -26,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
@@ -50,6 +57,8 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
 
 internal enum class LibraryTab(val label: String, val icon: ImageVector, val grouped: Boolean, val keyOf: (Track) -> String) {
+    // 只在横屏出现：合并进来的曲库
+    SONG("歌曲", Icons.Rounded.MusicNote, false, { "" }),
     ALBUM("专辑", Icons.Rounded.Album, true, { it.album.ifBlank { "未知专辑" } }),
     ARTIST("歌手", Icons.Rounded.Person, true, { it.artist.ifBlank { "未知歌手" } }),
     // 用完整路径分组，不同位置的同名文件夹不会混在一起
@@ -112,6 +121,31 @@ internal fun LibraryBrowser(
     var query by state::query
     var sortByCount by state::sortByCount
     val filterText = searchQuery ?: query
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var mergedOnce by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(isLandscape) {
+        if (isLandscape && !mergedOnce && group == null && state.returnTo == null) { tab = LibraryTab.SONG; mergedOnce = true }
+        if (!isLandscape && tab == LibraryTab.SONG) { tab = LibraryTab.ALBUM; mergedOnce = false }
+    }
+    val sortPrefs = remember { context.getSharedPreferences("sonicmix_library_settings", android.content.Context.MODE_PRIVATE) }
+    var sortMode by remember { mutableStateOf(sortPrefs.getString("library_sort_mode", "title") ?: "title") }
+    var ascending by rememberSaveable { mutableStateOf(true) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var viewMode by remember { mutableStateOf(sortPrefs.getString("library_view_mode", "grid") ?: "grid") }
+    val viewModes = listOf("grid" to "封面网格", "double" to "双列列表", "single" to "单列列表")
+    fun changeView(mode: String) {
+        viewMode = mode
+        sortPrefs.edit().putString("library_view_mode", mode).apply()
+    }
+    val allSongs = remember(tracks, sortMode, ascending) {
+        val sorted = when (sortMode) {
+            "artist" -> tracks.indices.sortedBy { librarySortText(tracks[it].artist) }
+            "recent" -> tracks.indices.sortedByDescending { tracks[it].modifiedTimeSec }
+            "duration" -> tracks.indices.sortedBy { tracks[it].durationMs }
+            else -> tracks.indices.sortedBy { librarySortText(tracks[it].title) }
+        }
+        if (ascending) sorted else sorted.reversed()
+    }
 
     fun label(key: String) =
         if (tab == LibraryTab.FOLDER) key.substringAfterLast('/').ifBlank { "其他" } else key
@@ -140,6 +174,7 @@ internal fun LibraryBrowser(
     // null 表示当前显示的是分组列表
     val songs: List<Int>? = when {
         group != null -> groups.firstOrNull { it.first == group }?.second.orEmpty()
+        tab == LibraryTab.SONG -> allSongs
         tab == LibraryTab.FAVORITE -> tracks.indices.filter { Favorites.contains(context, tracks[it]) }
             .sortedBy { librarySortText(tracks[it].title) }
         tab == LibraryTab.RECENT -> tracks.indices.sortedByDescending { tracks[it].modifiedTimeSec }
@@ -161,7 +196,102 @@ internal fun LibraryBrowser(
     }
     BackHandler(enabled = backEnabled, onBack = back)
 
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val screenWidth = LocalConfiguration.current.screenWidthDp
+    val columns = when (viewMode) {
+        // 横屏要扣掉左侧分类栏
+        "grid" -> ((screenWidth - if (isLandscape) 184 else 0) / if (isLandscape) 140 else 118).coerceIn(2, 7)
+        "double" -> 2
+        else -> 1
+    }
+    // 字母索引：和曲库页同一套分组规则，只在列表按名称排列时显示
+    val indexNames: List<String>? = when {
+        songs == null -> if (sortByCount) null else shownGroups.map { label(it.first) }
+        group == null && tab == LibraryTab.SONG && sortMode == "artist" -> songs.map { tracks[it].artist }
+        group == null && (tab == LibraryTab.RECENT || (tab == LibraryTab.SONG && sortMode != "title")) -> null
+        tab == LibraryTab.PLAYLIST -> null
+        else -> songs.map { tracks[it].title }
+    }
+    val letters = LinkedHashMap<String, Int>().also { map ->
+        indexNames?.forEachIndexed { i, name -> map.getOrPut(libraryIndexKey(name)) { i } }
+    }
+    val indexScope = rememberCoroutineScope()
+    val alphabet: @Composable BoxScope.() -> Unit = {
+        if (letters.size > 1) {
+            val keys = letters.keys.toList()
+            BoxWithConstraints(
+                Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(22.dp)
+                    .padding(top = if (isLandscape) 56.dp else 8.dp, bottom = if (isLandscape) 72.dp else 104.dp),
+            ) {
+                val slot = minOf(14.dp, maxHeight / keys.size)
+                val size = with(LocalDensity.current) { minOf(9.sp.toPx(), slot.toPx() * .85f).toSp() }
+                val top = (maxHeight - slot * keys.size) / 2
+                Column(
+                    Modifier.fillMaxSize().pointerInput(letters, columns, slot) {
+                        awaitEachGesture {
+                            fun pick(y: Float) {
+                                val key = keys[((y - top.toPx()) / slot.toPx()).toInt().coerceIn(keys.indices)]
+                                val target = letters.getValue(key) / columns
+                                indexScope.launch { listState.scrollToItem(target) }
+                            }
+                            val down = awaitFirstDown()
+                            down.consume()
+                            pick(down.position.y)
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                change.consume()
+                                pick(change.position.y)
+                            }
+                        }
+                    },
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    keys.forEach {
+                        Box(Modifier.height(slot), contentAlignment = Alignment.Center) {
+                            Text(it, color = Muted, fontSize = size, lineHeight = size)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 横屏右上角的排列悬浮球
+    val sortBall: @Composable BoxScope.() -> Unit = {
+        Box(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 10.dp)) {
+            FlatCircleButton(Icons.Rounded.Sort, "排列方式", onClick = { sortMenu = true }, size = 44.dp)
+            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                viewModes.forEach { (mode, name) ->
+                    DropdownMenuItem(text = { Text(if (mode == viewMode) "$name ✓" else name) },
+                        onClick = { changeView(mode); sortMenu = false })
+                }
+                if (songs == null) {
+                    listOf(false to "按名称", true to "按数量").forEach { (byCount, name) ->
+                        DropdownMenuItem(text = { Text(if (byCount == sortByCount) "$name ✓" else name) },
+                            onClick = { sortByCount = byCount; sortMenu = false })
+                    }
+                } else {
+                    if (group == null && tab == LibraryTab.SONG) {
+                        listOf("title" to "标题", "artist" to "歌手", "recent" to "最近更新", "duration" to "时长").forEach { (mode, name) ->
+                            DropdownMenuItem(
+                                text = { Text(if (mode != sortMode) name else if (ascending) "$name ↓" else "$name ↑") },
+                                onClick = {
+                                    ascending = if (mode == sortMode) !ascending else true
+                                    sortMode = mode
+                                    sortPrefs.edit().putString("library_sort_mode", mode).apply()
+                                    sortMenu = false
+                                    indexScope.launch { listState.scrollToItem(0) }
+                                })
+                        }
+                    }
+                    DropdownMenuItem(text = { Text("随机播放") }, enabled = songs.isNotEmpty(), onClick = {
+                        PlaylistTransitions.setActive(context, group?.takeIf { tab == LibraryTab.PLAYLIST })
+                        onPlay(songs.shuffled()); sortMenu = false
+                    })
+                }
+            }
+        }
+    }
     val header: @Composable () -> Unit = {
         Column(
             (if (isLandscape) Modifier.fillMaxHeight().verticalScroll(rememberScrollState()) else Modifier)
@@ -172,10 +302,10 @@ internal fun LibraryBrowser(
             if (group == null) {
                 // 与曲库页同一位置：左上角大标题 + 切换入口
                 Text(
-                    "资料库", color = TextMain, fontSize = 26.sp, fontWeight = FontWeight.Bold,
+                    if (isLandscape) "SonicMix" else "资料库", color = TextMain, fontSize = 26.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
                 )
-                LibrarySwitchLabel("资料库", onClick = onSwitch, modifier = Modifier.padding(start = 2.dp))
+                if (!isLandscape) LibrarySwitchLabel("资料库", onClick = onSwitch, modifier = Modifier.padding(start = 2.dp))
                 if (isLandscape) {
                     LibraryTab.values().forEach {
                         val color = if (it == tab) DeckA else Muted
@@ -190,7 +320,7 @@ internal fun LibraryBrowser(
                         }
                     }
                 } else Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    LibraryTab.values().forEach {
+                    LibraryTab.values().filter { it != LibraryTab.SONG }.forEach {
                         val color = if (it == tab) DeckA else Muted
                         Column(
                             Modifier.clickable { tab = it; query = ""; state.returnTo = null }.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -246,9 +376,13 @@ internal fun LibraryBrowser(
                 )
             }
             val actions: @Composable () -> Unit = {
+                if (!isLandscape) TextButton(onClick = {
+                    val i = viewModes.indexOfFirst { it.first == viewMode }
+                    changeView(viewModes[(i + 1) % viewModes.size].first)
+                }) { Text(viewModes.first { it.first == viewMode }.second) }
                 if (songs == null) {
                     if (tab == LibraryTab.PLAYLIST) TextButton(onClick = { creatingPlaylist = true }) { Text("新建歌单") }
-                    TextButton(onClick = { sortByCount = !sortByCount }) {
+                    if (!isLandscape) TextButton(onClick = { sortByCount = !sortByCount }) {
                         Icon(Icons.Rounded.Sort, null, modifier = Modifier.size(18.dp))
                         Text(if (sortByCount) "按数量" else "按名称")
                     }
@@ -275,7 +409,7 @@ internal fun LibraryBrowser(
     val content: @Composable () -> Unit = {
         // 底部留白，让列表能滚到悬浮栏上方
         val bottom = PaddingValues(
-            start = 12.dp, end = 12.dp,
+            start = 12.dp, end = 22.dp,
             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 92.dp +
                 WindowInsets.ime.asPaddingValues().calculateBottomPadding(),
         )
@@ -296,45 +430,35 @@ internal fun LibraryBrowser(
                     }
                 }
                 if (songs != null) {
-                    // 歌单详情要在相邻歌曲之间显示过渡入口，保持单列
-                    val columns = if (isLandscape && !(tab == LibraryTab.PLAYLIST && group != null)) 2 else 1
                     items(songs.indices.toList().chunked(columns)) { positions ->
                       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                        positions.forEach { position ->
-                        Column(Modifier.weight(1f)) {
-                        val index = songs[position]
-                        val track = tracks[index]
-                        val playlist = group?.takeIf { tab == LibraryTab.PLAYLIST }
-                        val play: (List<Int>) -> Unit = {
-                            PlaylistTransitions.setActive(context, playlist)
-                            onPlay(it)
-                        }
-                        LibraryTrackRow(
-                            track = track, isCurrent = track.id == currentId, bpm = bpmById[track.id],
-                            // 从点中的这首开始，播完本组后面的再回到开头
-                            onClick = { play(songs.drop(position) + songs.take(position)) },
-                            onRemoveFromPlaylist = group?.takeIf { tab == LibraryTab.PLAYLIST }
-                                ?.let { name -> { Playlists.remove(context, name, track) } },
-                        )
-                        // 搜索过滤时相邻关系不是歌单顺序，不显示入口。
-                        val nextIndex = songs.getOrNull(position + 1)
-                        if (playlist != null && nextIndex != null && filterText.isEmpty()) {
-                            TransitionEntry(playlist, track, tracks[nextIndex]) {
-                                PlaylistTransitions.setActive(context, playlist)
-                                PlaybackController.peek()?.previewTransition(songs.drop(position))
+                        Box(Modifier.weight(1f)) {
+                            val track = tracks[songs[position]]
+                            // 从点中的这首开始，播完后面的再回到开头
+                            val play = {
+                                PlaylistTransitions.setActive(context, null)
+                                onPlay(songs.drop(position) + songs.take(position))
                             }
-                        }
+                            if (viewMode == "grid") CoverCell(
+                                track, track.title, track.artist, track.id == currentId, play,
+                                menuTrack = track, bpm = bpmById[track.id],
+                            ) else LibraryTrackRow(
+                                track = track, isCurrent = track.id == currentId, bpm = bpmById[track.id], onClick = play,
+                            )
                         }
                        }
                        repeat(columns - positions.size) { Spacer(Modifier.weight(1f)) }
                       }
                     }
                 } else {
-                    val columns = if (isLandscape) 2 else 1
                     items(shownGroups.chunked(columns)) { rowGroups ->
                       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                        rowGroups.forEach { (name, list) ->
-                        Row(
+                        if (viewMode == "grid") Box(Modifier.weight(1f)) {
+                            CoverCell(list.firstOrNull()?.let { tracks[it] }, label(name), "${list.size} 首", false,
+                                onClick = { query = ""; group = name })
+                        } else Row(
                             Modifier.weight(1f).clickable { query = ""; group = name }
                                 .padding(horizontal = 6.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -369,15 +493,44 @@ internal fun LibraryBrowser(
         // 拦住空白处的点击，避免穿透到下面的曲库列表
         .pointerInput(Unit) { detectTapGestures { } }
         .topBarsPadding()
-    if (isLandscape) {
+    val openGroup = group
+    if (openGroup != null) {
+        CollectionDetail(
+            title = label(openGroup),
+            isAlbum = tab == LibraryTab.ALBUM,
+            songs = songs.orEmpty(),
+            tracks = tracks,
+            currentId = currentId,
+            bpmById = bpmById,
+            playlist = openGroup.takeIf { tab == LibraryTab.PLAYLIST },
+            showTransitions = filterText.isEmpty(),
+            onPlay = onPlay,
+            onBack = {
+                query = ""
+                val returnTo = state.returnTo
+                if (returnTo != null) returnTo() else group = null
+            },
+            onDelete = { Playlists.delete(context, openGroup); group = null },
+            onRemove = { name, track -> Playlists.remove(context, name, track) },
+            modifier = rootModifier,
+        )
+    } else if (isLandscape) {
         Row(rootModifier) {
             Box(Modifier.width(184.dp).fillMaxHeight()) { header() }
-            Column(Modifier.weight(1f).fillMaxHeight()) { content() }
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                // 顶部给悬浮球留出位置
+                Column(Modifier.fillMaxSize().padding(top = 52.dp)) { content() }
+                alphabet()
+                sortBall()
+            }
         }
     } else {
         Column(rootModifier) {
             header()
-            content()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.fillMaxSize()) { content() }
+                alphabet()
+            }
         }
     }
 
