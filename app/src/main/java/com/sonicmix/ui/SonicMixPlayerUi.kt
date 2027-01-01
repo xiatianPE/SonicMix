@@ -1575,20 +1575,6 @@ fun SonicMixPlayerUi(
                             }
                         }
                     }
-                    if (isLandscape) {
-                        LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, Icons.Rounded.KeyboardArrowDown, "收起", size = 42.dp,
-                                modifier = Modifier.align(Alignment.TopStart).topBarsPadding().padding(20.dp),
-                                refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showNowPlaying = false
-                            })
-                        LiquidGlassIconButton(glassHaze, SonicLiquidGlassHazeStyle, AirPlayAudioIcon, "播放设备与分享", size = 42.dp,
-                                modifier = Modifier.align(Alignment.TopEnd).topBarsPadding().padding(20.dp),
-                                refraction = 14.dp, distortion = 2.3f, reflect = 1.9f, onClick = {
-                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showOutputDeviceMenu = true
-                                })
-                    }
                 }
             }
 
@@ -1636,10 +1622,12 @@ fun SonicMixPlayerUi(
                 )
             }
 
-            // 横屏播放页：右上角应用图标，点开是歌词和设备工具
+            // 横屏播放页：右上角单色应用图标（唯一的角落按钮），点开是歌词和设备工具
             if (isLandscape && showNowPlaying && !showLyrics && currentState.value != null && !showQueue) {
-                Box(Modifier.fillMaxSize().topBarsPadding().navigationBarsPadding()) {
+                Box(Modifier.fillMaxSize().topBarsPadding()) {
                     LandscapePlayerTools(
+                        hazeState = playerHazeState,
+                        activity = landscapeInteractionToken,
                         translationOn = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual",
                         onDevices = { showOutputDeviceMenu = true },
                         onToggleTranslation = {
@@ -1648,7 +1636,7 @@ fun SonicMixPlayerUi(
                         },
                         onReload = { lyricsForceRefresh = true; lyricsReload++ },
                         onBack = { showNowPlaying = false },
-                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 12.dp),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(20.dp),
                     )
                 }
             }

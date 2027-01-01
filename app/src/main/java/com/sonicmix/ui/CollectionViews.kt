@@ -51,6 +51,8 @@ internal fun CoverCell(
     /** 非空 = 单元代表一首歌。 */
     menuTrack: Track? = null,
     bpm: Int? = null,
+    /** 点击时回报单元在根布局里的位置，专辑详情从这里展开。 */
+    onBounds: ((Rect) -> Unit)? = null,
 ) {
     val palette = LocalSonicPalette.current
     var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -58,13 +60,16 @@ internal fun CoverCell(
         Modifier.fillMaxWidth()
             .onGloballyPositioned { coords = it }
             .combinedClickable(
-                onClick = onClick,
+                onClick = {
+                    coords?.takeIf { it.isAttached }?.let { onBounds?.invoke(Rect(it.positionInRoot(), it.size.toSize())) }
+                    onClick()
+                },
                 onLongClick = menuTrack?.let { track ->
                     {
                         coords?.takeIf { it.isAttached }?.let {
                             TrackRequests.menu = TrackMenuRequest(
                                 track, Rect(it.positionInRoot(), it.size.toSize()), highlighted, bpm,
-                                onClick, null, palette,
+                                onClick, null, palette, isCover = true,
                             )
                         }
                         Unit

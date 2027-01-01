@@ -1,11 +1,11 @@
 package com.sonicmix.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -18,11 +18,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import com.sonicmix.R
+import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
 
 /**
@@ -31,7 +31,10 @@ import kotlinx.coroutines.delay
  */
 @Composable
 internal fun LandscapePlayerTools(
+    hazeState: HazeState,
     translationOn: Boolean,
+    /** 页面每被触摸一次就变化，用来重新计时。 */
+    activity: Int,
     onDevices: () -> Unit,
     onToggleTranslation: () -> Unit,
     onReload: () -> Unit,
@@ -46,8 +49,13 @@ internal fun LandscapePlayerTools(
             open = false
         }
     }
-    val context = LocalContext.current
-    val appIcon = remember { context.packageManager.getApplicationIcon(context.applicationInfo) }
+    var dim by remember { mutableStateOf(false) }
+    LaunchedEffect(open, activity) {
+        dim = false
+        delay(2_000)
+        dim = true
+    }
+    val iconAlpha by animateFloatAsState(if (dim) .35f else 1f, tween(400), label = "tools-dim")
     AnimatedContent(
         targetState = open,
         modifier = modifier,
@@ -56,21 +64,25 @@ internal fun LandscapePlayerTools(
         label = "landscape-tools",
     ) { expanded ->
         if (!expanded) {
-            AsyncImage(
-                model = appIcon,
-                contentDescription = "展开播放工具",
-                modifier = Modifier.size(36.dp).clip(CircleShape).clickable { open = true },
-            )
-        } else {
-            Row(
-                Modifier.clip(CircleShape).background(Color.Black.copy(alpha = .45f)).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                Modifier.size(42.dp).clip(CircleShape).clickable { open = true },
+                contentAlignment = Alignment.Center,
             ) {
-                ToolButton(AirPlayAudioIcon, "切换设备") { open = false; onDevices() }
-                ToolButton(Icons.Rounded.Translate, if (translationOn) "隐藏译文" else "显示译文",
-                    if (translationOn) 1f else .45f) { token++; onToggleTranslation() }
-                ToolButton(Icons.Rounded.Refresh, "重新加载歌词") { token++; onReload() }
-                ToolButton(Icons.Rounded.KeyboardArrowDown, "返回") { open = false; onBack() }
+                Icon(
+                    ImageVector.vectorResource(R.drawable.ic_stat_sonicmix), "展开播放工具",
+                    tint = TextMain.copy(alpha = iconAlpha), modifier = Modifier.size(26.dp),
+                )
+            }
+        } else {
+            Box(Modifier.liquidGlassFrame(CircleShape)) {
+                LiquidGlassBackdrop(hazeState, SonicLiquidGlassHazeStyle, animated = false, reflect = .8f)
+                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ToolButton(AirPlayAudioIcon, "切换设备") { open = false; onDevices() }
+                    ToolButton(Icons.Rounded.Translate, if (translationOn) "隐藏译文" else "显示译文",
+                        if (translationOn) 1f else .45f) { token++; onToggleTranslation() }
+                    ToolButton(Icons.Rounded.Refresh, "重新加载歌词") { token++; onReload() }
+                    ToolButton(Icons.Rounded.KeyboardArrowDown, "返回") { open = false; onBack() }
+                }
             }
         }
     }
@@ -78,7 +90,7 @@ internal fun LandscapePlayerTools(
 
 @Composable
 private fun ToolButton(icon: ImageVector, label: String, alpha: Float = 1f, onClick: () -> Unit) {
-    Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = Color.White.copy(alpha = alpha), modifier = Modifier.size(22.dp))
+    Box(Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, label, tint = TextMain.copy(alpha = alpha), modifier = Modifier.size(22.dp))
     }
 }

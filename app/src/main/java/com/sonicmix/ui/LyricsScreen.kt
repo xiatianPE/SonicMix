@@ -461,7 +461,7 @@ internal fun LyricsScreen(
                 ) {
                     Row(
                         Modifier.clip(CircleShape)
-                            .background(Color.White.copy(alpha = .14f))
+                            .background(ChipFill)
                             .clickable { userBrowsing = false; userScrolling = false }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically

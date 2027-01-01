@@ -1,5 +1,24 @@
 package com.sonicmix.ui
 
+import dev.chrisbanes.haze.hazeSource
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
 import kotlinx.coroutines.launch
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
@@ -153,7 +172,6 @@ internal fun LibraryBrowser(
         track.artist.contains(filterText, true) || track.album.contains(filterText, true)
 
     var creatingPlaylist by remember { mutableStateOf(false) }
-    var confirmDeletePlaylist by remember(group) { mutableStateOf(false) }
     val playlists = if (tab == LibraryTab.PLAYLIST) Playlists.all(context) else emptyList()
     val groups = remember(tracks, tab, playlists) {
         if (tab == LibraryTab.PLAYLIST) Playlists.groups(context, tracks)
@@ -189,8 +207,26 @@ internal fun LibraryBrowser(
         if (query.isNotEmpty()) query = ""
         else state.returnTo?.invoke() ?: run { if (group != null) group = null else onClose() }
     }
-    val detailState = key(group) { rememberLazyListState() }
-    val listState = if (group == null) state.rootStates[tab.ordinal] else detailState
+    val listState = state.rootStates[tab.ordinal]
+    // 详情页盖在列表上面，列表本身始终按“没有进入分组”来画，收回时才有东西可落
+    val listSongs = if (group != null) null else songs
+
+    // 专辑展开 / 收回
+    var shownGroup by remember { mutableStateOf(group) }
+    var origin by remember { mutableStateOf<Rect?>(null) }
+    var containerPos by remember { mutableStateOf(Offset.Zero) }
+    val reveal = remember { Animatable(if (group != null) 1f else 0f) }
+    LaunchedEffect(group) {
+        if (group != null) {
+            shownGroup = group
+            reveal.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
+        } else if (shownGroup != null) {
+            reveal.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
+            shownGroup = null
+            origin = null
+        }
+    }
+    val covered by remember { derivedStateOf { reveal.value >= 1f } }
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) onScrollStarted()
     }
@@ -205,11 +241,11 @@ internal fun LibraryBrowser(
     }
     // 字母索引：和曲库页同一套分组规则，只在列表按名称排列时显示
     val indexNames: List<String>? = when {
-        songs == null -> if (sortByCount) null else shownGroups.map { label(it.first) }
-        group == null && tab == LibraryTab.SONG && sortMode == "artist" -> songs.map { tracks[it].artist }
-        group == null && (tab == LibraryTab.RECENT || (tab == LibraryTab.SONG && sortMode != "title")) -> null
+        listSongs == null -> if (sortByCount) null else shownGroups.map { label(it.first) }
+        tab == LibraryTab.SONG && sortMode == "artist" -> listSongs.map { tracks[it].artist }
+        (tab == LibraryTab.RECENT || (tab == LibraryTab.SONG && sortMode != "title")) -> null
         tab == LibraryTab.PLAYLIST -> null
-        else -> songs.map { tracks[it].title }
+        else -> listSongs.map { tracks[it].title }
     }
     val letters = LinkedHashMap<String, Int>().also { map ->
         indexNames?.forEachIndexed { i, name -> map.getOrPut(libraryIndexKey(name)) { i } }
@@ -256,38 +292,48 @@ internal fun LibraryBrowser(
             }
         }
     }
-    // 横屏右上角的排列悬浮球
+    // 横屏右上角：排序 + 显示方式合在一枚玻璃胶囊里
+    var viewMenu by remember { mutableStateOf(false) }
+    val listHaze = remember { HazeState() }
     val sortBall: @Composable BoxScope.() -> Unit = {
-        Box(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 10.dp)) {
-            FlatCircleButton(Icons.Rounded.Sort, "排列方式", onClick = { sortMenu = true }, size = 44.dp)
-            DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                viewModes.forEach { (mode, name) ->
-                    DropdownMenuItem(text = { Text(if (mode == viewMode) "$name ✓" else name) },
-                        onClick = { changeView(mode); sortMenu = false })
-                }
-                if (songs == null) {
-                    listOf(false to "按名称", true to "按数量").forEach { (byCount, name) ->
-                        DropdownMenuItem(text = { Text(if (byCount == sortByCount) "$name ✓" else name) },
-                            onClick = { sortByCount = byCount; sortMenu = false })
-                    }
-                } else {
-                    if (group == null && tab == LibraryTab.SONG) {
-                        listOf("title" to "标题", "artist" to "歌手", "recent" to "最近更新", "duration" to "时长").forEach { (mode, name) ->
-                            DropdownMenuItem(
-                                text = { Text(if (mode != sortMode) name else if (ascending) "$name ↓" else "$name ↑") },
-                                onClick = {
-                                    ascending = if (mode == sortMode) !ascending else true
-                                    sortMode = mode
-                                    sortPrefs.edit().putString("library_sort_mode", mode).apply()
-                                    sortMenu = false
-                                    indexScope.launch { listState.scrollToItem(0) }
-                                })
+        val canSort = listSongs == null || tab == LibraryTab.SONG
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 10.dp)
+                .liquidGlassFrame(CircleShape, elevation = 6.dp),
+        ) {
+            LiquidGlassBackdrop(listHaze, SonicLiquidGlassHazeStyle, animated = false, reflect = .8f)
+            Row(Modifier.padding(horizontal = 6.dp)) {
+                if (canSort) Box {
+                    CapsuleAction(Icons.Rounded.SortByAlpha, "排序") { sortMenu = true }
+                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                        if (listSongs == null) {
+                            listOf(false to "按名称", true to "按数量").forEach { (byCount, name) ->
+                                DropdownMenuItem(text = { Text(if (byCount == sortByCount) "$name ✓" else name) },
+                                    onClick = { sortByCount = byCount; sortMenu = false })
+                            }
+                        } else {
+                            listOf("title" to "标题", "artist" to "歌手", "recent" to "最近更新", "duration" to "时长").forEach { (mode, name) ->
+                                DropdownMenuItem(
+                                    text = { Text(if (mode != sortMode) name else if (ascending) "$name ↓" else "$name ↑") },
+                                    onClick = {
+                                        ascending = if (mode == sortMode) !ascending else true
+                                        sortMode = mode
+                                        sortPrefs.edit().putString("library_sort_mode", mode).apply()
+                                        sortMenu = false
+                                        indexScope.launch { listState.scrollToItem(0) }
+                                    })
+                            }
                         }
                     }
-                    DropdownMenuItem(text = { Text("随机播放") }, enabled = songs.isNotEmpty(), onClick = {
-                        PlaylistTransitions.setActive(context, group?.takeIf { tab == LibraryTab.PLAYLIST })
-                        onPlay(songs.shuffled()); sortMenu = false
-                    })
+                }
+                Box {
+                    CapsuleAction(Icons.AutoMirrored.Rounded.FormatListBulleted, "显示方式") { viewMenu = true }
+                    DropdownMenu(expanded = viewMenu, onDismissRequest = { viewMenu = false }) {
+                        viewModes.forEach { (mode, name) ->
+                            DropdownMenuItem(text = { Text(if (mode == viewMode) "$name ✓" else name) },
+                                onClick = { changeView(mode); viewMenu = false })
+                        }
+                    }
                 }
             }
         }
@@ -299,7 +345,7 @@ internal fun LibraryBrowser(
                 .hazeEffect(state = hazeState, style = SonicLiquidGlassHazeStyle)
                 .padding(horizontal = 16.dp)
         ) {
-            if (group == null) {
+            run {
                 // 与曲库页同一位置：左上角大标题 + 切换入口
                 Text(
                     if (isLandscape) "SonicMix" else "资料库", color = TextMain, fontSize = 26.sp, fontWeight = FontWeight.Bold,
@@ -331,28 +377,6 @@ internal fun LibraryBrowser(
                         }
                     }
                 }
-            } else {
-                Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FlatCircleButton(
-                        Icons.Rounded.ArrowBack, "返回",
-                        onClick = {
-                            query = ""
-                            val returnTo = state.returnTo
-                            if (returnTo != null) returnTo() else group = null
-                        }, size = 40.dp,
-                    )
-                    Text(
-                        label(group.orEmpty()), color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(start = 14.dp),
-                    )
-                    if (tab == LibraryTab.PLAYLIST) TextButton(onClick = {
-                        if (confirmDeletePlaylist) {
-                            Playlists.delete(context, group.orEmpty())
-                            group = null
-                        } else confirmDeletePlaylist = true
-                    }) { Text(if (confirmDeletePlaylist) "确认删除" else "删除歌单") }
-                }
             }
             // 底部搜索打开时用底部的关键词，不同时显示两个搜索框
             if (searchQuery == null) BasicTextField(
@@ -371,7 +395,7 @@ internal fun LibraryBrowser(
             )
             val countText: @Composable (Modifier) -> Unit = { countModifier ->
                 Text(
-                    if (songs != null) "${songs.size} 首" else "${shownGroups.size} 个${tab.label}",
+                    if (listSongs != null) "${listSongs.size} 首" else "${shownGroups.size} 个${tab.label}",
                     color = Muted, fontSize = 13.sp, modifier = countModifier.padding(start = 12.dp),
                 )
             }
@@ -380,18 +404,18 @@ internal fun LibraryBrowser(
                     val i = viewModes.indexOfFirst { it.first == viewMode }
                     changeView(viewModes[(i + 1) % viewModes.size].first)
                 }) { Text(viewModes.first { it.first == viewMode }.second) }
-                if (songs == null) {
+                if (listSongs == null) {
                     if (tab == LibraryTab.PLAYLIST) TextButton(onClick = { creatingPlaylist = true }) { Text("新建歌单") }
                     if (!isLandscape) TextButton(onClick = { sortByCount = !sortByCount }) {
                         Icon(Icons.Rounded.Sort, null, modifier = Modifier.size(18.dp))
                         Text(if (sortByCount) "按数量" else "按名称")
                     }
                 } else {
-                    TextButton(onClick = { PlaylistTransitions.setActive(context, group?.takeIf { tab == LibraryTab.PLAYLIST }); onPlay(songs) }, enabled = songs.isNotEmpty()) {
+                    TextButton(onClick = { PlaylistTransitions.setActive(context, null); onPlay(listSongs) }, enabled = listSongs.isNotEmpty()) {
                         Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
                         Text("播放全部")
                     }
-                    TextButton(onClick = { PlaylistTransitions.setActive(context, group?.takeIf { tab == LibraryTab.PLAYLIST }); onPlay(songs.shuffled()) }, enabled = songs.isNotEmpty()) {
+                    TextButton(onClick = { PlaylistTransitions.setActive(context, null); onPlay(listSongs.shuffled()) }, enabled = listSongs.isNotEmpty()) {
                         Icon(Icons.Rounded.Shuffle, null, modifier = Modifier.size(18.dp))
                         Text("随机播放")
                     }
@@ -409,19 +433,21 @@ internal fun LibraryBrowser(
     val content: @Composable () -> Unit = {
         // 底部留白，让列表能滚到悬浮栏上方
         val bottom = PaddingValues(
+            // 横屏列表可以滚到右上角胶囊下面，玻璃才有东西可折射
+            top = if (isLandscape) 52.dp else 0.dp,
             start = 12.dp, end = 22.dp,
             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 92.dp +
                 WindowInsets.ime.asPaddingValues().calculateBottomPadding(),
         )
-        key(tab, group) {
+        key(tab) {
             LazyColumn(state = listState, contentPadding = bottom, modifier = Modifier.fillMaxSize()) {
-                if (songs?.isEmpty() == true || (songs == null && shownGroups.isEmpty())) {
+                if (listSongs?.isEmpty() == true || (listSongs == null && shownGroups.isEmpty())) {
                     item {
                         Text(
                             when {
                                 filterText.isNotEmpty() -> "没有匹配的结果"
                                 tab == LibraryTab.FAVORITE -> "还没有收藏。点歌曲右侧的“更多”即可收藏"
-                                tab == LibraryTab.PLAYLIST && group == null -> "还没有歌单，点“新建歌单”创建"
+                                tab == LibraryTab.PLAYLIST -> "还没有歌单，点“新建歌单”创建"
                                 tab == LibraryTab.PLAYLIST -> "歌单是空的。在歌曲的“更多”里添加"
                                 else -> "暂无歌曲"
                             },
@@ -429,16 +455,16 @@ internal fun LibraryBrowser(
                         )
                     }
                 }
-                if (songs != null) {
-                    items(songs.indices.toList().chunked(columns)) { positions ->
+                if (listSongs != null) {
+                    items(listSongs.indices.toList().chunked(columns)) { positions ->
                       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                        positions.forEach { position ->
                         Box(Modifier.weight(1f)) {
-                            val track = tracks[songs[position]]
+                            val track = tracks[listSongs[position]]
                             // 从点中的这首开始，播完后面的再回到开头
                             val play = {
                                 PlaylistTransitions.setActive(context, null)
-                                onPlay(songs.drop(position) + songs.take(position))
+                                onPlay(listSongs.drop(position) + listSongs.take(position))
                             }
                             if (viewMode == "grid") CoverCell(
                                 track, track.title, track.artist, track.id == currentId, play,
@@ -455,11 +481,15 @@ internal fun LibraryBrowser(
                     items(shownGroups.chunked(columns)) { rowGroups ->
                       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                        rowGroups.forEach { (name, list) ->
+                        var rowBounds by remember { mutableStateOf<Rect?>(null) }
                         if (viewMode == "grid") Box(Modifier.weight(1f)) {
                             CoverCell(list.firstOrNull()?.let { tracks[it] }, label(name), "${list.size} 首", false,
-                                onClick = { query = ""; group = name })
+                                onClick = { query = ""; group = name },
+                                onBounds = { origin = it.translate(-containerPos) })
                         } else Row(
-                            Modifier.weight(1f).clickable { query = ""; group = name }
+                            Modifier.weight(1f)
+                                .onGloballyPositioned { rowBounds = Rect(it.positionInRoot(), it.size.toSize()) }
+                                .clickable { origin = rowBounds?.translate(-containerPos); query = ""; group = name }
                                 .padding(horizontal = 6.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -493,43 +523,68 @@ internal fun LibraryBrowser(
         // 拦住空白处的点击，避免穿透到下面的曲库列表
         .pointerInput(Unit) { detectTapGestures { } }
         .topBarsPadding()
-    val openGroup = group
-    if (openGroup != null) {
-        CollectionDetail(
-            title = label(openGroup),
-            isAlbum = tab == LibraryTab.ALBUM,
-            songs = songs.orEmpty(),
-            tracks = tracks,
-            currentId = currentId,
-            bpmById = bpmById,
-            playlist = openGroup.takeIf { tab == LibraryTab.PLAYLIST },
-            showTransitions = filterText.isEmpty(),
-            onPlay = onPlay,
-            onBack = {
-                query = ""
-                val returnTo = state.returnTo
-                if (returnTo != null) returnTo() else group = null
-            },
-            onDelete = { Playlists.delete(context, openGroup); group = null },
-            onRemove = { name, track -> Playlists.remove(context, name, track) },
-            modifier = rootModifier,
-        )
-    } else if (isLandscape) {
-        Row(rootModifier) {
-            Box(Modifier.width(184.dp).fillMaxHeight()) { header() }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                // 顶部给悬浮球留出位置
-                Column(Modifier.fillMaxSize().padding(top = 52.dp)) { content() }
-                alphabet()
-                sortBall()
+    Box(modifier.fillMaxSize().onGloballyPositioned { containerPos = it.positionInRoot() }) {
+        if (!covered || group == null) {
+            val fade = Modifier.graphicsLayer { alpha = (1f - reveal.value * 2f).coerceIn(0f, 1f) }
+            if (isLandscape) {
+                Row(rootModifier.then(fade)) {
+                    Box(Modifier.width(184.dp).fillMaxHeight()) { header() }
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        Column(Modifier.fillMaxSize().hazeSource(listHaze)) { content() }
+                        alphabet()
+                        sortBall()
+                    }
+                }
+            } else {
+                Column(rootModifier.then(fade)) {
+                    header()
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        Column(Modifier.fillMaxSize()) { content() }
+                        alphabet()
+                    }
+                }
             }
         }
-    } else {
-        Column(rootModifier) {
-            header()
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                Column(Modifier.fillMaxSize()) { content() }
-                alphabet()
+        val openGroup = group ?: shownGroup
+        if (openGroup != null) {
+            val backdrop = Ink
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    val p = reveal.value.coerceIn(0f, 1f)
+                    // 没有点击位置（比如从歌曲菜单进来）时从正中展开
+                    val from = origin ?: Rect(size.width * .25f, size.height * .25f, size.width * .75f, size.height * .75f)
+                    val k = lerp(from.width / size.width, 1f, p).coerceAtLeast(.01f)
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = k
+                    scaleY = k
+                    translationX = from.left * (1f - p)
+                    translationY = from.top * (1f - p)
+                    alpha = (p * 4f).coerceIn(0f, 1f)
+                    val visible = lerp(from.height, size.height, p) / k
+                    val radius = CornerRadius(14.dp.toPx() * (1f - p) / k)
+                    clip = p < 1f
+                    shape = GenericShape { s, _ -> addRoundRect(RoundRect(0f, 0f, s.width, visible, radius)) }
+                }.drawBehind { drawRect(backdrop, alpha = ((1f - reveal.value) * 4f).coerceIn(0f, 1f)) },
+            ) {
+                CollectionDetail(
+                    title = label(openGroup),
+                    isAlbum = tab == LibraryTab.ALBUM,
+                    songs = groups.firstOrNull { it.first == openGroup }?.second.orEmpty(),
+                    tracks = tracks,
+                    currentId = currentId,
+                    bpmById = bpmById,
+                    playlist = openGroup.takeIf { tab == LibraryTab.PLAYLIST },
+                    showTransitions = filterText.isEmpty(),
+                    onPlay = onPlay,
+                    onBack = {
+                        query = ""
+                        val returnTo = state.returnTo
+                        if (returnTo != null) returnTo() else group = null
+                    },
+                    onDelete = { Playlists.delete(context, openGroup); group = null },
+                    onRemove = { name, track -> Playlists.remove(context, name, track) },
+                    modifier = rootModifier,
+                )
             }
         }
     }
@@ -539,3 +594,12 @@ internal fun LibraryBrowser(
         onCreated = { creatingPlaylist = false },
     )
 }
+
+@Composable
+private fun CapsuleAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, label, tint = TextMain, modifier = Modifier.size(22.dp))
+    }
+}
+
+private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t

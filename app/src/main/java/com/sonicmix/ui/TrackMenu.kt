@@ -1,5 +1,6 @@
 package com.sonicmix.ui
 
+import androidx.compose.ui.text.style.TextOverflow
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -86,6 +87,8 @@ internal data class TrackMenuRequest(
     val onRemoveFromPlaylist: (() -> Unit)?,
     /** 打开菜单那一行的配色；浮层在主题外面，需要带过来。 */
     val palette: SonicPalette,
+    /** true：来自封面网格，飞出的是封面本身而不是列表行。 */
+    val isCover: Boolean = false,
 )
 
 private val MenuText: Color @Composable get() = TextMain
@@ -179,7 +182,10 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
         val rowHeight = with(density) { request.bounds.height.toDp() }
         val minTop = with(density) { (topInset + 8.dp).toPx() }
         val maxBottom = with(density) { (maxHeight - bottomInset - 8.dp).toPx() }
-        val menuMax = (maxHeight - topInset - bottomInset - rowHeight - gap - 16.dp)
+        // 横屏的封面：高度不够上下摆，菜单放到封面旁边
+        val sideways = request.isCover && maxWidth > maxHeight
+        val screenW = constraints.maxWidth.toFloat()
+        val menuMax = (maxHeight - topInset - bottomInset - (if (sideways) 0.dp else rowHeight + gap) - 16.dp)
             .coerceIn(120.dp, if (page == "info") 480.dp else 360.dp)
         val gapPx = with(density) { gap.toPx() }
         val rowPx = request.bounds.height
@@ -206,53 +212,94 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
         }
         fun rowTop() = request.bounds.top + (top.value - request.bounds.top) * progress.value
 
+        val coverScale = if (sideways) minOf(1.15f, (maxBottom - minTop) / rowPx) else 1f
+        val coverW = request.bounds.width * coverScale
+        val sideMenuW = with(density) { 248.dp.toPx() }
+        val edge = with(density) { 12.dp.toPx() }
+        val menuRight = remember { request.bounds.center.x < screenW / 2f }
+        val sideGroupW = coverW + gapPx + sideMenuW
+        val naturalLeft = if (menuRight) request.bounds.center.x - coverW / 2f
+            else request.bounds.center.x + coverW / 2f - sideGroupW
+        val groupLeft = (naturalLeft + ((screenW - sideGroupW) / 2f - naturalLeft) * .6f)
+            .coerceAtMost(screenW - sideGroupW - edge).coerceAtLeast(edge)
+        val coverLeft = if (menuRight) groupLeft else groupLeft + sideMenuW + gapPx
+        val coverTop = (request.bounds.center.y - rowPx * coverScale / 2f)
+            .coerceAtMost(maxBottom - rowPx * coverScale).coerceAtLeast(minTop)
+        fun coverX() = request.bounds.left + (coverLeft - request.bounds.left) * progress.value
+        fun coverY() = request.bounds.top + (coverTop - request.bounds.top) * progress.value
+        fun coverS() = 1f + (coverScale - 1f) * progress.value
+
         val rowShape = RoundedCornerShape(18.dp)
         val dark = LocalSonicPalette.current.dark
         val glassStyle = menuGlassStyle(dark)
         // 刚起飞和快落地时不挂玻璃层，避免原行位置闪出一块灰框
         val showGlass by remember { derivedStateOf { progress.value > .12f } }
-        Box(
-            Modifier
-                .offset {
-                    val grow = 6.dp.toPx() * progress.value.coerceIn(0f, 1f)
-                    IntOffset((request.bounds.left - grow).roundToInt(), rowTop().roundToInt())
-                }
-                // 浮起时左右放大一点（改布局尺寸而不是缩放，玻璃的取样位置才不会错位）
-                .layout { measurable, _ ->
-                    val grow = 6.dp.toPx() * progress.value.coerceIn(0f, 1f)
-                    val width = (request.bounds.width + grow * 2).roundToInt()
-                    val height = request.bounds.height.roundToInt()
-                    val placeable = measurable.measure(Constraints.fixed(width, height))
-                    layout(width, height) { placeable.place(0, 0) }
-                }
-                .graphicsLayer {
-                    shadowElevation = 18.dp.toPx() * progress.value.coerceIn(0f, 1f)
-                    shape = rowShape
-                    clip = true
-                }
-                .then(if (dark) Modifier else Modifier.border(1.dp, Hairline, rowShape))
-                .clickable { run(request.onPlay) },
-        ) {
-            Box(Modifier.matchParentSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }) {
-                if (showGlass) LiquidGlassBackdrop(TrackMenuHaze, glassStyle, cornerRadius = 18.dp,
-                    refraction = 20.dp, animated = false, reflect = .35f, distortion = 1.2f)
-                Box(Modifier.matchParentSize().border(0.5.dp, Color.White.copy(alpha = .18f), rowShape))
-            }
-            Row(
-                Modifier.fillMaxSize()
-                    .layout { measurable, constraints ->
-                        // 内容左右边距跟着放大量走，封面和文字在屏幕上保持不动
-                        val grow = (6.dp.toPx() * progress.value.coerceIn(0f, 1f)).roundToInt()
-                        val placeable = measurable.measure(constraints.offset(horizontal = -grow * 2))
-                        layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(grow, 0) }
+        if (request.isCover) {
+            Column(
+                Modifier
+                    .offset {
+                        if (sideways) IntOffset(coverX().roundToInt(), coverY().roundToInt())
+                        else IntOffset(request.bounds.left.roundToInt(), rowTop().roundToInt())
                     }
-                    .padding(start = 6.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .width(with(density) { request.bounds.width.toDp() })
+                    .graphicsLayer {
+                        val k = if (sideways) coverS() else 1f + .06f * progress.value
+                        scaleX = k
+                        scaleY = k
+                        transformOrigin = if (sideways) TransformOrigin(0f, 0f) else TransformOrigin.Center
+                    }
+                    .clickable { run(request.onPlay) }
+                    .padding(vertical = 6.dp),
             ) {
-                TrackRowInfo(track, request.isCurrent, request.bpm)
-                // 浮起状态下再点三个点 = 收起
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable { close() }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.MoreVert, null, tint = MenuText, modifier = Modifier.size(22.dp))
+                Cover(track, with(density) { request.bounds.width.toDp() }, corner = 10.dp)
+                Text(track.title, color = MenuText, fontSize = 13.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
+                Text(track.artist, color = MenuDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            Box(
+                Modifier
+                    .offset {
+                        val grow = 6.dp.toPx() * progress.value.coerceIn(0f, 1f)
+                        IntOffset((request.bounds.left - grow).roundToInt(), rowTop().roundToInt())
+                    }
+                    // 浮起时左右放大一点（改布局尺寸而不是缩放，玻璃的取样位置才不会错位）
+                    .layout { measurable, _ ->
+                        val grow = 6.dp.toPx() * progress.value.coerceIn(0f, 1f)
+                        val width = (request.bounds.width + grow * 2).roundToInt()
+                        val height = request.bounds.height.roundToInt()
+                        val placeable = measurable.measure(Constraints.fixed(width, height))
+                        layout(width, height) { placeable.place(0, 0) }
+                    }
+                    .graphicsLayer {
+                        shadowElevation = 18.dp.toPx() * progress.value.coerceIn(0f, 1f)
+                        shape = rowShape
+                        clip = true
+                    }
+                    .then(if (dark) Modifier else Modifier.border(1.dp, Hairline, rowShape))
+                    .clickable { run(request.onPlay) },
+            ) {
+                Box(Modifier.matchParentSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }) {
+                    if (showGlass) LiquidGlassBackdrop(TrackMenuHaze, glassStyle, cornerRadius = 18.dp,
+                        refraction = 20.dp, animated = false, reflect = .35f, distortion = 1.2f)
+                    Box(Modifier.matchParentSize().border(0.5.dp, Color.White.copy(alpha = .18f), rowShape))
+                }
+                Row(
+                    Modifier.fillMaxSize()
+                        .layout { measurable, constraints ->
+                            // 内容左右边距跟着放大量走，封面和文字在屏幕上保持不动
+                            val grow = (6.dp.toPx() * progress.value.coerceIn(0f, 1f)).roundToInt()
+                            val placeable = measurable.measure(constraints.offset(horizontal = -grow * 2))
+                            layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(grow, 0) }
+                        }
+                        .padding(start = 6.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TrackRowInfo(track, request.isCurrent, request.bpm)
+                    // 浮起状态下再点三个点 = 收起
+                    Box(Modifier.size(40.dp).clip(CircleShape).clickable { close() }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.MoreVert, null, tint = MenuText, modifier = Modifier.size(22.dp))
+                    }
                 }
             }
         }
@@ -267,8 +314,17 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
                 .offset {
                     // 菜单从条目下沿飞出，收起时飞回去
                     val slide = (if (above) 24 else -24).dp.toPx() * (1f - progress.value)
+                    if (sideways) {
+                        val w = menuWidth.toPx()
+                        val x = if (menuRight) coverX() + request.bounds.width * coverS() + gap.toPx()
+                            else coverX() - gap.toPx() - w
+                        val y = (coverY() + rowPx * coverS() / 2f - contentHeight / 2f)
+                            .coerceAtMost(maxBottom - contentHeight).coerceAtLeast(minTop)
+                        return@offset IntOffset(x.coerceIn(0f, (screenW - w).coerceAtLeast(0f)).roundToInt(), y.roundToInt())
+                    }
                     IntOffset(
-                        (request.bounds.left + (request.bounds.width - menuWidth.toPx()) / 2f).roundToInt(),
+                        (request.bounds.left + (request.bounds.width - menuWidth.toPx()) / 2f)
+                            .coerceIn(0f, (screenW - menuWidth.toPx()).coerceAtLeast(0f)).roundToInt(),
                         (if (above) {
                             rowTop() - gap.toPx() - contentHeight + slide
                         } else {
@@ -284,7 +340,8 @@ private fun TrackMenuContent(request: TrackMenuRequest) {
                     val scale = .55f + .45f * p
                     scaleX = scale
                     scaleY = scale
-                    transformOrigin = TransformOrigin(.5f, if (above) 1f else 0f)
+                    transformOrigin = if (sideways) TransformOrigin(if (menuRight) 0f else 1f, .5f)
+                        else TransformOrigin(.5f, if (above) 1f else 0f)
                 }
                 .liquidGlassFrame(shape)
                 .border(0.5.dp, Color.White.copy(alpha = .18f), shape),
