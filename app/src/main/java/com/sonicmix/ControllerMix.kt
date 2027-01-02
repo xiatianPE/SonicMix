@@ -319,7 +319,7 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
                 status = "AutoMix 准备失败 · 正在重试"
                 AppLog.w("自动混音", "下一首预载失败，稍后重试：${error.message ?: error.javaClass.simpleName}")
             }
-            Log.w("SonicMixMix", "Unable to prepare incoming Deck", error)
+            AppLog.e("自动混音", "准备下一首音轨失败：${error.message ?: error.javaClass.simpleName}\n${Log.getStackTraceString(error).take(4000)}")
         } finally {
             if (preparationGeneration == mixPreparationGeneration) {
                 mixPreparing = false
