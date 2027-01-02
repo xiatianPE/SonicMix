@@ -1446,7 +1446,8 @@ fun SonicMixPlayerUi(
                                         showLyrics = true
                                     }
                                     .padding(vertical = 8.dp, horizontal = 4.dp)
-                                    .onGloballyPositioned { LyricsHeroAnchor.origin = it.positionInRoot() },
+                                    .onGloballyPositioned { LyricsHeroAnchor.origin = it.positionInRoot() }
+                                    .graphicsLayer { alpha = if (LyricsHeroAnchor.flying) 0f else 1f },
                                 verticalArrangement = Arrangement.Center,
                             ) {
                                 // 换句：旧句向上淡出、新句从下方淡入（和歌词页的节奏一致，不改变占位高度）
@@ -1657,6 +1658,11 @@ fun SonicMixPlayerUi(
                     transitionSpec = { tween(460, easing = androidx.compose.animation.core.LinearEasing) },
                     label = "lyrics-flight",
                 ) { if (it == androidx.compose.animation.EnterExitState.Visible) 1f else 0f }
+                val landed by remember(flight) { derivedStateOf { flight.value >= 1f } }
+                androidx.compose.runtime.DisposableEffect(flight) {
+                    LyricsHeroAnchor.flight = flight
+                    onDispose { LyricsHeroAnchor.clear() }
+                }
                 val move = androidx.compose.animation.BoundsTransform { _, _ ->
                     tween(480, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
                 }
@@ -1687,7 +1693,7 @@ fun SonicMixPlayerUi(
                     tertiary = artworkColors.tertiary,
                     extras = animatedExtras,
                     showTranslation = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual",
-                    flowMotion = playerFlowMotion,
+                    flowMotion = playerFlowMotion && landed,
                     onToggleTranslation = {
                         val nextMode = if (miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual") "lyrics" else "bilingual"
                         settingsUiState.updateMiniSubtitleMode(nextMode)
@@ -1700,6 +1706,8 @@ fun SonicMixPlayerUi(
                 )
                 }
             }
+
+            LyricsHeroOverlay()
 
             // 横屏播放页：右上角单色应用图标（唯一的角落按钮），点开是歌词和设备工具
             if (isLandscape && showNowPlaying && !showLyrics && currentState.value != null && !showQueue) {

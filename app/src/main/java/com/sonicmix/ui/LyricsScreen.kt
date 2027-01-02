@@ -669,6 +669,41 @@ internal val LocalLyricsFlight = androidx.compose.runtime.staticCompositionLocal
 /** 播放页那一行歌词在窗口里的左上角，作为当前行飞入 / 飞回的起点。 */
 internal object LyricsHeroAnchor {
     var origin: androidx.compose.ui.geometry.Offset? = null
+    var target by mutableStateOf<androidx.compose.ui.geometry.Offset?>(null)
+    var width by mutableStateOf(0)
+    var text by mutableStateOf("")
+    var style by mutableStateOf(TextStyle.Default)
+    var flight by mutableStateOf<State<Float>?>(null)
+    val flying by derivedStateOf { target != null && (flight?.value ?: 1f) < 1f }
+
+    fun clear() { flight = null; target = null }
+}
+
+/** 飞行中的那一句：画在页面之上，不跟着歌词页淡入淡出，也不会被列表裁掉。 */
+@Composable
+internal fun LyricsHeroOverlay() {
+    val hero = LyricsHeroAnchor
+    if (!hero.flying) return
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Text(
+        hero.text,
+        style = hero.style,
+        fontWeight = FontWeight.ExtraBold,
+        color = Color.White,
+        modifier = Modifier
+            .width(with(density) { hero.width.toDp() })
+            .graphicsLayer {
+                val from = hero.origin ?: return@graphicsLayer
+                val to = hero.target ?: return@graphicsLayer
+                val move = androidx.compose.animation.core.FastOutSlowInEasing.transform(hero.flight?.value ?: 1f)
+                val startScale = 14.sp.toPx() / hero.style.fontSize.toPx()
+                transformOrigin = TransformOrigin(0f, 0f)
+                translationX = mix(from.x, to.x, move)
+                translationY = mix(from.y, to.y, move)
+                scaleX = mix(startScale, 1f, move)
+                scaleY = scaleX
+            },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -735,7 +770,9 @@ private fun LyricsLineItem(
     }
 
     val flight = LocalLyricsFlight.current
-    var home by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    // 转场结束后模糊才渐渐加上：飞行途中每帧重算模糊是掉帧的大头
+    val landed = remember(flight) { derivedStateOf { flight == null || flight.value >= 1f } }
+    val blurIn = animateFloatAsState(if (landed.value) 1f else 0f, tween(220), label = "lyricBlurIn")
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressAnim = animateFloatAsState(
@@ -746,7 +783,6 @@ private fun LyricsLineItem(
 
     Column(
         Modifier.fillMaxWidth()
-            .onGloballyPositioned { home = it.positionInRoot() }
             .graphicsLayer {
                 val b = browse.value
                 val d = abs(index - focus.value)
@@ -763,7 +799,7 @@ private fun LyricsLineItem(
                     scale = mix(mix(LYRIC_INACTIVE_SCALE, 1f, a), 1f, b)
                     // 渐进式模糊：离当前行越远越糊，当前行清晰；浏览时平滑过渡到全部清晰
                     val blurDp = if (d < 0.001f) 0f
-                    else min(LYRIC_MAX_BLUR_DP, d * LYRIC_BLUR_PER_LINE_DP) * (1f - b) * (1f - s)
+                    else min(LYRIC_MAX_BLUR_DP, d * LYRIC_BLUR_PER_LINE_DP) * (1f - b) * (1f - s) * blurIn.value
                     effect = blurEffects?.getOrNull(blurStepFor(blurDp))
                 } else {
                     alpha = .92f
@@ -773,32 +809,15 @@ private fun LyricsLineItem(
                 val r = 1f - (1f - t) * (1f - t) * (1f - t)
                 ty += (1f - r) * 36.dp.toPx()
                 alpha *= r
-                // 飞入 / 飞出：当前行先到，远处的行依次跟上；退场时反过来，远处先走
-                val k = ((flight?.value ?: 1f) * 1.5f - min(d, 5f) * .1f).coerceIn(0f, 1f)
-                val e = 1f - (1f - k) * (1f - k) * (1f - k)
-                ty += (1f - e) * 160.dp.toPx()
-                alpha *= e
-                val press = 1f - .035f * pressAnim.value.coerceIn(0f, 1f)
-                translationY = ty
-                this.alpha = alpha
-                scaleX = scale * press
-                scaleY = scale * press
-                renderEffect = effect
-                transformOrigin = TransformOrigin(if (line.alignEnd) 1f else 0f, .5f)
-                // 当前行：从播放页那一行的位置和字号放大飞到这里；返回时原路飞回
-                val from = LyricsHeroAnchor.origin
-                val to = home
-                val progress = flight?.value ?: 1f
-                if (progress < 1f && d < .5f && from != null && to != null) {
-                    val move = androidx.compose.animation.core.FastOutSlowInEasing.transform(progress)
-                    val startScale = 14.sp.toPx() / lineStyle.fontSize.toPx()
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    translationX = (from.x - to.x) * (1f - move)
-                    translationY = mix(from.y - to.y, 0f, move)
-                    scaleX = mix(startScale, 1f, move)
-                    scaleY = scaleX
-                    this.alpha = 1f
-                    renderEffect = null
+                // 其他行等飞行行过半再浮现，避免和它交叉
+                val f = flight?.value ?: 1f
+                val k = ((f - .45f) * 2.4f - min(d, 5f) * .08f).coerceIn(0f, 1f)
+                ty += (1f - k) * 40.dp.toPx()
+                alpha *= k
+                if (f < 1f && d < .5f) {
+                    // 当前行由 LyricsHeroOverlay 代画；自身不位移，量到的落点才准确
+                    translationY = 0f
+                    this.alpha = 0f
                 }
             }
             // 按下时的圆角高亮
@@ -818,6 +837,14 @@ private fun LyricsLineItem(
                 top = if (lineStyle.fontSize.value < 22f) 6.dp else 9.dp,
                 bottom = if (lineStyle.fontSize.value < 22f) 6.dp else 9.dp,
             )
+            .onGloballyPositioned {
+                if (flight != null && abs(index - focus.value) < .5f) {
+                    LyricsHeroAnchor.target = it.positionInRoot()
+                    LyricsHeroAnchor.width = it.size.width
+                    LyricsHeroAnchor.text = line.originalText
+                    LyricsHeroAnchor.style = lineStyle
+                }
+            }
     ) {
         if (wordSynced) {
             WordSyncedText(
