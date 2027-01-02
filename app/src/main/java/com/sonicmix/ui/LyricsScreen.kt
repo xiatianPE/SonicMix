@@ -1,5 +1,7 @@
 package com.sonicmix.ui
 
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import android.content.res.Configuration
 
 import androidx.compose.animation.AnimatedContent
@@ -163,6 +165,9 @@ internal fun LyricsScreen(
     title: String,
     artist: String,
     coverTrack: Track? = null,
+    coverModifier: Modifier = Modifier,
+    titleModifier: Modifier = Modifier,
+    artistModifier: Modifier = Modifier,
     result: LyricsResult,
     loading: Boolean,
     activeIndex: State<Int>,
@@ -428,14 +433,23 @@ internal fun LyricsScreen(
                     hazeState, LyricsCapsuleHazeStyle, Icons.Rounded.ArrowBack, "返回播放页", onBack,
                     size = 40.dp, iconSize = 19.dp
                 )
+                if (!isLandscape && coverTrack != null) {
+                    Spacer(Modifier.width(8.dp))
+                    AsyncImage(
+                        model = coverTrack.albumArtUri,
+                        contentDescription = "专辑封面",
+                        contentScale = ContentScale.Crop,
+                        modifier = coverModifier.size(40.dp).clip(RoundedCornerShape(10.dp)),
+                    )
+                }
                 Column(
                     Modifier.weight(1f).padding(horizontal = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(title, color = LyricTextColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = titleModifier)
                     Text(artist, color = Muted, fontSize = 10.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = artistModifier)
                 }
                 if (result.hasTranslation || result.hasRoman) {
                     val on = (result.hasTranslation && showTranslation) || (result.hasRoman && showRoman)
@@ -498,7 +512,7 @@ internal fun LyricsScreen(
                             model = coverTrack?.albumArtUri,
                             contentDescription = "专辑封面",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(coverSize).clip(RoundedCornerShape(26.dp)),
+                            modifier = coverModifier.size(coverSize).clip(RoundedCornerShape(26.dp)),
                         )
                     }
                     LyricsList(Modifier.weight(1.18f).fillMaxHeight())
@@ -649,6 +663,14 @@ internal fun LyricsScreen(
  * 一行歌词。所有随焦点变化的样式（位移、缩放、亮度、模糊、入场）都在 graphicsLayer / drawBehind 里计算，
  * 即读取动画值只触发重绘，不触发重组。
  */
+/** 歌词页进出场进度 0..1（进场升到 1，退场降回 0）；横屏内嵌歌词不提供。 */
+internal val LocalLyricsFlight = androidx.compose.runtime.staticCompositionLocalOf<State<Float>?> { null }
+
+/** 播放页那一行歌词在窗口里的左上角，作为当前行飞入 / 飞回的起点。 */
+internal object LyricsHeroAnchor {
+    var origin: androidx.compose.ui.geometry.Offset? = null
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LyricsLineItem(
@@ -712,6 +734,8 @@ private fun LyricsLineItem(
         derivedStateOf { lyricSingingAmount(smoothPos() + LYRIC_WORD_LEAD_MS, singingSpan) }
     }
 
+    val flight = LocalLyricsFlight.current
+    var home by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressAnim = animateFloatAsState(
@@ -722,6 +746,7 @@ private fun LyricsLineItem(
 
     Column(
         Modifier.fillMaxWidth()
+            .onGloballyPositioned { home = it.positionInRoot() }
             .graphicsLayer {
                 val b = browse.value
                 val d = abs(index - focus.value)
@@ -748,6 +773,11 @@ private fun LyricsLineItem(
                 val r = 1f - (1f - t) * (1f - t) * (1f - t)
                 ty += (1f - r) * 36.dp.toPx()
                 alpha *= r
+                // 飞入 / 飞出：当前行先到，远处的行依次跟上；退场时反过来，远处先走
+                val k = ((flight?.value ?: 1f) * 1.5f - min(d, 5f) * .1f).coerceIn(0f, 1f)
+                val e = 1f - (1f - k) * (1f - k) * (1f - k)
+                ty += (1f - e) * 160.dp.toPx()
+                alpha *= e
                 val press = 1f - .035f * pressAnim.value.coerceIn(0f, 1f)
                 translationY = ty
                 this.alpha = alpha
@@ -755,6 +785,21 @@ private fun LyricsLineItem(
                 scaleY = scale * press
                 renderEffect = effect
                 transformOrigin = TransformOrigin(if (line.alignEnd) 1f else 0f, .5f)
+                // 当前行：从播放页那一行的位置和字号放大飞到这里；返回时原路飞回
+                val from = LyricsHeroAnchor.origin
+                val to = home
+                val progress = flight?.value ?: 1f
+                if (progress < 1f && d < .5f && from != null && to != null) {
+                    val move = androidx.compose.animation.core.FastOutSlowInEasing.transform(progress)
+                    val startScale = 14.sp.toPx() / lineStyle.fontSize.toPx()
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    translationX = (from.x - to.x) * (1f - move)
+                    translationY = mix(from.y - to.y, 0f, move)
+                    scaleX = mix(startScale, 1f, move)
+                    scaleY = scaleX
+                    this.alpha = 1f
+                    renderEffect = null
+                }
             }
             // 按下时的圆角高亮
             .drawBehind {

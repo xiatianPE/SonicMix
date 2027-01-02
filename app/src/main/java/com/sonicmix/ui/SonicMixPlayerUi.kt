@@ -1,5 +1,6 @@
 package com.sonicmix.ui
 
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SortByAlpha
@@ -1423,8 +1424,12 @@ fun SonicMixPlayerUi(
                                     val displayTrack = tracks.firstOrNull { it.id == trackId } ?: current!!
                                     Column(Modifier.weight(1f)) {
                                         Text(displayTrack.title, color = TextMain, fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(displayTrack.artist, color = Muted, fontSize = 14.sp)
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.sharedBounds(
+                                                rememberSharedContentState("np_title_$trackId"), fullPlayerVisibilityScope))
+                                        Text(displayTrack.artist, color = Muted, fontSize = 14.sp,
+                                            modifier = Modifier.sharedBounds(
+                                                rememberSharedContentState("np_artist_$trackId"), fullPlayerVisibilityScope))
                                     }
                                 }
                             }
@@ -1433,12 +1438,15 @@ fun SonicMixPlayerUi(
                             Column(
                                 Modifier.fillMaxWidth().padding(top = 10.dp)
                                     .height(58.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
+                                    .clickable(
+                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
                                         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         showLyrics = true
                                     }
-                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                                    .onGloballyPositioned { LyricsHeroAnchor.origin = it.positionInRoot() },
                                 verticalArrangement = Arrangement.Center,
                             ) {
                                 // 换句：旧句向上淡出、新句从下方淡入（和歌词页的节奏一致，不改变占位高度）
@@ -1638,19 +1646,31 @@ fun SonicMixPlayerUi(
 
             AnimatedVisibility(
                 visible = showLyrics && current != null,
-                enter = androidx.compose.animation.fadeIn(tween(300)) +
-                    androidx.compose.animation.slideInVertically(
-                        animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)
-                    ) { it / 10 },
-                exit = androidx.compose.animation.fadeOut(tween(200)) +
-                    androidx.compose.animation.slideOutVertically(tween(220)) { it / 12 },
+                // 页面本身只淡入淡出，位移交给歌词行
+                enter = androidx.compose.animation.fadeIn(tween(240)),
+                exit = androidx.compose.animation.fadeOut(tween(240, delayMillis = 220)),
             ) {
                 // 通过 State 读取最新曲目（此处位于子组合，直接捕获 current 可能停留在上一首）
                 val lyricsTrack = currentState.value
+                val lyricsScope = this
+                val flight = transition.animateFloat(
+                    transitionSpec = { tween(460, easing = androidx.compose.animation.core.LinearEasing) },
+                    label = "lyrics-flight",
+                ) { if (it == androidx.compose.animation.EnterExitState.Visible) 1f else 0f }
+                val move = androidx.compose.animation.BoundsTransform { _, _ ->
+                    tween(480, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
+                }
+                androidx.compose.runtime.CompositionLocalProvider(LocalLyricsFlight provides flight) {
                 LyricsScreen(
                     title = lyricsTrack?.title.orEmpty(),
                     artist = lyricsTrack?.artist.orEmpty(),
                     coverTrack = lyricsTrack,
+                    coverModifier = Modifier.sharedElement(
+                        rememberSharedContentState("album_art_${lyricsTrack?.id}"), lyricsScope, boundsTransform = move),
+                    titleModifier = Modifier.sharedBounds(
+                        rememberSharedContentState("np_title_${lyricsTrack?.id}"), lyricsScope, boundsTransform = move),
+                    artistModifier = Modifier.sharedBounds(
+                        rememberSharedContentState("np_artist_${lyricsTrack?.id}"), lyricsScope, boundsTransform = move),
                     result = lyricsDisplayResult,
                     loading = lyricsLoading,
                     activeIndex = lyricIndexState,
@@ -1678,6 +1698,7 @@ fun SonicMixPlayerUi(
                     onSeek = onSeek,
                     onTogglePlayback = onTogglePlayback,
                 )
+                }
             }
 
             // 横屏播放页：右上角单色应用图标（唯一的角落按钮），点开是歌词和设备工具

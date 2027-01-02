@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.TextLayoutResult
@@ -111,6 +112,8 @@ internal fun lyricSingingSpan(line: LyricLine, nextLineStartMs: Long?): LongRang
 internal fun lyricSingingAmount(nowMs: Long, span: LongRange): Float =
     if (span.isEmpty()) 0f
     else smooth01((nowMs - (span.first - 80L)) / 160f) * (1f - smooth01((nowMs - span.last) / 300f))
+
+private val GLOW_BLEED = 20.dp
 
 private fun easeOutCubic(x: Float): Float {
     val t = 1f - x.coerceIn(0f, 1f)
@@ -246,7 +249,7 @@ private class WordBlock(
         val activeness = act
         val sung = Color.White // 已唱区域固定纯白，和未唱部分拉开对比；activeness 只控制动画强度
         val liftMax = LYRIC_WORD_LIFT_DP.dp.toPx()
-        val glowRadius = 12.dp.toPx()
+        val glowRadius = 16.dp.toPx()
 
         if (singleRow && overflows) updateScroll(now)
         val scrolled = singleRow && overflows && scrollX != 0f
@@ -293,9 +296,9 @@ private class WordBlock(
             if (duration >= LYRIC_EMPHASIS_MIN_MS) {
                 val fadeIn = smooth01((now - run.startMs).toFloat() / (duration * 0.5f))
                 val fadeOut = 1f - smooth01((now - (run.endMs - 200L)).toFloat() / LYRIC_EMPHASIS_FADE_MS)
-                val glow = fadeIn * fadeOut * activeness
+                val glow = fadeIn * fadeOut * activeness * smooth01(p * 1.5f)
                 if (glow > 0.01f) shadow = Shadow(
-                    color = Color.White.copy(alpha = 0.5f * glow),
+                    color = Color.White.copy(alpha = 0.3f * glow),
                     offset = Offset.Zero,
                     blurRadius = (glowRadius * glow).coerceAtLeast(1f),
                 )
@@ -383,25 +386,30 @@ internal fun WordSyncedPreview(
             .layout { measurable, constraints ->
                 val width = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.minWidth
                 val height = block.measure(measurer, width)
-                val placeable = measurable.measure(Constraints.fixed(width, height))
-                layout(width, height) { placeable.place(0, 0) }
+                val pad = GLOW_BLEED.roundToPx()
+                val placeable = measurable.measure(Constraints.fixed(width + pad * 2, height + pad * 2))
+                layout(width, height) { placeable.place(-pad, -pad) }
             }
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
                 if (block.overflows) {
                     // 两端渐隐：左边只有已经滚动过才淡，右边在还有内容没显示完时淡
-                    val fade = 18.dp.toPx().coerceAtMost(size.width / 4f)
+                    val pad = GLOW_BLEED.roundToPx().toFloat()
+                    val view = size.width - pad * 2
+                    val fade = 18.dp.toPx().coerceAtMost(view / 4f)
                     val left = (block.scrollOffset / fade).coerceIn(0f, 1f)
-                    val rightRemain = block.contentWidth - block.scrollOffset - size.width
+                    val rightRemain = block.contentWidth - block.scrollOffset - view
                     val right = (rightRemain / fade).coerceIn(0f, 1f)
-                    val f = fade / size.width
+                    val f = fade / view
                     drawRect(
                         brush = Brush.horizontalGradient(
                             0f to Color.Black.copy(alpha = 1f - left),
                             f to Color.Black,
                             (1f - f) to Color.Black,
                             1f to Color.Black.copy(alpha = 1f - right),
+                            startX = pad,
+                            endX = pad + view,
                         ),
                         blendMode = BlendMode.DstIn,
                     )
@@ -409,7 +417,8 @@ internal fun WordSyncedPreview(
             }
             .drawBehind {
                 // 每帧重绘：读取平滑进度即可订阅帧更新
-                block.draw(this, bright, 1f, dimAlpha, smoothPos)
+                val pad = GLOW_BLEED.roundToPx().toFloat()
+                translate(pad, pad) { block.draw(this, bright, 1f, dimAlpha, smoothPos) }
             }
     )
 }
