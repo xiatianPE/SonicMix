@@ -103,8 +103,14 @@ internal data class AutoMixPlan(
     val bassSwap: Boolean = true,
     /** 手动指定了进入点：缩短重叠时同步后移下一首的起点。 */
     val alignEnter: Boolean = false,
-    /** Native DSP profile: 0 neutral, 1 filtered cut, 2 phrase mix, 3 chorus handoff. */
+    /** Native DSP profile：0 为中性，非 0 才允许启用可选滤波。 */
     val dspProfile: Int = 0,
+    /** And-Mix 策略层：beat_matched / smart / dead_air / fallback。 */
+    val strategy: String = "fallback",
+    /** 舞曲、滤波交叉淡化、嘻哈、流行或通用节拍策略。 */
+    val strategyFamily: String = "general",
+    /** 本地候选评分，仅用于策略选择与日志，不改变音量。 */
+    val strategyScore: Float = 0f,
 )
 
 internal class LiveEnergyState {
