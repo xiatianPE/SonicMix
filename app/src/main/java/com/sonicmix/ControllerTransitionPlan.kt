@@ -117,6 +117,7 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
     val vocalEnd = currentEdges?.vocalEndMs
     val minOverlapMs = minOf(limitMs, MIX_MIN_OVERLAP_MS)
     val earliestStartMs = minOf(vocalEnd ?: 0L, soundEndMs - minOverlapMs).coerceAtLeast(0L)
+    AppLog.i("过渡规划", "开始规划：${current.title} → ${next.title}，智能DJ=$allowTempoShift，尾部可用=${soundEndMs}ms，目标时长=${limitMs}ms，旧歌BPM=${outgoing?.bpm?.let { "%.2f".format(java.util.Locale.US, it) } ?: "未知"}，新歌BPM=${incoming?.bpm?.let { "%.2f".format(java.util.Locale.US, it) } ?: "未知"}，旧歌置信度=${outgoingAnalysis?.confidence ?: 0f}，新歌置信度=${incomingAnalysis?.confidence ?: 0f}")
 
     // 速度兼容性：同时比较原速、半速和倍速解读，选与旧歌最接近的那一个。
     var tempoSpeed = 1f
@@ -145,6 +146,7 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
     }
 
     val audibleStartMs = maxOf(nextEdges?.soundStartMs ?: 0L, incomingAnalysis?.introSilenceMs ?: 0L)
+    AppLog.i("过渡规划", "节拍匹配判断：可锁定=$locked，速度比=${"%.4f".format(java.util.Locale.US, measuredSpeedRatio)}，新歌变速=${"%.4f".format(java.util.Locale.US, tempoSpeed)}，旧歌变速=${"%.4f".format(java.util.Locale.US, outgoingTempoSpeed)}，乐句置信度=${"%.2f".format(java.util.Locale.US, phraseConfidence)}，调性冲突=$keyConflict")
     // 新歌从哪里切进来：让开唱点落在重叠的 entryOffsetMs 处（长前奏直接跳过）。
     fun incomingTarget(entryOffsetMs: Long): Long {
         val vocal = nextEdges?.vocalStartMs
@@ -216,6 +218,7 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
         } else {
             "short_cut" to "普通模式沿用原有节拍锁定过渡"
         }
+        AppLog.i("过渡规划", "策略评估：模式=$selectedMode，原因=$selectedReason，尾部边界=${endLimit.toLong()}ms，允许的最早起点=${earliestStartMs}ms")
         val preferredCounts = if (!allowTempoShift) intArrayOf(32, 16, 8, 4) else if (keyConflict) intArrayOf(4, 8) else when (selectedMode) {
             "long_mix" -> when {
                 transitionSeconds >= 12 -> intArrayOf(32, 16, 8, 4)
@@ -279,15 +282,18 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
             val introMs = nextEdges?.vocalStartMs?.let { it - audibleStartMs }
             val lateEntry = allowTempoShift && !duet && count >= 16 &&
                 introMs != null && introMs >= duration * 0.85 * tempoSpeed
+            val chosenTarget = incomingTarget(
+                if (duet) (duration * 0.35).toLong()
+                else if (lateEntry) (duration * 0.85).toLong()
+                else entryOffset(start.toLong(), duration.toLong(), swapCenter)
+            )
+            val chosenDspProfile = chooseGenreDspProfile(current, next, duet, selectedMode)
+            AppLog.i("过渡规划", "采用节拍方案：${count}拍，起点=${start.toLong()}ms，时长=${duration.toLong()}ms，新歌切入=${chosenTarget}ms，低频交接=${swapCenter}ms，双唱=$duet，延后进场=$lateEntry，滤波方案=$chosenDspProfile，原因=$selectedReason")
             return AutoMixPlan(
                 startPositionMs = start.toLong().coerceIn(0L, current.durationMs),
                 durationMs = duration.toLong().coerceAtLeast(500L),
                 // 双唱时让新歌在约 35% 处开口；否则等旧歌唱完再进。
-                targetStartMs = incomingTarget(
-                    if (duet) (duration * 0.35).toLong()
-                    else if (lateEntry) (duration * 0.85).toLong()
-                    else entryOffset(start.toLong(), duration.toLong(), swapCenter)
-                ),
+                targetStartMs = chosenTarget,
                 duet = duet,
                 lateEntry = lateEntry,
                 tempoSpeed = tempoSpeed,
@@ -298,13 +304,13 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                 transitionMode = selectedMode,
                 transitionReason = selectedReason,
                 speedRatio = measuredSpeedRatio,
-                dspProfile = chooseGenreDspProfile(current, next, duet, selectedMode)
+                dspProfile = chosenDspProfile
             )
         }
         // 一个整小节的版本都放不下（曲目尾巴太短）：落入下面的平滑淡化。
     }
 
-    // Smooth fade is deliberately shorter when tempo grids cannot be locked.
+    // 节拍网格不可靠或无法兼容时，使用平滑淡化，不强行变速。
     val fadeTargetMs = if (!allowTempoShift) maxOf(limitMs, 10_000L) else when {
         outgoing == null || incoming == null -> 10_000L
         kotlin.math.abs(measuredSpeedRatio - 1f) >= 0.08f -> 7_000L
@@ -321,6 +327,9 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
     val startMs = rawStart.coerceAtMost(soundEndMs - fadeDurationMs).coerceAtLeast(earliestStartMs)
         .coerceIn(0L, current.durationMs)
     val durationMs = fadeDurationMs.coerceAtMost((soundEndMs - startMs).coerceAtLeast(500L)).coerceAtLeast(500L)
+    val fallbackReason = if (locked) "尾部空间不足，无法容纳完整小节" else
+        if (outgoing == null || incoming == null) "节拍分析置信度不足" else "速度差超出可锁定范围"
+    AppLog.w("过渡规划", "降级为平滑淡化：起点=${startMs}ms，时长=${durationMs}ms，原因=$fallbackReason，速度比=${"%.4f".format(java.util.Locale.US, measuredSpeedRatio)}")
     return AutoMixPlan(
         startPositionMs = startMs,
         durationMs = durationMs,

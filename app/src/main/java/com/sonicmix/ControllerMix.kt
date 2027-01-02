@@ -125,7 +125,7 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
                     // transitions for this track. Let the tick retry after a short cooldown.
                     mixRetryAfterElapsedMs = SystemClock.elapsedRealtime() + MIX_PREP_RETRY_DELAY_MS
                     status = "AutoMix 预载稍慢 · 正在重试"
-                    AppLog.w("AutoMix", "incoming deck not primed; retrying in ${MIX_PREP_RETRY_DELAY_MS}ms")
+                    AppLog.w("自动混音", "下一首预载未就绪，${MIX_PREP_RETRY_DELAY_MS}ms 后重试")
                 }
                 return@launch
             }
@@ -173,7 +173,7 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
                     durationMs = (grid.lateBeatPeriodMs * fit).toLong()
                     swapCenterMs = durationMs / 2
                     swapHalfMs = (grid.lateBeatPeriodMs * 0.5).toLong()
-                    AppLog.i("AutoMix", "late preload, moved to next bar start=$mixStartPosition beats=$fit")
+                    AppLog.i("自动混音", "预载较晚，已顺延到下一小节：起点=${mixStartPosition}ms，过渡=${fit}拍")
                 } else {
                     beats = 0
                     swapCenterMs = 0L
@@ -181,7 +181,7 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
                     transitionMode = "smooth_fade"
                     transitionReason = "预载延迟后已无完整小节，降级为平滑淡化"
                     dspProfile = 0
-                    AppLog.w("AutoMix", "late preload, no bar left; using smooth fade")
+                    AppLog.w("自动混音", "预载延迟后已无完整小节，改用平滑淡化")
                 }
             }
             val outgoingMediaDistanceMs = (mixStartPosition - outgoingTimelinePosition).coerceAtLeast(0L)
@@ -224,16 +224,16 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
             mixDurationMs = durationMs.coerceAtMost((current.durationMs - mixStartPosition).coerceAtLeast(1L)).coerceAtLeast(1L)
             Log.i(
                 "SonicMixMix",
-                "prepared track=${current.title} positionMs=$positionMs scheduledStartMs=${plan.startPositionMs} " +
-                    "fadeStartMs=$mixStartPosition durationMs=$mixDurationMs energyDropMs=${beatAnalysisById[current.id]?.energyDropStartMs}"
+                "过渡准备完成：曲目=${current.title}，当前位置=${positionMs}ms，计划起点=${plan.startPositionMs}ms，" +
+                    "实际起点=${mixStartPosition}ms，时长=${mixDurationMs}ms，能量下降点=${beatAnalysisById[current.id]?.energyDropStartMs}ms"
             )
             mixTempoSpeed = incomingSpeed
             AppLog.i(
                 "AutoMix",
-                "transition startMs=$mixStartPosition durationMs=$mixDurationMs mode=$transitionMode " +
-                    "beats=$beats speedRatio=${"%.4f".format(java.util.Locale.US, plan.speedRatio)} " +
-                    "filterSweepEnabled=$filterSweepEnabled dspProfile=$dspProfile " +
-                    "reason=$transitionReason incomingStartMs=$actualTargetStartMs"
+                "开始执行过渡：起点=${mixStartPosition}ms，时长=${mixDurationMs}ms，模式=$transitionMode，" +
+                    "拍数=$beats，速度比=${"%.4f".format(java.util.Locale.US, plan.speedRatio)}，" +
+                    "滤波扫频开关=$filterSweepEnabled，实际滤波方案=$dspProfile，" +
+                    "原因=$transitionReason，新歌切入点=${actualTargetStartMs}ms"
             )
             val outputRate = audioEngine.outputSampleRate().coerceAtLeast(1)
             // 先按变速曲线积分出到达旧歌目标媒体位置所需的墙钟时间，再映射到输出帧。
@@ -278,8 +278,8 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
                     else -> 5
                 }
             }
-            AppLog.i("AutoMix", "filterProfile=$dspProfile")
-            AppLog.i("AutoMix", "curve=${curve.name}")
+            AppLog.i("自动混音", "本次实际使用的滤波方案：$dspProfile")
+            AppLog.i("自动混音", "本次过渡曲线：${curve.name}（编号=${curve.id}）")
             audioEngine.setTransition(
                 scheduledStartFrame,
                 (mixDurationMs * outputRate / 1_000L).coerceAtLeast(1L),
@@ -309,7 +309,7 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
             ) {
                 mixRetryAfterElapsedMs = SystemClock.elapsedRealtime() + MIX_PREP_RETRY_DELAY_MS
                 status = "AutoMix 准备失败 · 正在重试"
-                AppLog.w("AutoMix", "incoming deck preparation failed; retrying: ${error.message ?: error.javaClass.simpleName}")
+                AppLog.w("自动混音", "下一首预载失败，稍后重试：${error.message ?: error.javaClass.simpleName}")
             }
             Log.w("SonicMixMix", "Unable to prepare incoming Deck", error)
         } finally {
@@ -329,7 +329,7 @@ internal fun PlaybackController.flipMixLabel() {
     val idx = nextTrackIndex() ?: return
     if (idx !in tracks.indices) return
     mixLabelIndex = idx
-    AppLog.i("切歌", "过渡过半，展示切到 #$idx ${tracks[idx].title}")
+    AppLog.i("切歌", "过渡已过半，界面切换显示下一首：#$idx ${tracks[idx].title}")
     loadArtwork(tracks[idx])
     syncMedia(forceState = true)
     publishPlayerState()
@@ -382,6 +382,7 @@ internal fun PlaybackController.finishMix() {
     audioEngine.setDeckGain(oldDeck, 0f)
     audioEngine.setDeckGain(activeDeck, 1f)
     status = "无感过渡完成 · 已切换至下一首"
+    AppLog.i("自动混音", "过渡完成：${tracks[nextIndex].title} 已接管播放，旧 Deck 已停止")
     val tempoDeviation = kotlin.math.abs(mixTempoSpeed - 1f)
     startTempoGlide(
         deckIndex = activeDeck,
