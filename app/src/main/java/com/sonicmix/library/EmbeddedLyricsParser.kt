@@ -4,9 +4,13 @@ import android.content.Context
 import java.io.File
 
 /**
- * 读取内嵌歌词（FLAC / MP3 / M4A 标签）与同名 TTML 文件，并解析 TTML / LRC / 纯文本。
+ * 读取内嵌歌词（FLAC / MP3 / M4A 标签）与同名歌词文件，
+ * 解析 TTML / QRC / YRC / KRC / ASS / SRT / VTT / LRC / 纯文本。
  */
 internal object EmbeddedLyricsParser {
+    private val SIDECAR_EXTENSIONS =
+        listOf("ttml", "xml", "qrc", "yrc", "krc", "ass", "ssa", "srt", "vtt")
+
     /** 内嵌歌词：优先返回带时间轴的；只有纯文本时返回纯文本，由上层决定是否继续找更好的来源。 */
     fun read(context: Context, track: Track): LyricsResult? {
         var plain: LyricsResult? = null
@@ -25,9 +29,10 @@ internal object EmbeddedLyricsParser {
     fun readSidecar(track: Track): LyricsResult? {
         val path = track.filePath
         if (path.startsWith("content://") || path.startsWith("file://")) return null
-        val sidecar = findSibling(File(path), listOf("ttml", "xml"))
+        val sidecar = findSibling(File(path), SIDECAR_EXTENSIONS)
             ?.takeIf { it.length() in 1..5_000_000L } ?: return null
-        return runCatching { parse(sidecar.readText(Charsets.UTF_8), "同名 TTML") }.getOrNull()
+        val label = "同名 ${sidecar.extension.uppercase()}"
+        return runCatching { parse(sidecar.readText(Charsets.UTF_8), label) }.getOrNull()
     }
 
     /**
@@ -58,7 +63,9 @@ internal object EmbeddedLyricsParser {
         ) {
             TtmlLyricsParser.parse(trimmed, "$source · TTML")?.let { return it }
         }
-        val lines = LyricsRepository.parseEmbeddedLrc(raw)
+        val lines = ExtraLyricFormats.parse(trimmed).ifEmpty {
+            ExtraLyricFormats.markSingers(LyricsRepository.parseEmbeddedLrc(raw))
+        }
         if (lines.isNotEmpty()) {
             val hasWords = lines.any { it.wordTimings.isNotEmpty() }
             return LyricsResult(lines, true, if (hasWords) "$source · 逐字" else source)
