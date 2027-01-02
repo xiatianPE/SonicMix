@@ -1,6 +1,7 @@
 package com.sonicmix
 
 import android.content.Context
+import com.sonicmix.library.EchoAligner
 import com.sonicmix.library.LyricLine
 import com.sonicmix.library.LyricsRepository
 import com.sonicmix.library.LyricsSourceMode
@@ -30,6 +31,7 @@ private class EchoResult(val match: EchoMatch?)
 private val echoLinesByKey = ConcurrentHashMap<String, List<EchoLine>>()
 private val echoResultByPair = ConcurrentHashMap<String, EchoResult>()
 private val echoLoading: MutableSet<String> = ConcurrentHashMap.newKeySet()
+private val echoVerifying: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
 private const val ECHO_LEAD_MS = 3_000L
 private const val ECHO_MIN_LEAD_MS = 1_000L
@@ -135,6 +137,45 @@ private fun findEcho(
     ).firstOrNull()
 }
 
+/** 用音频复核歌词匹配：没有人声就放弃，否则微调新歌句首；复核出错时保留歌词时间。 */
+private fun PlaybackController.verifyEcho(pairKey: String, current: Track, next: Track, match: EchoMatch) {
+    if (!echoVerifying.add(pairKey)) return
+    activityScope.launch {
+        try {
+            val result = try {
+                withContext(Dispatchers.Default) {
+                    EchoAligner.align(
+                        ctx, current.uri, match.outStartMs, match.outLengthMs,
+                        next.uri, match.inStartMs, match.speed
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                AppLog.w("歌词重叠", "音频复核失败，沿用歌词时间：${error.message}")
+                null
+            }
+            echoResultByPair[pairKey] = EchoResult(
+                when {
+                    result == null -> match
+                    !result.hasVocal -> null
+                    else -> match.copy(inStartMs = (match.inStartMs + result.shiftMs).coerceAtLeast(0L))
+                }
+            )
+            if (result != null) {
+                AppLog.i(
+                    "歌词重叠",
+                    "音频复核：有人声=${result.hasVocal}，微调=${result.shiftMs}ms，" +
+                        "节奏相似=${"%.2f".format(java.util.Locale.US, result.rhythm)}，" +
+                        "音高相似=${"%.2f".format(java.util.Locale.US, result.pitch)}"
+                )
+            }
+        } finally {
+            echoVerifying.remove(pairKey)
+        }
+    }
+}
+
 /** 没有可对齐的相同歌词时返回 null，沿用原来的过渡方案。 */
 internal fun PlaybackController.buildLyricEchoPlan(
     current: Track,
@@ -150,15 +191,19 @@ internal fun PlaybackController.buildLyricEchoPlan(
         current.durationMs - MIX_TAIL_GUARD_MS
     )
     val pairKey = "${edgeKey(current)}>${edgeKey(next)}>$endLimit"
-    val result = echoResultByPair[pairKey] ?: EchoResult(
-        findEcho(outgoing, incoming, current.durationMs, next.durationMs, endLimit)
-    ).also {
-        echoResultByPair[pairKey] = it
-        AppLog.i(
-            "歌词重叠",
-            it.match?.let { m -> "找到相同歌词：${m.text}，旧歌=${m.outStartMs}ms，新歌=${m.inStartMs}ms" }
-                ?: "${current.title} → ${next.title} 没有可对齐的相同歌词"
-        )
+    val result = echoResultByPair[pairKey]
+    if (result == null) {
+        if (pairKey !in echoVerifying) {
+            val found = findEcho(outgoing, incoming, current.durationMs, next.durationMs, endLimit)
+            if (found == null) {
+                echoResultByPair[pairKey] = EchoResult(null)
+                AppLog.i("歌词重叠", "${current.title} → ${next.title} 没有可对齐的相同歌词")
+            } else {
+                AppLog.i("歌词重叠", "找到相同歌词：${found.text}，旧歌=${found.outStartMs}ms，新歌=${found.inStartMs}ms")
+                verifyEcho(pairKey, current, next, found)
+            }
+        }
+        return null
     }
     val match = result.match ?: return null
     val lead = minOf(ECHO_LEAD_MS, (match.inStartMs / match.speed).toLong())
