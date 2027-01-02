@@ -95,6 +95,8 @@ internal fun PlaybackController.buildChorusToChorusPlan(
     next: Track,
     fallback: AutoMixPlan
 ): AutoMixPlan {
+    // 相同歌词的人声重叠优先于副歌接副歌。
+    buildLyricEchoPlan(current, next, fallback)?.let { return it }
     fun reject(reason: String): AutoMixPlan {
         val stableReason = reason.substringBefore(" ratio=").substringBefore(" timeMs=")
         val key = "${current.id}:${next.id}:$stableReason"
