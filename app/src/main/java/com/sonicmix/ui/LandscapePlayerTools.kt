@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.sonicmix.ui
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -37,6 +40,7 @@ internal fun LandscapePlayerTools(
     activity: Int,
     onDevices: () -> Unit,
     onToggleTranslation: () -> Unit,
+    onTranslationMenu: () -> Unit,
     onReload: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -79,7 +83,8 @@ internal fun LandscapePlayerTools(
                 Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     ToolButton(AirPlayAudioIcon, "切换设备") { open = false; onDevices() }
                     ToolButton(Icons.Rounded.Translate, if (translationOn) "隐藏译文" else "显示译文",
-                        if (translationOn) 1f else .45f) { token++; onToggleTranslation() }
+                        if (translationOn) 1f else .45f,
+                        onLongClick = { open = false; onTranslationMenu() }) { token++; onToggleTranslation() }
                     ToolButton(Icons.Rounded.Refresh, "重新加载歌词") { token++; onReload() }
                     ToolButton(Icons.Rounded.KeyboardArrowDown, "返回") { open = false; onBack() }
                 }
@@ -89,8 +94,23 @@ internal fun LandscapePlayerTools(
 }
 
 @Composable
-private fun ToolButton(icon: ImageVector, label: String, alpha: Float = 1f, onClick: () -> Unit) {
-    Box(Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+private fun ToolButton(
+    icon: ImageVector,
+    label: String,
+    alpha: Float = 1f,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Box(Modifier.size(42.dp).clip(CircleShape).combinedClickable(
+        onClick = onClick,
+        onLongClick = onLongClick?.let { menu ->
+            {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                menu()
+            }
+        },
+    ), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = TextMain.copy(alpha = alpha), modifier = Modifier.size(22.dp))
     }
 }

@@ -100,6 +100,18 @@ private const val LINE_START_FORBIDDEN =
 /** 不能出现在行尾的字符（开括号、开引号）。 */
 private const val LINE_END_FORBIDDEN = "（(［[｛{「『【〔〈《〖“‘"
 
+/** 一行自己的演唱区间。取所有字的最早起点和最晚终点：和声（x-bg）并在同一行，字的顺序不一定按时间排。 */
+internal fun lyricSingingSpan(line: LyricLine, nextLineStartMs: Long?): LongRange {
+    val specs = buildWordSpecs(line, nextLineStartMs)
+    if (specs.isEmpty()) return LongRange.EMPTY
+    return specs.minOf { it.startMs }..specs.maxOf { it.endMs }
+}
+
+/** 0..1：按行自己的时间算“正在唱”的强度。开唱前 80ms 起点亮，唱完后 300ms 内退回。 */
+internal fun lyricSingingAmount(nowMs: Long, span: LongRange): Float =
+    if (span.isEmpty()) 0f
+    else smooth01((nowMs - (span.first - 80L)) / 160f) * (1f - smooth01((nowMs - span.last) / 300f))
+
 private fun easeOutCubic(x: Float): Float {
     val t = 1f - x.coerceIn(0f, 1f)
     return 1f - t * t * t
@@ -124,6 +136,8 @@ private class WordBlock(
     private val singleRow: Boolean,
 ) {
     private var layouts: List<TextLayoutResult>? = null
+    private val span: LongRange =
+        if (specs.isEmpty()) LongRange.EMPTY else specs.minOf { it.startMs }..specs.maxOf { it.endMs }
     private var lastWidth = -1
     var runs: List<WordRun> = emptyList()
         private set
@@ -217,27 +231,13 @@ private class WordBlock(
         activeness: Float,
         dimAlpha: Float,
         positionMs: () -> Long,
-        timeBoost: Boolean = false,
     ) = with(scope) {
         val dim = bright.copy(alpha = bright.alpha * dimAlpha)
         val now = positionMs() + LYRIC_WORD_LEAD_MS
-        // 这一行自己是不是正在被唱：和前后句重叠时，即使不是焦点行也要一起扫光。
-        val singing = !singleRow && runs.isNotEmpty() &&
-            now >= runs.first().startMs - 80L && now <= runs.last().endMs + 300L
-        // 远离焦点且没在唱的行保持静态暗色
-        if (activeness <= 0.002f && !timeBoost && !singing && !singleRow) {
-            runs.forEach { drawText(it.layout, color = dim, topLeft = Offset(it.x, it.y), shadow = Shadow.None) }
-            return@with
-        }
-        // 焦点动画（弹簧）比歌词时间慢半拍：新一行刚开唱时 activeness 还在 0 附近，第一个字会“唱了却不亮”。
-        // 所以再按这一行自己的时间算一个“正在唱”的强度，取两者较大值：开唱前 80ms 起快速点亮，唱完后 300ms 内退回。
-        var act = activeness
-        if (runs.isNotEmpty() && !singleRow && (timeBoost || singing)) {
-            val lineStart = runs.first().startMs
-            val lineEnd = runs.last().endMs
-            val boost = smooth01((now - (lineStart - 80L)) / 160f) * (1f - smooth01((now - lineEnd) / 300f))
-            if (boost > act) act = boost
-        }
+        // 扫光只看这一行自己的逐字时间，和它是不是“当前行”无关（前后句重叠时两行一起扫）。
+        // 焦点动画（弹簧）比歌词时间慢半拍，所以取两者较大值。
+        val singing = if (singleRow) 0f else lyricSingingAmount(now, span)
+        val act = maxOf(activeness, singing)
         if (singleRow && overflows && act <= 0.002f) scrollX = 0f
         if (act <= 0.002f) {
             runs.forEach { drawText(it.layout, color = dim, topLeft = Offset(it.x, it.y), shadow = Shadow.None) }
@@ -341,8 +341,6 @@ internal fun WordSyncedText(
     smoothPos: () -> Long,
     modifier: Modifier = Modifier,
     alignEnd: Boolean = false,
-    /** 这一行是不是“当前行”：是的话按自己的时间提前点亮（不等焦点弹簧）。 */
-    isCurrent: () -> Boolean = { false },
 ) {
     val measurer = rememberTextMeasurer()
     val specs = remember(line, nextLineStartMs) { buildWordSpecs(line, nextLineStartMs) }
@@ -358,7 +356,7 @@ internal fun WordSyncedText(
                 val placeable = measurable.measure(Constraints.fixed(width, height))
                 layout(width, height) { placeable.place(0, 0) }
             }
-            .drawBehind { block.draw(this, bright, activeness(), dimAlpha(), smoothPos, isCurrent()) }
+            .drawBehind { block.draw(this, bright, activeness(), dimAlpha(), smoothPos) }
     )
 }
 

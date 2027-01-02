@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.sonicmix.ui
 
+import androidx.compose.foundation.combinedClickable
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.RenderEffect as AndroidRenderEffect
@@ -128,7 +131,9 @@ internal fun LiquidGlassIconButton(
     refraction: androidx.compose.ui.unit.Dp = 9.dp,
     distortion: Float = 1f,
     reflect: Float = 1f,
+    onLongClick: (() -> Unit)? = null,
 ) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -143,7 +148,16 @@ internal fun LiquidGlassIconButton(
             .size(size)
             .liquidGlassFrame(CircleShape)
             .glassTouchSpot()
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
+            .combinedClickable(
+                interactionSource = interaction, indication = null, enabled = enabled,
+                onLongClick = onLongClick?.let { open ->
+                    {
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        open()
+                    }
+                },
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         LiquidGlassBackdrop(hazeState, hazeStyle, refraction = refraction, reflect = reflect, distortion = distortion)

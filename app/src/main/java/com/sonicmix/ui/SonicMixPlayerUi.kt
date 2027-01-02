@@ -251,6 +251,7 @@ fun SonicMixPlayerUi(
         }
     }
     var showOutputDeviceMenu by remember { mutableStateOf(false) }
+    var landscapeLayerMenu by remember { mutableStateOf(false) }
     var selectedOutputDeviceId by rememberSaveable { mutableIntStateOf(context.getSharedPreferences("sonicmix_audio_preferences", Context.MODE_PRIVATE).getInt("out_device_id", -1)) }
     var switchingOutputDevice by remember { mutableStateOf(false) }
     LaunchedEffect(showOutputDeviceMenu) {
@@ -1691,12 +1692,30 @@ fun SonicMixPlayerUi(
                             val on = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual"
                             settingsUiState.updateMiniSubtitleMode(if (on) "lyrics" else "bilingual")
                         },
+                        onTranslationMenu = { landscapeLayerMenu = true },
                         onReload = { lyricsForceRefresh = true; lyricsReload++ },
                         onBack = { showNowPlaying = false },
                         modifier = Modifier.align(Alignment.TopEnd).padding(20.dp),
                     )
                 }
             }
+
+            LyricsRomanPref.load(context)
+            LyricsLayerMenu(
+                expanded = landscapeLayerMenu && isLandscape && showNowPlaying && !showLyrics,
+                hazeState = playerHazeState,
+                hasTranslation = lyricsDisplayResult.hasTranslation,
+                translationOn = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual",
+                onToggleTranslation = {
+                    val on = miniSubtitleMode == "translation" || miniSubtitleMode == "bilingual"
+                    settingsUiState.updateMiniSubtitleMode(if (on) "lyrics" else "bilingual")
+                },
+                hasRoman = lyricsDisplayResult.hasRoman,
+                romanOn = LyricsRomanPref.on,
+                onToggleRoman = { LyricsRomanPref.set(context, !LyricsRomanPref.on) },
+                onDismiss = { landscapeLayerMenu = false },
+                modifier = Modifier.fillMaxSize(),
+            )
 
             // 播放设备 + 分享：页面内的液态玻璃面板（和底部“下一首”卡片同一材质），盖在播放页之上
             OutputShareMenu(

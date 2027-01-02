@@ -79,6 +79,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -227,6 +228,9 @@ internal fun LyricsScreen(
     val synced = result.synced
     // 对唱歌曲：左右分区（第二位歌手整体靠右，两侧各留出一段空白，像 Apple Music 那样错开）
     val duet = remember(result) { result.lines.any { it.alignEnd } }
+    LyricsRomanPref.load(blockContext)
+    val showRoman = LyricsRomanPref.on
+    var layerMenu by remember(trackId) { mutableStateOf(false) }
     // 在歌词页内部直接读取独立 StateFlow，播放状态变化会明确触发此页面重组。
     val playing = isPlaying.value
 
@@ -367,6 +371,7 @@ internal fun LyricsScreen(
                             synced = synced,
                             duet = duet,
                             showTranslation = showTranslation,
+                            showRoman = showRoman,
                             activeIndex = activeIndex,
                             focus = focus,
                             shift = shifts.getOrNull(index),
@@ -432,14 +437,19 @@ internal fun LyricsScreen(
                     Text(artist, color = Muted, fontSize = 10.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (result.hasTranslation) {
+                if (result.hasTranslation || result.hasRoman) {
+                    val on = (result.hasTranslation && showTranslation) || (result.hasRoman && showRoman)
                     LiquidGlassIconButton(
                         hazeState, LyricsCapsuleHazeStyle, Icons.Rounded.Translate,
-                        if (showTranslation) "隐藏译文" else "显示译文",
-                        onToggleTranslation,
+                        "译文与音译，长按打开菜单",
+                        onClick = {
+                            if (result.hasTranslation) onToggleTranslation()
+                            else LyricsRomanPref.set(blockContext, !showRoman)
+                        },
                         size = 40.dp,
                         iconSize = 19.dp,
-                        tint = LyricTextColor.copy(alpha = if (showTranslation) 1f else .45f),
+                        tint = LyricTextColor.copy(alpha = if (on) 1f else .45f),
+                        onLongClick = { layerMenu = true },
                     )
                     Spacer(Modifier.width(8.dp))
                 }
@@ -570,6 +580,7 @@ internal fun LyricsScreen(
                                     synced = synced,
                                     duet = duet,
                                     showTranslation = showTranslation,
+                                    showRoman = showRoman,
                                     activeIndex = activeIndex,
                                     focus = focus,
                                     shift = shifts.getOrNull(index),
@@ -619,6 +630,18 @@ internal fun LyricsScreen(
                 }
             }
         }
+        LyricsLayerMenu(
+            expanded = layerMenu,
+            hazeState = hazeState,
+            hasTranslation = result.hasTranslation,
+            translationOn = showTranslation,
+            onToggleTranslation = onToggleTranslation,
+            hasRoman = result.hasRoman,
+            romanOn = showRoman,
+            onToggleRoman = { LyricsRomanPref.set(blockContext, !showRoman) },
+            onDismiss = { layerMenu = false },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -637,6 +660,7 @@ private fun LyricsLineItem(
     synced: Boolean,
     duet: Boolean,
     showTranslation: Boolean,
+    showRoman: Boolean,
     activeIndex: State<Int>,
     focus: Animatable<Float, AnimationVector1D>,
     shift: Animatable<Float, AnimationVector1D>?,
@@ -679,6 +703,15 @@ private fun LyricsLineItem(
         { mix(LYRIC_DIM_ALPHA, LYRIC_BROWSE_DIM_ALPHA, browse.value) }
     }
 
+    // 0..1：这一行按自己的逐字时间是否正在唱。唱着的行即使不是当前行，也不模糊、不缩小、不压暗。
+    // derivedStateOf：进度每帧在变，但只有强度变化时才让图层重绘。
+    val singingSpan = remember(line, nextLineStartMs, wordSynced) {
+        if (wordSynced) lyricSingingSpan(line, nextLineStartMs) else LongRange.EMPTY
+    }
+    val singing = remember(singingSpan, smoothPos) {
+        derivedStateOf { lyricSingingAmount(smoothPos() + LYRIC_WORD_LEAD_MS, singingSpan) }
+    }
+
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressAnim = animateFloatAsState(
@@ -697,14 +730,15 @@ private fun LyricsLineItem(
                 var scale = 1f
                 var effect: RenderEffect? = null
                 if (synced) {
-                    val a = activeness()
+                    val s = singing.value
+                    val a = maxOf(activeness(), s)
                     // 越远越暗一点（浏览时取消），逐字行自己处理“已唱/未唱”的明暗
-                    val far = 1f - .4f * smooth01((d - 1f) / 4f) * (1f - b)
+                    val far = 1f - .4f * smooth01((d - 1f) / 4f) * (1f - b) * (1f - s)
                     alpha = (if (wordSynced) 1f else mix(mix(LYRIC_DIM_ALPHA, LYRIC_BROWSE_DIM_ALPHA, b), 1f, a)) * far
                     scale = mix(mix(LYRIC_INACTIVE_SCALE, 1f, a), 1f, b)
                     // 渐进式模糊：离当前行越远越糊，当前行清晰；浏览时平滑过渡到全部清晰
                     val blurDp = if (d < 0.001f) 0f
-                    else min(LYRIC_MAX_BLUR_DP, d * LYRIC_BLUR_PER_LINE_DP) * (1f - b)
+                    else min(LYRIC_MAX_BLUR_DP, d * LYRIC_BLUR_PER_LINE_DP) * (1f - b) * (1f - s)
                     effect = blurEffects?.getOrNull(blurStepFor(blurDp))
                 } else {
                     alpha = .92f
@@ -750,13 +784,26 @@ private fun LyricsLineItem(
                 dimAlpha = dimAlpha,
                 smoothPos = smoothPos,
                 alignEnd = line.alignEnd,
-                isCurrent = { activeIndex.value == index },
             )
         } else {
             Text(
                 line.originalText, style = lineStyle, color = bright,
                 modifier = if (line.alignEnd) Modifier.fillMaxWidth() else Modifier,
                 textAlign = if (line.alignEnd) TextAlign.End else null,
+            )
+        }
+        if (showRoman && line.romanText.isNotBlank()) {
+            Text(
+                line.romanText,
+                color = bright.copy(alpha = .48f),
+                fontSize = lineStyle.fontSize * .55f,
+                lineHeight = lineStyle.lineHeight * .6f,
+                fontWeight = FontWeight.Medium,
+                textAlign = if (line.alignEnd) TextAlign.End else null,
+                modifier = Modifier.padding(top = 2.dp)
+                    .then(if (line.alignEnd) Modifier.fillMaxWidth() else Modifier)
+                    // 和译文一样：逐字行整体不随行变暗，音译自己跟着明暗走
+                    .then(if (wordSynced) Modifier.graphicsLayer { alpha = mix(dimAlpha(), 1f, maxOf(activeness(), singing.value)) } else Modifier),
             )
         }
         if (line.translatedText.isNotBlank()) {
@@ -803,7 +850,7 @@ private fun LyricsLineItem(
                         if (line.alignEnd) Modifier.fillMaxWidth() else Modifier
                     ).then(
                         // 逐字行整体不随行变暗，译文要自己跟着明暗走
-                        if (wordSynced) Modifier.graphicsLayer { alpha = mix(dimAlpha(), 1f, activeness()) } else Modifier
+                        if (wordSynced) Modifier.graphicsLayer { alpha = mix(dimAlpha(), 1f, maxOf(activeness(), singing.value)) } else Modifier
                     )
                 )
             }
