@@ -222,19 +222,18 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
             mixTargetBaseMs = actualTargetStartMs
             mixRetryAfterElapsedMs = 0L
             mixDurationMs = durationMs.coerceAtMost((current.durationMs - mixStartPosition).coerceAtLeast(1L)).coerceAtLeast(1L)
-            AppLog.i(
-                "自动混音",
-                "过渡准备完成：曲目=${current.title}，策略=${plan.strategy}，曲风家族=${plan.strategyFamily}，评分=${"%.1f".format(java.util.Locale.US, plan.strategyScore)}，" +
-                    "当前位置=${positionMs}ms，计划起点=${plan.startPositionMs}ms，实际起点=${mixStartPosition}ms，" +
-                    "时长=${mixDurationMs}ms，能量下降点=${beatAnalysisById[current.id]?.energyDropStartMs}ms"
+            Log.i(
+                "SonicMixMix",
+                "过渡准备完成：曲目=${current.title}，当前位置=${positionMs}ms，计划起点=${plan.startPositionMs}ms，" +
+                    "实际起点=${mixStartPosition}ms，时长=${mixDurationMs}ms，能量下降点=${beatAnalysisById[current.id]?.energyDropStartMs}ms"
             )
             mixTempoSpeed = incomingSpeed
             AppLog.i(
-                "自动混音",
-                "开始执行过渡：策略=${plan.strategy}，曲风家族=${plan.strategyFamily}，评分=${"%.1f".format(java.util.Locale.US, plan.strategyScore)}，" +
-                    "起点=${mixStartPosition}ms，时长=${mixDurationMs}ms，模式=$transitionMode，拍数=$beats，" +
-                    "速度比=${"%.4f".format(java.util.Locale.US, plan.speedRatio)}，滤波扫频开关=$filterSweepEnabled，" +
-                    "实际滤波方案=$dspProfile，原因=$transitionReason，新歌切入点=${actualTargetStartMs}ms"
+                "AutoMix",
+                "开始执行过渡：起点=${mixStartPosition}ms，时长=${mixDurationMs}ms，模式=$transitionMode，" +
+                    "拍数=$beats，速度比=${"%.4f".format(java.util.Locale.US, plan.speedRatio)}，" +
+                    "滤波扫频开关=$filterSweepEnabled，实际滤波方案=$dspProfile，" +
+                    "原因=$transitionReason，新歌切入点=${actualTargetStartMs}ms"
             )
             val outputRate = audioEngine.outputSampleRate().coerceAtLeast(1)
             // 先按变速曲线积分出到达旧歌目标媒体位置所需的墙钟时间，再映射到输出帧。
@@ -272,18 +271,11 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
             audioEngine.setCurve(curve.id)
             // 开关打开且节拍锁定时，用对拍滤波过渡（4 短、5 标准、6 扩展、7 长）。
             if (dspProfile != 0 && beats > 0) {
-                // 按 And-Mix 的曲风策略家族选对应滤波形态；用户关闭开关时上面已强制置 0。
-                dspProfile = when (plan.strategyFamily) {
-                    "dance" -> if (beats >= 32) 7 else 5
-                    "filtered_crossfade" -> 6
-                    "hip_hop" -> 4
-                    "pop" -> if (beats >= 16) 5 else 4
-                    else -> when {
-                        beats <= 8 -> 4
-                        beats >= 32 -> 7
-                        transitionMode == "long_mix" -> 6
-                        else -> 5
-                    }
+                dspProfile = when {
+                    beats <= 8 -> 4
+                    beats >= 32 -> 7
+                    transitionMode == "long_mix" -> 6
+                    else -> 5
                 }
             }
             AppLog.i("自动混音", "本次实际使用的滤波方案：$dspProfile")
@@ -319,7 +311,7 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
                 status = "AutoMix 准备失败 · 正在重试"
                 AppLog.w("自动混音", "下一首预载失败，稍后重试：${error.message ?: error.javaClass.simpleName}")
             }
-            AppLog.e("自动混音", "准备下一首音轨失败：${error.message ?: error.javaClass.simpleName}\n${Log.getStackTraceString(error).take(4000)}")
+            Log.w("SonicMixMix", "Unable to prepare incoming Deck", error)
         } finally {
             if (preparationGeneration == mixPreparationGeneration) {
                 mixPreparing = false
