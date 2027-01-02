@@ -94,11 +94,11 @@ private fun canBreakAfter(specs: List<WordSpec>, i: Int): Boolean {
 
 /** 不能出现在行首的字符（句读、闭括号、长音符“ー”、小假名、促音等）。 */
 private const val LINE_START_FORBIDDEN =
-    "、。，．,.！？!?：；:;…‥・）)]｝}」』】〕〉》〗”’々ーゝゞヽヾ〜～" +
+    "、。，．,.！？!?：；:;…‥・）)]］｝}」』】〕〉》〗”’々ーゝゞヽヾ〜～" +
         "ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ"
 
 /** 不能出现在行尾的字符（开括号、开引号）。 */
-private const val LINE_END_FORBIDDEN = "（([｛{「『【〔〈《〖“‘"
+private const val LINE_END_FORBIDDEN = "（(［[｛{「『【〔〈《〖“‘"
 
 private fun easeOutCubic(x: Float): Float {
     val t = 1f - x.coerceIn(0f, 1f)
@@ -208,7 +208,7 @@ private class WordBlock(
     }
 
     /**
-     * @param activeness 0..1：这一行当前有多“活跃”（由全局焦点动画给出）。非活跃行整行变暗，不读取播放进度。
+     * @param activeness 0..1：这一行当前有多“活跃”（由全局焦点动画给出）。非活跃行整行变暗。
      * @param dimAlpha 未唱到的字的亮度。
      */
     fun draw(
@@ -220,16 +220,19 @@ private class WordBlock(
         timeBoost: Boolean = false,
     ) = with(scope) {
         val dim = bright.copy(alpha = bright.alpha * dimAlpha)
-        // 远离焦点的行（activeness≈0 且不是当前行）完全不读取播放进度：它们静止不动，不需要每帧重绘
-        if (activeness <= 0.002f && !timeBoost && !singleRow) {
+        val now = positionMs() + LYRIC_WORD_LEAD_MS
+        // 这一行自己是不是正在被唱：和前后句重叠时，即使不是焦点行也要一起扫光。
+        val singing = !singleRow && runs.isNotEmpty() &&
+            now >= runs.first().startMs - 80L && now <= runs.last().endMs + 300L
+        // 远离焦点且没在唱的行保持静态暗色
+        if (activeness <= 0.002f && !timeBoost && !singing && !singleRow) {
             runs.forEach { drawText(it.layout, color = dim, topLeft = Offset(it.x, it.y), shadow = Shadow.None) }
             return@with
         }
-        val now = positionMs() + LYRIC_WORD_LEAD_MS
         // 焦点动画（弹簧）比歌词时间慢半拍：新一行刚开唱时 activeness 还在 0 附近，第一个字会“唱了却不亮”。
         // 所以再按这一行自己的时间算一个“正在唱”的强度，取两者较大值：开唱前 80ms 起快速点亮，唱完后 300ms 内退回。
         var act = activeness
-        if (runs.isNotEmpty() && !singleRow && timeBoost) {
+        if (runs.isNotEmpty() && !singleRow && (timeBoost || singing)) {
             val lineStart = runs.first().startMs
             val lineEnd = runs.last().endMs
             val boost = smooth01((now - (lineStart - 80L)) / 160f) * (1f - smooth01((now - lineEnd) / 300f))
