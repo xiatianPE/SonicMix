@@ -105,7 +105,9 @@ internal fun PlaybackController.customPlan(current: Track, next: Track): AutoMix
         transitionReason = "歌单手动过渡",
         duet = rule.bars > 0 && rule.style == TransitionStyle.DUET,
         bassSwap = rule.bars > 0 && rule.style != TransitionStyle.SMOOTH,
-        alignEnter = enter != null
+        alignEnter = enter != null,
+        strategy = "playlist_custom",
+        strategyFamily = "manual"
     )
 }
 
