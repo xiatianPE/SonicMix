@@ -138,7 +138,7 @@ assert "Krumhansl" in key_analyzer and "MediaCodec" in key_analyzer
 # Adaptive AutoMix selects long beat-locked mixes, short beat cuts or smooth fades.
 for mode in ('"long_mix"', '"short_cut"', '"smooth_fade"'):
     assert mode in controller, f"Missing AutoMix transition mode: {mode}"
-assert "transitionReason" in controller and "speedRatio=" in controller
+assert "transitionReason" in controller and ("speedRatio=" in controller or "速度比=" in controller)
 assert "vocalOverlap" in controller and "preferredCounts" in controller
 assert "audioEngine.setTransition(" in controller
 # Chorus-to-chorus is opt-in, uses decoder-side rolling energy, synced repeated lyrics,
