@@ -261,6 +261,13 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                 val candidateIncomingTarget = incomingTarget(candidateEntry)
                 val incomingDistance = incomingBoundaries
                     .minOfOrNull { kotlin.math.abs(it.toDouble() - candidateIncomingTarget) }
+                // 旧歌还没唱完、新歌已经开口的那一段占比，越大越容易听出两首歌打架。
+                val vocalClash = TransitionCandidateScoring.vocalClashRatio(
+                    durationMs = duration,
+                    outgoingVocalRemainingMs = vocalEnd?.let { it - candidateStart },
+                    incomingVocalEntryMs = nextEdges?.vocalStartMs
+                        ?.let { (it - candidateIncomingTarget) / tempoSpeed.toDouble() }
+                )
                 val score = TransitionCandidateScoring.score(
                     durationMs = duration,
                     preferredDurationMs = limitMs.toDouble(),
@@ -268,7 +275,8 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                     outgoingPhraseDistanceMs = outgoingDistance,
                     incomingPhraseDistanceMs = incomingDistance,
                     outgoingPhraseConfidence = outgoingAnalysis?.phraseConfidence?.toDouble() ?: 0.0,
-                    incomingPhraseConfidence = incomingAnalysis?.phraseConfidence?.toDouble() ?: 0.0
+                    incomingPhraseConfidence = incomingAnalysis?.phraseConfidence?.toDouble() ?: 0.0,
+                    vocalClashRatio = vocalClash
                 )
                 AppLog.i(
                     "过渡评分",
@@ -276,7 +284,8 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                         "总分=${"%.3f".format(java.util.Locale.US, score.total)}，" +
                         "时长偏差=${"%.3f".format(java.util.Locale.US, score.durationPenalty)}，" +
                         "旧歌乐句偏差=${"%.3f".format(java.util.Locale.US, score.outgoingPhrasePenalty)}，" +
-                        "新歌乐句偏差=${"%.3f".format(java.util.Locale.US, score.incomingPhrasePenalty)}"
+                        "新歌乐句偏差=${"%.3f".format(java.util.Locale.US, score.incomingPhrasePenalty)}，" +
+                        "人声重叠=${"%.3f".format(java.util.Locale.US, score.vocalClashPenalty)}"
                 )
                 count to score.total
             }
