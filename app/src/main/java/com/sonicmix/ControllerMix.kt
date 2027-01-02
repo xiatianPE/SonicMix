@@ -222,14 +222,14 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
             mixTargetBaseMs = actualTargetStartMs
             mixRetryAfterElapsedMs = 0L
             mixDurationMs = durationMs.coerceAtMost((current.durationMs - mixStartPosition).coerceAtLeast(1L)).coerceAtLeast(1L)
-            Log.i(
-                "SonicMixMix",
+            AppLog.i(
+                "自动混音",
                 "过渡准备完成：曲目=${current.title}，当前位置=${positionMs}ms，计划起点=${plan.startPositionMs}ms，" +
                     "实际起点=${mixStartPosition}ms，时长=${mixDurationMs}ms，能量下降点=${beatAnalysisById[current.id]?.energyDropStartMs}ms"
             )
             mixTempoSpeed = incomingSpeed
             AppLog.i(
-                "AutoMix",
+                "自动混音",
                 "开始执行过渡：起点=${mixStartPosition}ms，时长=${mixDurationMs}ms，模式=$transitionMode，" +
                     "拍数=$beats，速度比=${"%.4f".format(java.util.Locale.US, plan.speedRatio)}，" +
                     "滤波扫频开关=$filterSweepEnabled，实际滤波方案=$dspProfile，" +
@@ -311,7 +311,7 @@ internal fun PlaybackController.beginMix(manual: Boolean) {
                 status = "AutoMix 准备失败 · 正在重试"
                 AppLog.w("自动混音", "下一首预载失败，稍后重试：${error.message ?: error.javaClass.simpleName}")
             }
-            Log.w("SonicMixMix", "Unable to prepare incoming Deck", error)
+            AppLog.e("自动混音", "准备下一首音轨失败：${error.message ?: error.javaClass.simpleName}\n${Log.getStackTraceString(error).take(4000)}")
         } finally {
             if (preparationGeneration == mixPreparationGeneration) {
                 mixPreparing = false
