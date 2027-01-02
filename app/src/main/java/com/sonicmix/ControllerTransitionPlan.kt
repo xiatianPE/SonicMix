@@ -101,6 +101,81 @@ private fun chooseGenreDspProfile(
     }
 }
 
+private data class BeatMatchedFamily(
+    val key: String,
+    val label: String,
+    val incomingMinBars: Int
+)
+
+private data class TransitionStrategyDecision(
+    val key: String,
+    val label: String,
+    val score: Float,
+    val reason: String
+)
+
+/**
+ * 按本地曲风标签做保守映射。And-Mix 的原始 Apple Music 数字曲风表并未公开，
+ * 因此这里只映射明确可识别的文字标签，不把未知标签误判成某个专用流派。
+ */
+private fun classifyBeatMatchedFamily(current: Track, next: Track): BeatMatchedFamily {
+    fun tags(track: Track) = track.genres.map {
+        it.trim().lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]+"), "")
+    }.filter { it.isNotEmpty() }.toSet()
+    val outgoing = tags(current)
+    val incoming = tags(next)
+    val all = outgoing + incoming
+    val dance = setOf("electronic", "house", "techno", "trance", "dubstep", "drumandbass", "dance", "disco", "synthpop")
+    val hipHop = setOf("hiphop", "rap", "trap")
+    val pop = setOf("pop", "kpop", "jpop", "mandopop", "cpop")
+    val filtered = setOf("rock", "alternativerock", "alternative", "indie", "indierock", "rnb", "funk", "soul", "disco")
+    return when {
+        all.any { it in dance } -> BeatMatchedFamily("dance", "舞曲节拍匹配", 16)
+        all.any { it in hipHop } -> BeatMatchedFamily("hip_hop", "嘻哈节拍匹配", 9)
+        outgoing.any { it in pop } && incoming.any { it in pop } ->
+            BeatMatchedFamily("pop", "流行节拍匹配", 9)
+        (outgoing.any { it in pop } || incoming.any { it in pop }) ->
+            BeatMatchedFamily("filtered_crossfade", "流行与其他曲风滤波交叉淡化", 16)
+        outgoing.isNotEmpty() && incoming.isNotEmpty() && (outgoing + incoming).any { it in filtered } ->
+            BeatMatchedFamily("filtered_crossfade", "滤波交叉淡化", 16)
+        else -> BeatMatchedFamily("general", "通用节拍匹配", 1)
+    }
+}
+
+private fun chooseTransitionStrategy(
+    locked: Boolean,
+    phraseConfidence: Float,
+    hasSectionCue: Boolean,
+    outgoingAnalysis: TrackBeatAnalysis?,
+    vocalEndMs: Long?,
+    earliestStartMs: Long,
+    soundEndMs: Long
+): TransitionStrategyDecision {
+    if (locked) {
+        return TransitionStrategyDecision("beat_matched", "节拍匹配", 100f, "两首歌的节拍网格和速度关系满足锁定条件")
+    }
+    val smartScore = if (phraseConfidence >= 0.18f && hasSectionCue) {
+        (phraseConfidence * 100f) +
+            (if ((outgoingAnalysis?.phraseConfidence ?: 0f) >= 0.18f) 8f else 0f) +
+            (if (!outgoingAnalysis?.phraseBoundariesMs.isNullOrEmpty()) 6f else 0f)
+    } else 0f
+    val drop = outgoingAnalysis?.energyDropStartMs
+    val deadAirScore = if (drop != null && drop in earliestStartMs..soundEndMs &&
+        (vocalEndMs != null || drop >= soundEndMs - 20_000L)
+    ) {
+        (55f + ((drop - earliestStartMs).toFloat() / (soundEndMs - earliestStartMs).coerceAtLeast(1L) * 20f))
+            .coerceIn(55f, 75f)
+    } else 0f
+    return when {
+        smartScore > 0f && smartScore >= deadAirScore ->
+            TransitionStrategyDecision("smart", "智能段落过渡", smartScore, "歌词段落边界与能量结构可信，优先贴合乐句")
+        deadAirScore > 0f ->
+            TransitionStrategyDecision("dead_air", "静区衔接", deadAirScore, "检测到可信的尾段能量下降点，优先避开尾部拥挤段")
+        else ->
+            TransitionStrategyDecision("fallback", "平滑淡化", 0f, "节拍或段落候选不足，使用安全淡化")
+    }
+}
+
 internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track, allowTempoShift: Boolean): AutoMixPlan {
     val outgoingAnalysis = beatAnalysisById[current.id]
     val incomingAnalysis = beatAnalysisById[next.id]
@@ -169,6 +244,7 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
         outgoingAnalysis?.phraseConfidence ?: 0f,
         incomingAnalysis?.phraseConfidence ?: 0f
     )
+    val family = classifyBeatMatchedFamily(current, next)
     val hasSectionCue = outgoingAnalysis?.outroPhraseStartMs != null ||
         incomingAnalysis?.introEndMs != null || incomingAnalysis?.chorusStartMs != null
     val keyConflict = outgoingAnalysis?.let { out ->
@@ -178,6 +254,8 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                 !areKeysHarmonicallyCompatible(out.keyIndex, inc.keyIndex)
         }
     } ?: false
+    val strategy = chooseTransitionStrategy(locked, phraseConfidence, hasSectionCue, outgoingAnalysis, vocalEnd, earliestStartMs, soundEndMs)
+    AppLog.i("过渡规划", "策略优先级选择：${strategy.label}，评分=${"%.1f".format(java.util.Locale.US, strategy.score)}，节拍家族=${family.label}，原因=${strategy.reason}")
     AppLog.i("过渡规划", "节拍匹配判断：可锁定=$locked，速度比=${"%.4f".format(java.util.Locale.US, measuredSpeedRatio)}，新歌变速=${"%.4f".format(java.util.Locale.US, tempoSpeed)}，旧歌变速=${"%.4f".format(java.util.Locale.US, outgoingTempoSpeed)}，乐句置信度=${"%.2f".format(java.util.Locale.US, phraseConfidence)}，调性冲突=$keyConflict")
     fun chooseMode(startMs: Long, durationMs: Long, swapMs: Long): Pair<String, String> {
         val incomingVocal = nextEdges?.vocalStartMs
@@ -219,7 +297,9 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
             "short_cut" to "普通模式沿用原有节拍锁定过渡"
         }
         AppLog.i("过渡规划", "策略评估：模式=$selectedMode，原因=$selectedReason，尾部边界=${endLimit.toLong()}ms，允许的最早起点=${earliestStartMs}ms")
-        val preferredCounts = if (!allowTempoShift) intArrayOf(32, 16, 8, 4) else if (keyConflict) intArrayOf(4, 8) else when (selectedMode) {
+        val preferredCounts = if (!allowTempoShift) intArrayOf(32, 16, 8, 4) else if (keyConflict) intArrayOf(4, 8) else when (family.key) {
+            "hip_hop", "pop" -> intArrayOf(16, 8, 4)
+            else -> when (selectedMode) {
             "long_mix" -> when {
                 transitionSeconds >= 12 -> intArrayOf(32, 16, 8, 4)
                 transitionSeconds >= 6 -> intArrayOf(16, 8, 32, 4)
@@ -227,6 +307,7 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
             }
             // 只有两首人声会撞在一起时才用短交接，其余尽量铺长。
             else -> if (selectedReason.startsWith("两首人声")) intArrayOf(16, 8, 4) else intArrayOf(32, 16, 8, 4)
+            }
         }
         val maxLockedDurationMs = when {
             !allowTempoShift -> maxOf(limitMs, 12_000L).coerceAtMost(MIX_MAX_OVERLAP_MS)
@@ -287,8 +368,13 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                 else if (lateEntry) (duration * 0.85).toLong()
                 else entryOffset(start.toLong(), duration.toLong(), swapCenter)
             )
+            val minimumIncomingMs = (incoming!!.beatPeriodMs * 4.0 * family.incomingMinBars).toLong()
+            if (next.durationMs - chosenTarget < minimumIncomingMs) {
+                AppLog.i("过渡规划", "候选淘汰：${family.label}要求新歌至少保留${family.incomingMinBars}小节，当前剩余=${next.durationMs - chosenTarget}ms")
+                continue
+            }
             val chosenDspProfile = chooseGenreDspProfile(current, next, duet, selectedMode)
-            AppLog.i("过渡规划", "采用节拍方案：${count}拍，起点=${start.toLong()}ms，时长=${duration.toLong()}ms，新歌切入=${chosenTarget}ms，低频交接=${swapCenter}ms，双唱=$duet，延后进场=$lateEntry，滤波方案=$chosenDspProfile，原因=$selectedReason")
+            AppLog.i("过渡规划", "采用节拍方案：家族=${family.label}，${count}拍，起点=${start.toLong()}ms，时长=${duration.toLong()}ms，新歌切入=${chosenTarget}ms，低频交接=${swapCenter}ms，双唱=$duet，延后进场=$lateEntry，滤波方案=$chosenDspProfile，策略=${strategy.label}，原因=$selectedReason")
             return AutoMixPlan(
                 startPositionMs = start.toLong().coerceIn(0L, current.durationMs),
                 durationMs = duration.toLong().coerceAtLeast(500L),
@@ -304,7 +390,10 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                 transitionMode = selectedMode,
                 transitionReason = selectedReason,
                 speedRatio = measuredSpeedRatio,
-                dspProfile = chosenDspProfile
+                dspProfile = chosenDspProfile,
+                strategy = strategy.key,
+                strategyFamily = family.key,
+                strategyScore = strategy.score
             )
         }
         // 一个整小节的版本都放不下（曲目尾巴太短）：落入下面的平滑淡化。
@@ -322,14 +411,23 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
     val fadeDurationTargetMs = if (!allowTempoShift) fadeTargetMs else if (fadePreferenceMs <= 4_000L) fadeTargetMs
         else minOf(fadeTargetMs + (fadePreferenceMs - 4_000L) / 2L, 12_000L)
     val fadeDurationMs = minOf(fadeDurationTargetMs, (soundEndMs - earliestStartMs).coerceAtLeast(500L))
-    val rawStart = vocalEnd?.let { outgoingAnalysis?.energyDropStartMs }
-        ?: (soundEndMs - fadeDurationMs)
-    val startMs = rawStart.coerceAtMost(soundEndMs - fadeDurationMs).coerceAtLeast(earliestStartMs)
+    val rawStart = when (strategy.key) {
+        "smart" -> outgoingAnalysis?.takeIf { it.phraseConfidence >= 0.18f }?.outroPhraseStartMs
+            ?: outgoingAnalysis?.phraseBoundariesMs?.lastOrNull { it <= soundEndMs }
+            ?: outgoingAnalysis?.energyDropStartMs
+            ?: (soundEndMs - fadeDurationMs)
+        "dead_air" -> outgoingAnalysis?.energyDropStartMs ?: (soundEndMs - fadeDurationMs)
+        else -> vocalEnd?.let { outgoingAnalysis?.energyDropStartMs } ?: (soundEndMs - fadeDurationMs)
+    }
+    val phraseAlignedStart = if (strategy.key == "smart") {
+        outgoingAnalysis?.phraseBoundariesMs?.filter { it in (rawStart - 2_000L)..(rawStart + 2_000L) }
+            ?.minByOrNull { kotlin.math.abs(it - rawStart) } ?: rawStart
+    } else rawStart
+    val startMs = phraseAlignedStart.coerceAtMost(soundEndMs - fadeDurationMs).coerceAtLeast(earliestStartMs)
         .coerceIn(0L, current.durationMs)
     val durationMs = fadeDurationMs.coerceAtMost((soundEndMs - startMs).coerceAtLeast(500L)).coerceAtLeast(500L)
-    val fallbackReason = if (locked) "尾部空间不足，无法容纳完整小节" else
-        if (outgoing == null || incoming == null) "节拍分析置信度不足" else "速度差超出可锁定范围"
-    AppLog.w("过渡规划", "降级为平滑淡化：起点=${startMs}ms，时长=${durationMs}ms，原因=$fallbackReason，速度比=${"%.4f".format(java.util.Locale.US, measuredSpeedRatio)}")
+    val fallbackReason = if (locked) "尾部空间不足，无法容纳完整小节" else strategy.reason
+    AppLog.w("过渡规划", "降级为平滑淡化：策略=${strategy.label}，起点=${startMs}ms，时长=${durationMs}ms，原因=$fallbackReason，速度比=${"%.4f".format(java.util.Locale.US, measuredSpeedRatio)}")
     return AutoMixPlan(
         startPositionMs = startMs,
         durationMs = durationMs,
@@ -338,8 +436,10 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
         outgoingTempoSpeed = 1f,
         beatCount = 0,
         transitionMode = "smooth_fade",
-        transitionReason = if (locked) "尾部空间不足，无法容纳完整小节" else
-            if (outgoing == null || incoming == null) "节拍分析置信度不足" else "速度差超出锁定范围",
-        speedRatio = measuredSpeedRatio
+        transitionReason = fallbackReason,
+        speedRatio = measuredSpeedRatio,
+        strategy = strategy.key,
+        strategyFamily = family.key,
+        strategyScore = strategy.score
     )
 }
