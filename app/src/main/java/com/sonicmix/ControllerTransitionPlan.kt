@@ -235,20 +235,54 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
         }
         // 长混音时让过渡长度尽量贴近旧歌最后一个段落，而不是固定从最长的拍数试起。
         val sectionStartMs = outgoingAnalysis?.takeIf { it.phraseConfidence >= 0.18f }?.outroPhraseStartMs
-        val orderedCounts = if (allowTempoShift && selectedMode == "long_mix") {
-            val sectionBeats = sectionStartMs?.let { (endLimit - it) / period }
-            // 在可行的小节长度中综合权衡乐句贴合度与用户设定的过渡时长；
-            // 乐句置信度越高，越优先贴合尾段乐句，而不是机械地选最长方案。
-            val phraseWeight = if ((outgoingAnalysis?.phraseConfidence ?: 0f) >= 0.35f) 1.0 else 0.55
-            preferredCounts.sortedWith(
-                compareBy<Int> { count ->
-                    val phrasePenalty = sectionBeats?.let {
-                        kotlin.math.abs(count - it) * phraseWeight
-                    } ?: 0.0
-                    val durationPenalty = kotlin.math.abs(period * count - limitMs) / period * 0.35
-                    phrasePenalty + durationPenalty
-                }.thenByDescending { it }
-            ).toIntArray()
+        val orderedCounts = if (allowTempoShift) {
+            val outgoingBoundaries = outgoingAnalysis?.takeIf { it.phraseConfidence >= 0.18f }
+                ?.phraseBoundariesMs.orEmpty()
+            val incomingBoundaries = incomingAnalysis?.takeIf { it.phraseConfidence >= 0.18f }
+                ?.phraseBoundariesMs.orEmpty()
+            val scored = preferredCounts.map { count ->
+                val duration = period * count
+                val rawCandidateStart = sectionStartMs?.toDouble()
+                    ?: (vocalEnd?.let { outgoingAnalysis?.energyDropStartMs?.toDouble() }
+                        ?: (endLimit - duration))
+                val nearestOutgoing = outgoingBoundaries
+                    .filter { it.toDouble() >= earliestStartMs - period * 4.0 && it.toDouble() <= endLimit }
+                    .minByOrNull { kotlin.math.abs(it.toDouble() - rawCandidateStart) }
+                val idealStart = nearestOutgoing?.toDouble()
+                    ?: out.nextBarTimeMs(rawCandidateStart.coerceAtLeast(earliestStartMs.toDouble()))
+                val candidateStart = if (idealStart + duration > endLimit) {
+                    out.prevBarTimeMs(endLimit - duration)
+                } else idealStart
+                val outgoingDistance = outgoingBoundaries
+                    .minOfOrNull { kotlin.math.abs(it.toDouble() - candidateStart) }
+                val candidateEntry = entryOffset(
+                    candidateStart.toLong(), duration.toLong(), (duration / 2.0).toLong()
+                )
+                val candidateIncomingTarget = incomingTarget(candidateEntry)
+                val incomingDistance = incomingBoundaries
+                    .minOfOrNull { kotlin.math.abs(it.toDouble() - candidateIncomingTarget) }
+                val score = TransitionCandidateScoring.score(
+                    durationMs = duration,
+                    preferredDurationMs = limitMs.toDouble(),
+                    beatPeriodMs = period,
+                    outgoingPhraseDistanceMs = outgoingDistance,
+                    incomingPhraseDistanceMs = incomingDistance,
+                    outgoingPhraseConfidence = outgoingAnalysis?.phraseConfidence?.toDouble() ?: 0.0,
+                    incomingPhraseConfidence = incomingAnalysis?.phraseConfidence?.toDouble() ?: 0.0
+                )
+                AppLog.i(
+                    "过渡评分",
+                    "候选=${count}拍，时长=${duration.toLong()}ms，" +
+                        "总分=${"%.3f".format(java.util.Locale.US, score.total)}，" +
+                        "时长偏差=${"%.3f".format(java.util.Locale.US, score.durationPenalty)}，" +
+                        "旧歌乐句偏差=${"%.3f".format(java.util.Locale.US, score.outgoingPhrasePenalty)}，" +
+                        "新歌乐句偏差=${"%.3f".format(java.util.Locale.US, score.incomingPhrasePenalty)}"
+                )
+                count to score.total
+            }
+            scored.sortedWith(
+                compareBy<Pair<Int, Double>> { it.second }.thenByDescending { it.first }
+            ).map { it.first }.toIntArray()
         } else preferredCounts
         for (count in orderedCounts) {
             val duration = period * count
