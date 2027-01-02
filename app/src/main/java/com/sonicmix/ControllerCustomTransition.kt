@@ -107,7 +107,7 @@ internal fun PlaybackController.customPlan(current: Track, next: Track): AutoMix
         bassSwap = rule.bars > 0 && rule.style != TransitionStyle.SMOOTH,
         alignEnter = enter != null,
         strategy = "playlist_custom",
-        strategyFamily = "manual"
+        strategyFamily = "manual",
     )
 }
 
