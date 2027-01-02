@@ -146,7 +146,6 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
     }
 
     val audibleStartMs = maxOf(nextEdges?.soundStartMs ?: 0L, incomingAnalysis?.introSilenceMs ?: 0L)
-    AppLog.i("过渡规划", "节拍匹配判断：可锁定=$locked，速度比=${"%.4f".format(java.util.Locale.US, measuredSpeedRatio)}，新歌变速=${"%.4f".format(java.util.Locale.US, tempoSpeed)}，旧歌变速=${"%.4f".format(java.util.Locale.US, outgoingTempoSpeed)}，乐句置信度=${"%.2f".format(java.util.Locale.US, phraseConfidence)}，调性冲突=$keyConflict")
     // 新歌从哪里切进来：让开唱点落在重叠的 entryOffsetMs 处（长前奏直接跳过）。
     fun incomingTarget(entryOffsetMs: Long): Long {
         val vocal = nextEdges?.vocalStartMs
@@ -179,6 +178,7 @@ internal fun PlaybackController.buildTransitionPlan(current: Track, next: Track,
                 !areKeysHarmonicallyCompatible(out.keyIndex, inc.keyIndex)
         }
     } ?: false
+    AppLog.i("过渡规划", "节拍匹配判断：可锁定=$locked，速度比=${"%.4f".format(java.util.Locale.US, measuredSpeedRatio)}，新歌变速=${"%.4f".format(java.util.Locale.US, tempoSpeed)}，旧歌变速=${"%.4f".format(java.util.Locale.US, outgoingTempoSpeed)}，乐句置信度=${"%.2f".format(java.util.Locale.US, phraseConfidence)}，调性冲突=$keyConflict")
     fun chooseMode(startMs: Long, durationMs: Long, swapMs: Long): Pair<String, String> {
         val incomingVocal = nextEdges?.vocalStartMs
         val incomingVocalEntryMs = incomingVocal?.let { vocalStart ->
