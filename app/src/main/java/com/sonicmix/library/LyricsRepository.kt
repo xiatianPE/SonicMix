@@ -31,7 +31,9 @@ data class LyricLine(
     val translatedText: String = "",
     val wordTimings: List<LyricWord> = emptyList(),
     /** 对唱：第二位歌手的行靠右显示（TTML 的 ttm:agent）。 */
-    val alignEnd: Boolean = false
+    val alignEnd: Boolean = false,
+    /** 整行音译（TTML 的 x-roman），没有则为空。 */
+    val romanText: String = ""
 ) {
     val text: String get() = originalText
 }
@@ -43,6 +45,7 @@ data class LyricsResult(
 ) {
     val isEmpty: Boolean get() = lines.isEmpty()
     val hasTranslation: Boolean get() = lines.any { it.translatedText.isNotBlank() }
+    val hasRoman: Boolean get() = lines.any { it.romanText.isNotBlank() }
     val hasWordTimings: Boolean get() = lines.any { it.wordTimings.isNotEmpty() }
 }
 
@@ -809,7 +812,7 @@ object LyricsRepository {
                     )
                 }
             }.orEmpty()
-            LyricLine(item.optLong("timeMs", -1L), item.optString("original"), item.optString("translated"), words, item.optBoolean("align", false))
+            LyricLine(item.optLong("timeMs", -1L), item.optString("original"), item.optString("translated"), words, item.optBoolean("align", false), item.optString("roman"))
         }
         parsed.takeIf { it.isNotEmpty() }?.let {
             val source = json.optString("source").ifBlank { "歌词" }
@@ -831,7 +834,7 @@ object LyricsRepository {
                 }
                 lines.put(JSONObject().put("timeMs", line.timeMs)
                     .put("original", line.originalText).put("translated", line.translatedText)
-                    .put("words", words).put("align", line.alignEnd))
+                    .put("words", words).put("align", line.alignEnd).put("roman", line.romanText))
             }
             val json = JSONObject().put("synced", result.synced).put("source", result.source).put("lines", lines)
             cacheFile(context, track, mode).writeText(json.toString(), Charsets.UTF_8)

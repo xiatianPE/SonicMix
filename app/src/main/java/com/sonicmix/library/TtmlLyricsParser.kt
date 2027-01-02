@@ -26,6 +26,7 @@ internal object TtmlLyricsParser {
         val bg = ArrayList<LyricWord>()
         val untimed = StringBuilder()
         var translation = ""
+        var roman = ""
     }
 
     fun parse(raw: String, source: String): LyricsResult? =
@@ -102,7 +103,7 @@ internal object TtmlLyricsParser {
                 p.attrs["key"]?.let { itunesTranslations[it] }.orEmpty()
             }
             val time = paragraphBegin ?: words.firstOrNull()?.timeMs ?: -1L
-            lines += LyricLine(time, text, translation, words, alignEnd)
+            lines += LyricLine(time, text, translation, words, alignEnd, collector.roman)
         }
         if (lines.isEmpty()) return@runCatching null
 
@@ -236,7 +237,10 @@ internal object TtmlLyricsParser {
                             val t = textOf(child).trim()
                             if (t.isNotEmpty()) c.translation = if (c.translation.isEmpty()) t else c.translation + " " + t
                         }
-                        role == "x-roman" -> Unit
+                        role == "x-roman" -> {
+                            val r = textOf(child).trim()
+                            if (r.isNotEmpty()) c.roman = if (c.roman.isEmpty()) r else c.roman + " " + r
+                        }
                         role == "x-bg" -> walk(child, c, inBg = true)
                         child.children.any { it is Node && it.name.equals("span", true) } -> walk(child, c, inBg)
                         else -> addWord(child, list)
