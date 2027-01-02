@@ -168,7 +168,94 @@ internal object EmbeddedTagReader {
                 runCatching { walkMp4(ch, audioStart, ch.size(), out, 0) }
             }
         }
+        if (sig != null) runCatching { readOtherContainers(ch, String(sig, 0, 4, Charsets.ISO_8859_1), audioStart, out) }
+        if (out.isEmpty()) runCatching { readApe(ch, out) }
         return out
+    }
+
+    // ───────────────────────── Ogg / WAV / AIFF / DSF / APE ─────────────────────────
+
+    private fun readOtherContainers(ch: FileChannel, magic: String, start: Long, out: MutableList<String>) {
+        when (magic) {
+            "OggS" -> readOgg(ch, start, out)
+            "RIFF", "FORM" -> {
+                val little = magic == "RIFF"
+                var pos = start + 12
+                var guard = 0
+                while (guard++ < 256) {
+                    val h = readAt(ch, pos, 8) ?: break
+                    val size = (if (little) leInt(h, 4) else beInt(h, 4)).toLong() and 0xFFFFFFFFL
+                    if (String(h, 0, 4, Charsets.ISO_8859_1).equals("id3 ", true)) readId3At(ch, pos + 8, out)
+                    pos += 8 + size + (size and 1)
+                }
+            }
+            "DSD " -> {
+                val h = readAt(ch, start + 20, 8) ?: return
+                val offset = (leInt(h, 0).toLong() and 0xFFFFFFFFL) or (leInt(h, 4).toLong() shl 32)
+                if (offset > 0) readId3At(ch, offset, out)
+            }
+        }
+    }
+
+    private fun readId3At(ch: FileChannel, base: Long, out: MutableList<String>) {
+        val head = readAt(ch, base, 10) ?: return
+        if (String(head, 0, 3, Charsets.ISO_8859_1) == "ID3") out += readId3(ch, head, synchsafe(head, 6), base)
+    }
+
+    /** 按页拼回数据包，找 Vorbis / Opus 的注释包（通常是第二个包）。 */
+    private fun readOgg(ch: FileChannel, start: Long, out: MutableList<String>) {
+        val packets = HashMap<Int, java.io.ByteArrayOutputStream>()
+        var pos = start
+        var pages = 0
+        while (pages++ < 4096) {
+            val h = readAt(ch, pos, 27) ?: return
+            if (String(h, 0, 4, Charsets.ISO_8859_1) != "OggS") return
+            val serial = leInt(h, 14)
+            val lacing = readAt(ch, pos + 27, h[26].toInt() and 0xFF) ?: return
+            var body = pos + 27 + lacing.size
+            for (l in lacing) {
+                val n = l.toInt() and 0xFF
+                val packet = packets.getOrPut(serial) { java.io.ByteArrayOutputStream() }
+                packet.write(readAt(ch, body, n) ?: return)
+                body += n
+                if (packet.size() > MAX_BLOCK) return
+                if (n < 255) {
+                    val data = packet.toByteArray()
+                    packet.reset()
+                    val text = String(data, 0, minOf(8, data.size), Charsets.ISO_8859_1)
+                    val skip = when {
+                        text == "OpusTags" -> 8
+                        text.startsWith("\u0003vorbis") -> 7
+                        else -> 0
+                    }
+                    if (skip > 0) { out += parseVorbisComments(data.copyOfRange(skip, data.size)); return }
+                }
+            }
+            pos = body
+        }
+    }
+
+    /** APEv2（.ape / .wv / .mpc，也见于部分 MP3）：标签在文件末尾，后面可能还跟着 128 字节的 ID3v1。 */
+    private fun readApe(ch: FileChannel, out: MutableList<String>) {
+        for (tail in longArrayOf(0L, 128L)) {
+            val footerAt = ch.size() - tail - 32
+            val f = readAt(ch, footerAt, 32) ?: continue
+            if (String(f, 0, 8, Charsets.ISO_8859_1) != "APETAGEX") continue
+            val size = leInt(f, 12) - 32
+            val data = readAt(ch, footerAt - size, size) ?: return
+            var p = 0
+            var left = leInt(f, 16)
+            while (left-- > 0 && p + 8 < data.size) {
+                val len = leInt(data, p)
+                var end = p + 8
+                while (end < data.size && data[end].toInt() != 0) end++
+                val key = String(data, p + 8, end - p - 8, Charsets.ISO_8859_1).uppercase()
+                if (len < 0 || len > data.size - end - 1) return
+                if (key.contains("LYRIC")) out += String(data, end + 1, len, Charsets.UTF_8)
+                p = end + 1 + len
+            }
+            return
+        }
     }
 
     // ───────────────────────── FLAC / Vorbis Comment ─────────────────────────
@@ -219,12 +306,12 @@ internal object EmbeddedTagReader {
 
     // ───────────────────────── ID3v2 ─────────────────────────
 
-    private fun readId3(ch: FileChannel, head: ByteArray, tagSize: Int): List<String> {
+    private fun readId3(ch: FileChannel, head: ByteArray, tagSize: Int, base: Long = 0L): List<String> {
         val out = ArrayList<String>()
         val version = head[3].toInt()
         if (version !in 2..4) return out
-        val tagEnd = 10L + tagSize
-        var pos = 10L
+        val tagEnd = base + 10L + tagSize
+        var pos = base + 10L
         if (version >= 3 && (head[5].toInt() and 0x40) != 0) {
             // 扩展头
             val ext = readAt(ch, pos, 4) ?: return out
@@ -327,7 +414,7 @@ internal object EmbeddedTagReader {
         return -1
     }
 
-    private fun decode(b: ByteArray, from: Int, to: Int, enc: Int): String {
+    internal fun decode(b: ByteArray, from: Int, to: Int, enc: Int): String {
         if (to <= from) return ""
         val len = to - from
         return when (enc) {
@@ -420,7 +507,7 @@ internal object EmbeddedTagReader {
 
     // ───────────────────────── 工具 ─────────────────────────
 
-    private fun readAt(ch: FileChannel, pos: Long, len: Int): ByteArray? {
+    internal fun readAt(ch: FileChannel, pos: Long, len: Int): ByteArray? {
         if (len < 0 || len > MAX_BLOCK || pos < 0) return null
         val buf = ByteBuffer.allocate(len)
         var p = pos
@@ -432,21 +519,21 @@ internal object EmbeddedTagReader {
         return if (buf.hasRemaining()) null else buf.array()
     }
 
-    private fun synchsafe(b: ByteArray, o: Int): Int =
+    internal fun synchsafe(b: ByteArray, o: Int): Int =
         ((b[o].toInt() and 0x7F) shl 21) or ((b[o + 1].toInt() and 0x7F) shl 14) or
             ((b[o + 2].toInt() and 0x7F) shl 7) or (b[o + 3].toInt() and 0x7F)
 
-    private fun beInt(b: ByteArray, o: Int): Int =
+    internal fun beInt(b: ByteArray, o: Int): Int =
         ((b[o].toInt() and 0xFF) shl 24) or ((b[o + 1].toInt() and 0xFF) shl 16) or
             ((b[o + 2].toInt() and 0xFF) shl 8) or (b[o + 3].toInt() and 0xFF)
 
-    private fun beLong(b: ByteArray): Long {
+    internal fun beLong(b: ByteArray): Long {
         var v = 0L
         for (i in 0 until 8) v = (v shl 8) or (b[i].toLong() and 0xFF)
         return v
     }
 
-    private fun leInt(b: ByteArray, o: Int): Int =
+    internal fun leInt(b: ByteArray, o: Int): Int =
         (b[o].toInt() and 0xFF) or ((b[o + 1].toInt() and 0xFF) shl 8) or
             ((b[o + 2].toInt() and 0xFF) shl 16) or ((b[o + 3].toInt() and 0xFF) shl 24)
 }

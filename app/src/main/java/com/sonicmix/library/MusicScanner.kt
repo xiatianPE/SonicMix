@@ -110,13 +110,20 @@ object MusicScanner {
                 val pathTitle = path.substringAfterLast("/").substringBeforeLast(".").trim()
                 val fileTitle = pathTitle.takeUnless { it.isBlank() || it.startsWith("content:", true) }
                     ?: displayName.substringBeforeLast(".").trim()
+                // 系统库缺字段或读成乱码时，直接读文件标签
+                fun String.garbled() = contains('\uFFFD') || count { it.code in 0x80..0xFF } > length / 2
+                val needTags = mediaArtist.isBlank() || mediaAlbum.isBlank() ||
+                    mediaTitle.isBlank() || mediaTitle.equals(fileTitle, true) ||
+                    listOf(mediaTitle, mediaArtist, mediaAlbum).any { it.isNotEmpty() && it.garbled() }
+                val tags = if (needTags) TagFieldReader.read(context, uri) else null
+                fun String.usable() = takeIf { it.isNotBlank() && !it.garbled() }
                 val title = mediaTitle.takeUnless { it.isBlank() || it.equals("Unknown", true) ||
-                    it.equals(MediaStore.UNKNOWN_STRING, true) || it.equals(fileTitle, true) }
-                    ?: waveTags.title ?: mediaTitle.takeIf(String::isNotBlank)
+                    it.equals(MediaStore.UNKNOWN_STRING, true) || it.equals(fileTitle, true) || it.garbled() }
+                    ?: tags?.title ?: waveTags.title ?: mediaTitle.takeIf(String::isNotBlank)
                     ?: fileTitle.takeIf(String::isNotBlank) ?: "Unknown"
-                val artist = mediaArtist.ifBlank { waveTags.artist ?: "未知艺术家" }
-                val album = mediaAlbum.ifBlank { waveTags.album.orEmpty() }
-                val resolvedTrackNumber = trackNumber.takeIf { it > 0 } ?: waveTags.trackNumber ?: 0
+                val artist = mediaArtist.usable() ?: tags?.artist ?: waveTags.artist ?: mediaArtist.ifBlank { "未知艺术家" }
+                val album = mediaAlbum.usable() ?: tags?.album ?: waveTags.album ?: mediaAlbum
+                val resolvedTrackNumber = trackNumber.takeIf { it > 0 } ?: tags?.track ?: waveTags.trackNumber ?: 0
                 val metadataTrack = Track(
                     id = id,
                     title = title,
